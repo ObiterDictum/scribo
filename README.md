@@ -1,9 +1,89 @@
 # Scribo
 
-**Scribo** is Obiter's open-source document editor: a model-driven OOXML (`.docx`) editing and round-trip engine extracted from the Obiter product monorepo.
-
-The name is Latin **scribo — “I write.”** Short, writing-native, and neutral across legal drafting, academic work and general writing.
+**Scribo** is Obiter Research's open-source document editor: a model-driven
+OOXML (`.docx`) editing and round-trip engine. The name is Latin **scribo — “I
+write.”** Short, writing-native, and neutral across legal drafting, academic
+work and general writing.
 
 ## Status
 
-Placeholder repository. Source extraction has not started. This repository starts with fresh history so it can be populated and prepared for open-source release under the MIT licence (`LICENSE`) without carrying product-repo history.
+Scribo is under active MIT-licensed extraction as a standalone workspace from
+Obiter's product codebase. This repository starts with fresh history so it can
+be populated and prepared for open-source release under the [MIT licence](LICENSE)
+without carrying product-repo history. The extraction boundary — what belongs
+here and what does not — is described in
+[docs/extraction-boundary.md](docs/extraction-boundary.md).
+
+The first package is `@scribo/ooxml` in [`packages/ooxml`](packages/ooxml):
+the OOXML document model, `.docx` package parsing and serialisation, and
+round-trip editing primitives. It is not published yet (pre-1.0); the package
+exports and API documentation will be finalised as extraction lands.
+
+## Repository layout
+
+- `packages/ooxml` — `@scribo/ooxml`, the OOXML document model and `.docx`
+  round-trip engine.
+- `scripts/test/vitest-compat.ts` — Bun test preload with a small `vi`
+  compatibility shim.
+- `scripts/check-private-paths.mjs` — public-safety check that rejects
+  machine-local paths and private references in tracked files.
+- `.github/workflows/ci.yml` — install, typecheck, lint, format check, test and
+  build on push and pull requests.
+
+## Quick start (library)
+
+Once `@scribo/ooxml` is available, the intended usage is:
+
+```ts
+import { createBlankDocx, parseDocx, serialiseDocx } from '@scribo/ooxml'
+
+const blank = await createBlankDocx()
+const document = await parseDocx(blank)
+const bytes = await serialiseDocx(document)
+```
+
+The package export is `@scribo/ooxml`. Exact signatures, options and limits are
+being finalised with the extraction; see [`packages/ooxml`](packages/ooxml)
+source and tests for the current API.
+
+## Working on Scribo
+
+Scribo uses [Bun](https://bun.sh). The pinned version is in
+[`.bun-version`](.bun-version) (currently Bun 1.4.2) and declared in
+`packageManager` in `package.json`.
+
+```sh
+bun install
+bun run check   # typecheck + lint (including private-path check) + format check
+bun run test
+bun run build
+```
+
+| Command                | What it does                                               |
+| ---------------------- | ---------------------------------------------------------- |
+| `bun run build`        | Run `build` in every workspace package that defines it     |
+| `bun run typecheck`    | Run `typecheck` in every workspace package that defines it |
+| `bun run test`         | Run `test` in every workspace package that defines it      |
+| `bun run lint`         | Run oxlint and the private-path/public-safety check        |
+| `bun run format`       | Format the repository with Prettier                        |
+| `bun run format:check` | Verify formatting without writing                          |
+| `bun run check`        | Run `typecheck`, `lint` and `format:check`                 |
+
+Use synthetic fixtures in tests and never commit real or private documents,
+credentials, local paths, or private provenance references.
+
+## Contributing and security
+
+- [CONTRIBUTING.md](CONTRIBUTING.md) — local setup, testing, PR checklist and
+  the DCO 1.1 `Signed-off-by` sign-off policy.
+- [SECURITY.md](SECURITY.md) — how to report vulnerabilities privately, scope
+  (OOXML parsing, ZIP bombs/limits, XML safety) and supported versions.
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — third-party runtime and
+  development dependency licenses.
+- [NOTICE](NOTICE) — project notice.
+
+## Licence
+
+Scribo is licensed under the [MIT License](LICENSE).
+
+Copyright (c) 2026 Obiter Research.
