@@ -249,6 +249,13 @@ function shortHash(hash: string) {
   return hash.slice(0, 12)
 }
 
+function versionLabelFor(doc: DocumentPayload) {
+  const index = doc.versions.findIndex(
+    (version) => version.versionId === doc.version.versionId,
+  )
+  return index >= 0 ? `v${String(index + 1)}` : 'v1'
+}
+
 function formatTimestamp(value: string) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
@@ -862,6 +869,20 @@ function App() {
           </div>
           <span className="pg-chip">{doc.versions.length} versions</span>
         </div>
+        <div className="pg-history-actions">
+          <button
+            type="button"
+            className="pg-small-btn"
+            disabled={busy}
+            onClick={() => void simulateStaleEdit()}
+          >
+            Simulate stale edit
+          </button>
+          <span className="pg-hint">
+            Sends an edit from the oldest version to verify stale writers are
+            refused with HTTP 409.
+          </span>
+        </div>
         <label className="pg-field">
           <span>Edit reason (optional)</span>
           <input
@@ -1317,7 +1338,7 @@ function App() {
               onRedo={() => stepHistory('redo')}
               canRedo={historyFuture.length > 0}
               onDownload={() => downloadVersion()}
-              onSimulateStaleEdit={() => void simulateStaleEdit()}
+              versionLabel={versionLabelFor(activeDoc)}
               sidePanelOpen={sidePanelOpen}
               onToggleSidePanel={() => setSidePanelOpen((value) => !value)}
               infoOpen={sidePanelOpen && panelTab === 'info'}
@@ -1325,27 +1346,6 @@ function App() {
                 setSidePanelOpen(true)
                 setPanelTab('info')
               }}
-              toolbarExtras={
-                <>
-                  <span
-                    className="pg-version-chip"
-                    title="Current base version"
-                  >
-                    {activeDoc.version.versionId}
-                  </span>
-                  <button
-                    type="button"
-                    className="pg-toolbar-btn"
-                    aria-pressed={sidePanelOpen}
-                    title={
-                      sidePanelOpen ? 'Hide side panel' : 'Show side panel'
-                    }
-                    onClick={() => setSidePanelOpen((value) => !value)}
-                  >
-                    {sidePanelOpen ? 'Hide panel' : 'Show panel'}
-                  </button>
-                </>
-              }
               sidePanel={renderSidePanel()}
               statusBarText={statusBarText}
             />

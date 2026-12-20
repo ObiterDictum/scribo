@@ -35,6 +35,7 @@ export function buildInsertMenu(
 ): EditorMenu {
   const { structure } = props
   const story = structure?.editingStoryKind
+  const canInsertAuthority = props.canInsertAuthority === true
   return {
     id: 'insert',
     label: 'Insert',
@@ -63,7 +64,7 @@ export function buildInsertMenu(
         ],
       },
       {
-        label: 'Tables and pictures',
+        label: 'Insert',
         commands: [
           {
             id: 'table',
@@ -113,11 +114,6 @@ export function buildInsertMenu(
               else structure?.onTableStructure?.({ type, paragraphId: '' })
             },
           })),
-        ],
-      },
-      {
-        label: 'Links',
-        commands: [
           {
             id: 'link',
             label: 'Link',
@@ -132,10 +128,19 @@ export function buildInsertMenu(
             label: 'Cross-reference',
             icon: <Bookmarks size={16} aria-hidden />,
             opensSurface: true,
+            hidden: true,
             disabled:
               !structure || Boolean(structure.crossReferenceUnavailable),
             disabledReason: structure?.crossReferenceUnavailable,
             run: actions.openCrossReference,
+          },
+          {
+            id: 'mark-defined-term',
+            label: 'Mark defined term',
+            icon: <Tag size={16} aria-hidden />,
+            disabled: !structure || Boolean(structure.definedTermUnavailable),
+            disabledReason: structure?.definedTermUnavailable,
+            run: structure?.onMarkDefinedTerm,
           },
         ],
       },
@@ -159,6 +164,15 @@ export function buildInsertMenu(
             },
           },
           {
+            id: 'page-number',
+            stayOpen: true,
+            label: 'Page number',
+            icon: <Hash size={16} aria-hidden />,
+            disabled: !structure || Boolean(structure.pageNumberUnavailable),
+            disabledReason: structure?.pageNumberUnavailable,
+            run: structure?.onInsertPageNumber,
+          },
+          {
             id: 'table-of-contents',
             stayOpen: true,
             label: 'Table of contents',
@@ -167,6 +181,15 @@ export function buildInsertMenu(
               !structure || Boolean(structure.tableOfContentsUnavailable),
             disabledReason: structure?.tableOfContentsUnavailable,
             run: structure?.onInsertTableOfContents,
+          },
+          {
+            id: 'table-of-authorities',
+            label: 'Table of authorities',
+            icon: <BookOpen size={16} aria-hidden />,
+            disabled:
+              !structure || Boolean(structure.tableOfAuthoritiesUnavailable),
+            disabledReason: structure?.tableOfAuthoritiesUnavailable,
+            run: structure?.onInsertTableOfAuthorities,
           },
         ],
       },
@@ -179,6 +202,7 @@ export function buildInsertMenu(
             label: story === 'header' ? 'Close header' : 'Header',
             icon: <AlignTop size={16} aria-hidden />,
             pressed: story === 'header',
+            hidden: true,
             disabled:
               !structure ||
               (story !== 'header' && Boolean(structure.headerUnavailable)),
@@ -194,6 +218,7 @@ export function buildInsertMenu(
             label: story === 'footer' ? 'Close footer' : 'Footer',
             icon: <AlignBottom size={16} aria-hidden />,
             pressed: story === 'footer',
+            hidden: true,
             disabled:
               !structure ||
               (story !== 'footer' && Boolean(structure.footerUnavailable)),
@@ -202,15 +227,6 @@ export function buildInsertMenu(
               if (story === 'footer') actions.closeStory()
               else structure?.onOpenStory('footer')
             },
-          },
-          {
-            id: 'page-number',
-            stayOpen: true,
-            label: 'Page number',
-            icon: <Hash size={16} aria-hidden />,
-            disabled: !structure || Boolean(structure.pageNumberUnavailable),
-            disabledReason: structure?.pageNumberUnavailable,
-            run: structure?.onInsertPageNumber,
           },
         ],
       },
@@ -222,49 +238,38 @@ export function buildInsertMenu(
             opensSurface: true,
             label: 'Insert authority',
             icon: <Scales size={16} aria-hidden />,
+            hidden: !canInsertAuthority,
             run: actions.openAuthority,
-          },
-          {
-            id: 'table-of-authorities',
-            label: 'Table of authorities',
-            icon: <BookOpen size={16} aria-hidden />,
-            disabled:
-              !structure || Boolean(structure.tableOfAuthoritiesUnavailable),
-            disabledReason: structure?.tableOfAuthoritiesUnavailable,
-            run: structure?.onInsertTableOfAuthorities,
           },
           {
             id: 'update-authorities',
             label: 'Update table of authorities',
             icon: <ArrowsClockwise size={16} aria-hidden />,
+            hidden: true,
             disabled:
               !structure ||
               Boolean(structure.tableOfAuthoritiesUpdateUnavailable),
             disabledReason: structure?.tableOfAuthoritiesUpdateUnavailable,
             run: structure?.onUpdateTableOfAuthorities,
           },
-          {
-            id: 'mark-defined-term',
-            label: 'Mark defined term',
-            icon: <Tag size={16} aria-hidden />,
-            disabled: !structure || Boolean(structure.definedTermUnavailable),
-            disabledReason: structure?.definedTermUnavailable,
-            run: structure?.onMarkDefinedTerm,
-          },
         ],
       },
-      {
-        label: 'Citation style',
-        commands: CITATION_STYLES.map((style) => ({
-          id: `citation-style-${style.value}`,
-          label: style.label,
-          pressed: props.citationStyle === style.value,
-          stayOpen: true,
-          disabled: props.onCitationStyle === undefined,
-          disabledReason: 'Citation style is not available here.',
-          run: () => props.onCitationStyle?.(style.value),
-        })),
-      },
+      ...(canInsertAuthority
+        ? [
+            {
+              label: 'Citation style',
+              commands: CITATION_STYLES.map((style) => ({
+                id: `citation-style-${style.value}`,
+                label: style.label,
+                pressed: props.citationStyle === style.value,
+                stayOpen: true,
+                disabled: props.onCitationStyle === undefined,
+                disabledReason: 'Citation style is not available here.',
+                run: () => props.onCitationStyle?.(style.value),
+              })),
+            },
+          ]
+        : []),
     ],
   }
 }

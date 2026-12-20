@@ -1,14 +1,10 @@
 import {
-  AlignBottom,
-  AlignTop,
-  ArrowsInSimple,
   BookOpen,
   Browser,
   CaretLeft,
   CaretRight,
   Check,
   CheckCircle,
-  EyeSlash,
   FileDoc,
   Info,
   ListChecks,
@@ -36,6 +32,7 @@ const REVIEW_ABSENT = 'Change review is not available for this document.'
 
 export function buildReviewMenu(props: EditorChromeProps): EditorMenu {
   const { review } = props
+  const hasVerify = props.verify !== undefined
   return {
     id: 'review',
     label: 'Review',
@@ -53,6 +50,11 @@ export function buildReviewMenu(props: EditorChromeProps): EditorMenu {
             stayOpen: true,
             run: props.onToggleTrackChanges,
           },
+        ],
+      },
+      {
+        label: 'Review',
+        commands: [
           {
             id: 'accept-change',
             label: 'Accept change',
@@ -143,6 +145,7 @@ export function buildReviewMenu(props: EditorChromeProps): EditorMenu {
             label: 'Verify citations',
             opensSurface: true,
             status: props.verify?.label,
+            hidden: !hasVerify,
             disabled: props.verify === undefined,
             disabledReason: 'Verification is not available for this document.',
             run: () => props.onOpenVerify?.(),
@@ -152,6 +155,7 @@ export function buildReviewMenu(props: EditorChromeProps): EditorMenu {
             label: 'Check citations',
             icon: <MagnifyingGlass size={16} aria-hidden />,
             hint: props.verify?.detail,
+            hidden: !hasVerify,
             disabled: props.verify
               ? props.verify.pending ||
                 !props.verify.available ||
@@ -170,6 +174,7 @@ export function buildReviewMenu(props: EditorChromeProps): EditorMenu {
             icon: <BookOpen size={16} aria-hidden />,
             pressed: props.authoritiesOpen,
             stayOpen: true,
+            hidden: true,
             disabled: props.onToggleAuthorities === undefined,
             disabledReason: 'Authorities are not available for this document.',
             run: props.onToggleAuthorities,
@@ -179,6 +184,7 @@ export function buildReviewMenu(props: EditorChromeProps): EditorMenu {
             label: 'Check defined terms',
             icon: <ListChecks size={16} aria-hidden />,
             pressed: props.legalChecks?.open === 'terms',
+            hidden: true,
             disabled: !props.legalChecks,
             disabledReason: 'These checks are not available for this document.',
             stayOpen: true,
@@ -189,6 +195,7 @@ export function buildReviewMenu(props: EditorChromeProps): EditorMenu {
             label: 'Check cross-references',
             icon: <TreeStructure size={16} aria-hidden />,
             pressed: props.legalChecks?.open === 'references',
+            hidden: true,
             disabled: !props.legalChecks,
             disabledReason: 'These checks are not available for this document.',
             stayOpen: true,
@@ -204,6 +211,7 @@ export function buildReviewMenu(props: EditorChromeProps): EditorMenu {
             label: 'Spelling',
             icon: <TextAa size={16} aria-hidden />,
             pressed: props.spelling,
+            hidden: true,
             hint: "Underlines words the browser's dictionary flags. No document text leaves this device, and it is not a legal correctness check.",
             stayOpen: true,
             run: props.onToggleSpelling,
@@ -218,6 +226,7 @@ export function buildViewMenu(
   props: EditorChromeProps,
   actions: EditorChromeActions,
 ): EditorMenu {
+  const toolbarLayout = actions.toolbarLayout ?? 'ribbon'
   return {
     id: 'view',
     label: 'View',
@@ -240,6 +249,33 @@ export function buildViewMenu(
             pressed: props.view === 'web',
             stayOpen: true,
             run: () => props.onView('web'),
+          },
+        ],
+      },
+      {
+        label: 'Zoom',
+        commands: [
+          {
+            id: 'zoom-out',
+            label: 'Zoom out',
+            icon: <MagnifyingGlassMinus size={16} aria-hidden />,
+            disabled: props.zoom <= 50,
+            disabledReason: 'Already at the smallest zoom.',
+            run: () => props.onZoom(Math.max(50, props.zoom - 10)),
+          },
+          {
+            id: 'zoom-reset',
+            label: `${String(props.zoom)}%`,
+            hint: 'Reset zoom to 100%',
+            run: () => props.onZoom(100),
+          },
+          {
+            id: 'zoom-in',
+            label: 'Zoom in',
+            icon: <MagnifyingGlassPlus size={16} aria-hidden />,
+            disabled: props.zoom >= 200,
+            disabledReason: 'Already at the largest zoom.',
+            run: () => props.onZoom(Math.min(200, props.zoom + 10)),
           },
         ],
       },
@@ -275,13 +311,13 @@ export function buildViewMenu(
         ],
       },
       {
-        label: 'Toolbar',
+        label: 'Ribbon layout',
+        select: { label: 'Ribbon layout' },
         commands: [
           {
             id: 'toolbar-ribbon',
-            label: 'Toolbar at top',
-            icon: <AlignTop size={16} aria-hidden />,
-            pressed: actions.toolbarLayout === 'ribbon',
+            label: 'Ribbon',
+            checked: toolbarLayout === 'ribbon',
             disabled: !actions.onToolbarLayout,
             disabledReason: 'The toolbar layout cannot be changed here.',
             stayOpen: true,
@@ -289,9 +325,8 @@ export function buildViewMenu(
           },
           {
             id: 'toolbar-floating',
-            label: 'Floating toolbar',
-            icon: <AlignBottom size={16} aria-hidden />,
-            pressed: actions.toolbarLayout === 'floating',
+            label: 'Floating',
+            checked: toolbarLayout === 'floating',
             disabled: !actions.onToolbarLayout,
             disabledReason: 'The toolbar layout cannot be changed here.',
             stayOpen: true,
@@ -299,37 +334,12 @@ export function buildViewMenu(
           },
           {
             id: 'toolbar-hidden',
-            label: 'Hide toolbar',
-            icon: <EyeSlash size={16} aria-hidden />,
-            pressed: actions.toolbarLayout === 'hidden',
+            label: 'Hidden',
+            checked: toolbarLayout === 'hidden',
             disabled: !actions.onToolbarLayout,
             disabledReason: 'The toolbar layout cannot be changed here.',
             stayOpen: true,
             run: () => actions.onToolbarLayout?.('hidden'),
-          },
-        ],
-      },
-      {
-        label: 'Zoom',
-        commands: [
-          {
-            id: 'zoom-in',
-            label: 'Zoom in',
-            icon: <MagnifyingGlassPlus size={16} aria-hidden />,
-            run: () => props.onZoom(Math.min(200, props.zoom + 10)),
-          },
-          {
-            id: 'zoom-out',
-            label: 'Zoom out',
-            icon: <MagnifyingGlassMinus size={16} aria-hidden />,
-            run: () => props.onZoom(Math.max(50, props.zoom - 10)),
-          },
-          {
-            id: 'zoom-reset',
-            label: 'Actual size',
-            icon: <ArrowsInSimple size={16} aria-hidden />,
-            hint: `${String(props.zoom)}% now`,
-            run: () => props.onZoom(100),
           },
         ],
       },

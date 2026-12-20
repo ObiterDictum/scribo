@@ -401,45 +401,13 @@ body {
   line-height: 1.5;
 }
 
-/* ── Toolbar extras ─────────────────────────────────────────────────── */
+/* ── History panel actions ──────────────────────────────────────────── */
 
-.pg-version-chip {
-  display: inline-flex;
+.pg-history-actions {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--scribo-line);
-  border-radius: var(--scribo-radius-pill);
-  background: var(--scribo-raised);
-  color: var(--scribo-muted);
-  font-family: var(--scribo-font-mono);
-  font-size: 10.5px;
-  white-space: nowrap;
-}
-
-.pg-toolbar-btn {
-  height: 26px;
-  padding: 0 9px;
-  border: 1px solid var(--scribo-line);
-  border-radius: var(--scribo-radius-md);
-  background: var(--scribo-fill);
-  color: var(--scribo-ink);
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.pg-toolbar-btn:hover {
-  background: var(--scribo-fill-hover);
-  border-color: var(--scribo-line-strong);
-}
-
-.pg-toolbar-btn[aria-pressed='true'] {
-  border-color: var(--scribo-accent);
-  background: var(--scribo-accent-soft);
-  color: var(--scribo-accent-pressed);
+  gap: 8px;
 }
 
 /* ── Right-hand side panel ──────────────────────────────────────────── */

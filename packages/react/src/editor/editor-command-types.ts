@@ -60,6 +60,7 @@ export type InsertRibbonProps = {
   onSectionBreak?: () => void
   citationStyle?: CitationStyle
   onCitationStyle?: (style: CitationStyle) => void
+  canInsertAuthority?: boolean
 }
 
 export type EditorChromeProps = InsertRibbonProps & {
@@ -87,6 +88,7 @@ export type EditorChromeProps = InsertRibbonProps & {
   onZoom: (next: number) => void
   onExportText?: () => void
   onExportShareSafe?: () => void
+  onRedact?: () => void
   onDownload?: () => void
   onPrint: () => void
   onUndo: () => void

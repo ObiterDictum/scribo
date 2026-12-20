@@ -36,7 +36,6 @@ import {
   type FormatDrafts,
   type FormatTarget,
 } from '@scribo/core'
-import { Button } from '../ui'
 import {
   TextAa,
   TextAlignCenter,
@@ -189,8 +188,8 @@ export interface ScriboEditorProps {
   onRedo?: () => void
   canRedo?: boolean
   onDownload?: () => void
-  onSimulateStaleEdit?: () => void
-  toolbarExtras?: ReactNode
+  versionLabel?: string
+  canInsertAuthority?: boolean
   sidePanel?: ReactNode
   sidePanelOpen?: boolean
   onToggleSidePanel?: () => void
@@ -218,8 +217,8 @@ export function ScriboEditor({
   onRedo,
   canRedo = false,
   onDownload,
-  onSimulateStaleEdit,
-  toolbarExtras,
+  versionLabel,
+  canInsertAuthority,
   sidePanel,
   sidePanelOpen,
   onToggleSidePanel,
@@ -233,7 +232,11 @@ export function ScriboEditor({
     format: EMPTY_FORMAT,
   }))
   const [selectedParagraphId, setSelectedParagraphId] = useState<string | null>(
-    null,
+    () => documentStory(model)?.paragraphs[0]?.id ?? null,
+  )
+  const firstParagraphId = useMemo(
+    () => documentStory(model)?.paragraphs[0]?.id ?? null,
+    [model],
   )
   const [restoreCaret, setRestoreCaret] = useState<{
     paragraphId: string
@@ -281,6 +284,22 @@ export function ScriboEditor({
   const currentZoom = clampZoom(zoom ?? internalZoom)
   const rulerShown = showRuler ?? internalRuler
   const navOpen = sidePanelOpen ?? internalNavOpen
+
+  useEffect(() => {
+    setSelectedParagraphId((current) => {
+      if (current !== null) {
+        const inModel = documentStory(model)?.paragraphs.some(
+          (paragraph) => paragraph.id === current,
+        )
+        if (inModel) return current
+        const inInserts = session.editor.inserts.some(
+          (item) => item.clientId === current,
+        )
+        if (inInserts) return current
+      }
+      return firstParagraphId
+    })
+  }, [model, firstParagraphId, session.editor.inserts])
 
   const commitEditorState = useLatestCallback((next: EditorState) => {
     setSession((current) => {
@@ -856,6 +875,7 @@ export function ScriboEditor({
         : 'Saving is not available here.',
     breakUnavailable: 'Breaks are not available in this build.',
     citationStyle: 'oscola',
+    canInsertAuthority,
   }
 
   const menus = editorMenus(chromeProps, actions)
@@ -880,28 +900,6 @@ export function ScriboEditor({
       ? sidePanel
       : undefined
 
-  const quickExtras = (
-    <>
-      <span
-        className="scribo-document-title truncate text-caption font-semibold text-ink"
-        title={title ?? 'Document'}
-      >
-        {title ?? 'Document'}
-      </span>
-      {onSimulateStaleEdit ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          title="Simulate a stale edit"
-          onClick={onSimulateStaleEdit}
-        >
-          Simulate stale edit
-        </Button>
-      ) : null}
-      {toolbarExtras}
-    </>
-  )
-
   return (
     <section
       data-scribo-editor
@@ -913,11 +911,13 @@ export function ScriboEditor({
         menus={menus}
         props={chromeProps}
         onOpenPalette={() => setPaletteOpen(true)}
-        onOpenFormatting={openFormattingPanel}
-        onOpenFind={() => setFindOpen(true)}
-        quickExtras={quickExtras}
+        documentTitle={title}
+        versionLabel={versionLabel}
+        showSidePanelToggle={
+          onToggleSidePanel !== undefined || sidePanel !== undefined
+        }
         formattingStrip={
-          <HomeFormattingStrip
+          <FormatBar
             format={format}
             editing={editing}
             onOpenFormatting={openFormattingPanel}
@@ -1081,7 +1081,7 @@ export function ScriboEditor({
   )
 }
 
-function HomeFormattingStrip({
+function FormatBar({
   format,
   editing,
   onOpenFormatting,
@@ -1101,6 +1101,18 @@ function HomeFormattingStrip({
   ]
   const sizeOptions = [{ value: '', label: 'Default' }, ...FONT_SIZE_OPTIONS]
   const colourOptions = [{ value: '', label: 'Automatic' }, ...FONT_COLOURS]
+  const styleOptions = [
+    { value: '', label: 'No direct style' },
+    ...format.paragraphStyles.map((style) => ({
+      value: style.styleId,
+      label: paragraphStyleLabel(style.name, style.styleId),
+    })),
+  ]
+  const stylesDisabled = disabled || format.paragraphStyles.length === 0
+  const stylesReason =
+    format.paragraphStyles.length === 0
+      ? 'This document has no paragraph styles.'
+      : disabledReason
   return (
     <>
       <EditorSelect
@@ -1125,7 +1137,7 @@ function HomeFormattingStrip({
           format.onFontSize(value === '' ? null : Number(value))
         }
       />
-      <span className="scribo-format-strip-divider" aria-hidden />
+      <FormatDivider />
       <EditorIconButton
         label="Bold"
         hint="Bold"
@@ -1162,7 +1174,7 @@ function HomeFormattingStrip({
         onClick={format.onToggleStrikethrough}
         icon={<TextStrikethrough size={16} aria-hidden />}
       />
-      <span className="scribo-format-strip-divider" aria-hidden />
+      <FormatDivider />
       <EditorIconButton
         label="Align left"
         hint="Align left"
@@ -1199,7 +1211,7 @@ function HomeFormattingStrip({
         onClick={() => format.onAlignment('both')}
         icon={<TextAlignJustify size={16} aria-hidden />}
       />
-      <span className="scribo-format-strip-divider" aria-hidden />
+      <FormatDivider />
       <EditorSelect
         label="Text colour"
         className="scribo-text-colour w-32"
@@ -1209,15 +1221,42 @@ function HomeFormattingStrip({
         disabledReason={disabledReason}
         onChange={(value) => format.onColour(value === '' ? null : value)}
       />
-      <span className="scribo-format-strip-divider" aria-hidden />
+      <FormatDivider />
+      <EditorSelect
+        label="Paragraph style"
+        className="scribo-paragraph-style w-44"
+        value={format.paragraphStyleMixed ? '__mixed' : format.paragraphStyleId}
+        options={styleOptions}
+        disabled={stylesDisabled}
+        disabledReason={stylesReason}
+        placeholder={format.paragraphStyleMixed ? 'Mixed styles' : 'Style'}
+        onChange={(value) =>
+          format.onParagraphStyle(value === '' ? null : value)
+        }
+      />
+      <FormatDivider />
       <EditorIconButton
-        label="Formatting panel"
+        label="More formatting"
         hint="Font, paragraph and page"
         onClick={onOpenFormatting}
         icon={<TextAa size={16} aria-hidden />}
       />
     </>
   )
+}
+
+function FormatDivider() {
+  return <span className="scribo-ribbon-divider" aria-hidden />
+}
+
+function paragraphStyleLabel(name: string, styleId: string) {
+  const label = name.trim() === '' ? styleId : name.trim()
+  return label
+    .split(/(\s+)/u)
+    .map((part) =>
+      /^\s+$/u.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1),
+    )
+    .join('')
 }
 
 function renderChangesPanel(

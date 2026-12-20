@@ -1,93 +1,98 @@
-import { revealDocumentRedactionRuns } from './document-actions'
 import {
   ALL_COMMANDS_SHORTCUT,
   EDITING_HINT,
   type EditorChromeActions,
   type EditorChromeProps,
   type EditorMenu,
+  type EditorMenuGroup,
 } from './editor-command-types'
 
 export function buildFileMenu(props: EditorChromeProps): EditorMenu {
+  const groups: EditorMenuGroup[] = [
+    {
+      label: 'Document',
+      commands: [
+        {
+          id: 'save',
+          label: 'Save',
+          host: 'quick-access',
+          shortcut: ['primary', 'S'],
+          disabled: !props.canSave,
+          disabledReason: props.saveReason,
+          run: props.onSave,
+        },
+        {
+          id: 'info',
+          label: 'Document information',
+          pressed: props.infoOpen,
+          disabled: props.onToggleInfo === undefined,
+          disabledReason: 'The document detail is not loaded.',
+          stayOpen: true,
+          run: props.onToggleInfo,
+        },
+        {
+          id: 'download',
+          label: 'Download .docx',
+          shortcut: ['primary', 'alt', 'S'],
+          disabled: props.onDownload === undefined,
+          disabledReason: 'Download is not available here.',
+          run: props.onDownload,
+        },
+        {
+          id: 'export',
+          label: 'Export plain text',
+          disabled: props.onExportText === undefined,
+          disabledReason: 'Plain text export is not available here.',
+          run: props.onExportText,
+        },
+        ...(props.onExportShareSafe === undefined
+          ? []
+          : [
+              {
+                id: 'export-share-safe',
+                label: 'Share-safe export',
+                hint: 'Removes metadata and comments, and unlinks external hyperlinks',
+                run: props.onExportShareSafe,
+              },
+            ]),
+        {
+          id: 'print',
+          label: 'Print',
+          shortcut: ['primary', 'P'],
+          run: props.onPrint,
+        },
+      ],
+    },
+  ]
+  if (props.onOpenCompare) {
+    groups.push({
+      label: 'Versions',
+      commands: [
+        {
+          id: 'compare',
+          label: 'Compare versions',
+          opensSurface: true,
+          run: props.onOpenCompare,
+        },
+      ],
+    })
+  }
+  if (props.onRedact) {
+    groups.push({
+      label: 'Redaction',
+      commands: [
+        {
+          id: 'redact',
+          label: 'Redact this document',
+          run: props.onRedact,
+        },
+      ],
+    })
+  }
   return {
     id: 'file',
     label: 'File',
-    groups: [
-      {
-        label: 'Document',
-        commands: [
-          {
-            id: 'save',
-            label: 'Save',
-            host: 'quick-access',
-            shortcut: ['primary', 'S'],
-            disabled: !props.canSave,
-            disabledReason: props.saveReason,
-            run: props.onSave,
-          },
-          {
-            id: 'info',
-            label: 'Document information',
-            pressed: props.infoOpen,
-            disabled: props.onToggleInfo === undefined,
-            disabledReason: 'The document detail is not loaded.',
-            stayOpen: true,
-            run: props.onToggleInfo,
-          },
-          {
-            id: 'download',
-            label: 'Download .docx',
-            shortcut: ['primary', 'alt', 'S'],
-            disabled: props.onDownload === undefined,
-            disabledReason: 'Download is not available here.',
-            run: props.onDownload,
-          },
-          {
-            id: 'export',
-            label: 'Export plain text',
-            disabled: props.onExportText === undefined,
-            disabledReason: 'Plain text export is not available here.',
-            run: props.onExportText,
-          },
-          {
-            id: 'export-share-safe',
-            label: 'Share-safe export',
-            hint: 'Removes metadata and comments, and unlinks external hyperlinks',
-            disabled: props.onExportShareSafe === undefined,
-            disabledReason: 'Share-safe export is not available here.',
-            run: props.onExportShareSafe,
-          },
-          {
-            id: 'print',
-            label: 'Print',
-            shortcut: ['primary', 'P'],
-            run: props.onPrint,
-          },
-        ],
-      },
-      {
-        label: 'Versions',
-        commands: [
-          {
-            id: 'compare',
-            label: 'Compare versions',
-            opensSurface: true,
-            disabled: props.onOpenCompare === undefined,
-            disabledReason: 'Two stored versions are needed to compare.',
-            run: props.onOpenCompare,
-          },
-        ],
-      },
-      {
-        label: 'Redaction',
-        commands: [
-          {
-            id: 'redact',
-            label: 'Redact this document',
-            run: revealDocumentRedactionRuns,
-          },
-        ],
-      },
-    ],
+    groups,
   }
 }
 

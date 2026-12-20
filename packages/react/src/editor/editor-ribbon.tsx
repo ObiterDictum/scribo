@@ -1,23 +1,14 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { KeyboardHint, cn } from '../ui'
+import { KeyboardHint } from '../ui'
 import {
-  AlignBottom,
   AlignTop,
   ArrowClockwise,
   ArrowCounterClockwise,
-  Browser,
   CaretDown,
   CaretUp,
   Command,
-  DownloadSimple,
-  FileDoc,
   FloppyDisk,
-  MagnifyingGlass,
-  MagnifyingGlassMinus,
-  MagnifyingGlassPlus,
-  Printer,
-  Ruler,
-  TextAa,
+  SidebarSimple,
 } from '../ui/icons'
 import { formatShortcut, isMacPlatform, shortcutAttribute } from '@scribo/core'
 import {
@@ -42,30 +33,21 @@ type EditorRibbonProps = {
   menus: readonly EditorMenu[]
   props: EditorChromeProps
   onOpenPalette: () => void
-  onOpenFormatting?: () => void
-  onOpenFind?: () => void
-  quickExtras?: ReactNode
+  documentTitle?: string
+  versionLabel?: string
+  showSidePanelToggle?: boolean
   formattingStrip?: ReactNode
   layout?: ToolbarLayout
   onLayout?: (layout: ToolbarLayout) => void
-}
-
-function tabClassName(selected: boolean) {
-  return cn(
-    'scribo-ribbon-tab inline-flex h-7 items-center rounded-sm px-2.5 text-caption whitespace-nowrap transition-colors duration-150',
-    'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-    selected ? 'bg-fill text-ink' : 'text-muted hover:bg-hover hover:text-ink',
-    'data-[popup-open]:bg-fill data-[popup-open]:text-ink',
-  )
 }
 
 export function EditorRibbon({
   menus,
   props,
   onOpenPalette,
-  onOpenFormatting,
-  onOpenFind,
-  quickExtras,
+  documentTitle,
+  versionLabel,
+  showSidePanelToggle = false,
   formattingStrip,
   layout = 'ribbon',
   onLayout,
@@ -125,7 +107,7 @@ export function EditorRibbon({
             aria-selected={selected}
             aria-controls={panelId(menu.id)}
             tabIndex={selected ? 0 : -1}
-            className={tabClassName(selected)}
+            className="scribo-ribbon-tab"
             onClick={(event) => selectTab(menu.id, event.detail === 0)}
           >
             {menu.label}
@@ -140,11 +122,13 @@ export function EditorRibbon({
       role="tabpanel"
       id={panelId(active.id)}
       aria-labelledby={tabId(active.id)}
-      className="scribo-ribbon-panel flex shrink-0 items-center"
+      className="scribo-ribbon-panel flex shrink-0 items-center gap-1"
     >
-      {active.groups.map((group) => (
-        <RibbonGroup key={group.label} group={group} />
-      ))}
+      {active.id === 'format' && formattingStrip
+        ? formattingStrip
+        : active.groups.map((group) => (
+            <RibbonGroup key={group.label} group={group} />
+          ))}
     </div>
   ) : null
 
@@ -176,14 +160,8 @@ export function EditorRibbon({
             data-editor-toolbar
             role="toolbar"
             aria-label="Document toolbar"
-            className="flex min-w-0 items-center gap-1 overflow-x-auto"
+            className="scribo-floating-panel flex min-w-0 items-center gap-1 overflow-x-auto"
           >
-            <RibbonQuickAccess
-              props={props}
-              onOpenFormatting={onOpenFormatting}
-              onOpenFind={onOpenFind}
-            />
-            <ToolbarDivider />
             {panel}
           </div>
           <ToolbarDivider />
@@ -206,44 +184,79 @@ export function EditorRibbon({
   }
 
   return (
-    <div className="scribo-ribbon shrink-0 border-b border-line bg-surface">
-      <div className="scribo-ribbon-tabs-row flex items-center gap-2 px-3 pt-1">
+    <div className="scribo-ribbon shrink-0">
+      <div className="scribo-ribbon-tabs-row flex items-center gap-2 px-3">
         {tabList}
-        <div className="ms-auto flex shrink-0 items-center gap-1">
-          {quickExtras}
-          {onLayout ? (
+        <div className="scribo-ribbon-actions ms-auto flex shrink-0 items-center gap-1.5">
+          <span
+            className="scribo-document-title truncate"
+            title={documentTitle ?? 'Document'}
+          >
+            {documentTitle ?? 'Document'}
+          </span>
+          {versionLabel ? (
+            <span
+              className="scribo-version-pill"
+              title={`Version ${versionLabel}`}
+            >
+              {versionLabel}
+            </span>
+          ) : null}
+          <ToolbarDivider />
+          <EditorIconButton
+            label="Save"
+            hint={`Save (${formatShortcut(['primary', 'S'])})`}
+            disabled={!props.canSave}
+            disabledReason={props.saveReason}
+            onClick={props.onSave}
+            icon={<FloppyDisk size={16} aria-hidden />}
+          />
+          <EditorIconButton
+            label="Undo"
+            hint={`Undo (${formatShortcut(['primary', 'Z'])})`}
+            disabled={!props.canEdit || !props.canUndo}
+            disabledReason={
+              !props.canEdit
+                ? EDITING_HINT
+                : props.canUndo
+                  ? undefined
+                  : 'Nothing to undo'
+            }
+            onClick={props.onUndo}
+            icon={<ArrowCounterClockwise size={16} aria-hidden />}
+          />
+          <EditorIconButton
+            label="Redo"
+            hint={`Redo (${formatShortcut(['primary', 'shift', 'Z'])})`}
+            disabled={!props.canEdit || !props.canRedo}
+            disabledReason={
+              !props.canEdit
+                ? EDITING_HINT
+                : props.canRedo
+                  ? undefined
+                  : 'Nothing to redo'
+            }
+            onClick={props.onRedo}
+            icon={<ArrowClockwise size={16} aria-hidden />}
+          />
+          {showSidePanelToggle ? (
             <EditorIconButton
-              label="Float toolbar"
-              hint="Float the toolbar at the bottom of the page"
-              onClick={() => changeLayout('floating')}
-              icon={<AlignBottom size={16} aria-hidden />}
+              label={props.navOpen ? 'Hide panel' : 'Show panel'}
+              hint={props.navOpen ? 'Hide side panel' : 'Show side panel'}
+              pressed={props.navOpen}
+              onClick={props.onToggleNavPane}
+              icon={<SidebarSimple size={16} aria-hidden />}
             />
           ) : null}
           <AllCommands onOpenPalette={onOpenPalette} />
         </div>
       </div>
-      {formattingStrip ? (
-        <div
-          className="scribo-format-strip flex flex-wrap items-center gap-1 px-3 py-1"
-          data-format-strip
-          role="toolbar"
-          aria-label="Home formatting"
-        >
-          {formattingStrip}
-        </div>
-      ) : null}
       <div
         data-editor-toolbar
         role="toolbar"
         aria-label="Document toolbar"
-        className="flex min-w-0 items-center gap-1 overflow-x-auto px-3 py-1"
+        className="scribo-ribbon-panel-row flex min-w-0 items-center gap-1 px-3"
       >
-        <RibbonQuickAccess
-          props={props}
-          onOpenFormatting={onOpenFormatting}
-          onOpenFind={onOpenFind}
-        />
-        <ToolbarDivider />
         {panel}
       </div>
     </div>
@@ -259,7 +272,7 @@ function AllCommands({ onOpenPalette }: { onOpenPalette: () => void }) {
       hint={`All commands (${shortcut})`}
       keyshortcuts={shortcutAttribute(ALL_COMMANDS_SHORTCUT, isMac)}
       onClick={onOpenPalette}
-      className="w-auto px-1.5"
+      className="scribo-ctrl-k w-auto shrink-0 px-1.5"
       icon={
         isMac ? (
           <Command size={16} aria-hidden />
@@ -286,134 +299,6 @@ function tabId(id: EditorMenuId) {
 
 function panelId(id: EditorMenuId) {
   return `ribbon-panel-${id}`
-}
-
-function RibbonQuickAccess({
-  props,
-  onOpenFormatting,
-  onOpenFind,
-}: {
-  props: EditorChromeProps
-  onOpenFormatting?: () => void
-  onOpenFind?: () => void
-}) {
-  const setZoom = (next: number) =>
-    props.onZoom(Math.min(200, Math.max(50, next)))
-  return (
-    <div
-      role="group"
-      aria-label="Quick access"
-      className="scribo-ribbon-quick flex shrink-0 items-center gap-1"
-    >
-      <EditorIconButton
-        label="Save"
-        hint={`Save (${formatShortcut(['primary', 'S'])})`}
-        disabled={!props.canSave}
-        disabledReason={props.saveReason}
-        onClick={props.onSave}
-        icon={<FloppyDisk size={16} aria-hidden />}
-      />
-      <EditorIconButton
-        label="Undo"
-        hint={`Undo (${formatShortcut(['primary', 'Z'])})`}
-        disabled={!props.canEdit || !props.canUndo}
-        disabledReason={
-          !props.canEdit
-            ? EDITING_HINT
-            : props.canUndo
-              ? undefined
-              : 'Nothing to undo'
-        }
-        onClick={props.onUndo}
-        icon={<ArrowCounterClockwise size={16} aria-hidden />}
-      />
-      <EditorIconButton
-        label="Redo"
-        hint={`Redo (${formatShortcut(['primary', 'shift', 'Z'])})`}
-        disabled={!props.canEdit || !props.canRedo}
-        disabledReason={
-          !props.canEdit
-            ? EDITING_HINT
-            : props.canRedo
-              ? undefined
-              : 'Nothing to redo'
-        }
-        onClick={props.onRedo}
-        icon={<ArrowClockwise size={16} aria-hidden />}
-      />
-      <ToolbarDivider />
-      <EditorIconButton
-        label="Download .docx"
-        hint="Download .docx"
-        disabled={!props.onDownload}
-        disabledReason="Download is not available here."
-        onClick={props.onDownload}
-        icon={<DownloadSimple size={16} aria-hidden />}
-      />
-      <EditorIconButton
-        label="Print"
-        hint={`Print (${formatShortcut(['primary', 'P'])})`}
-        onClick={props.onPrint}
-        icon={<Printer size={16} aria-hidden />}
-      />
-      {onOpenFind ? (
-        <EditorIconButton
-          label="Find and replace"
-          hint={`Find (${formatShortcut(['primary', 'F'])})`}
-          onClick={onOpenFind}
-          icon={<MagnifyingGlass size={16} aria-hidden />}
-        />
-      ) : null}
-      {onOpenFormatting ? (
-        <EditorIconButton
-          label="Formatting panel"
-          hint="Font, paragraph and page"
-          onClick={onOpenFormatting}
-          icon={<TextAa size={16} aria-hidden />}
-        />
-      ) : null}
-      <EditorIconButton
-        label="Toggle ruler"
-        pressed={props.rulerOn}
-        hint="Toggle ruler"
-        onClick={props.onToggleRuler}
-        icon={<Ruler size={16} aria-hidden />}
-      />
-      <EditorIconButton
-        label={props.view === 'print' ? 'Web layout' : 'Print layout'}
-        hint={
-          props.view === 'print'
-            ? 'Switch to web layout'
-            : 'Switch to print layout'
-        }
-        pressed={props.view === 'web'}
-        onClick={() => props.onView(props.view === 'print' ? 'web' : 'print')}
-        icon={
-          props.view === 'print' ? (
-            <Browser size={16} aria-hidden />
-          ) : (
-            <FileDoc size={16} aria-hidden />
-          )
-        }
-      />
-      <ToolbarDivider />
-      <EditorIconButton
-        label="Zoom out"
-        hint="Zoom out"
-        disabled={props.zoom <= 50}
-        onClick={() => setZoom(props.zoom - 10)}
-        icon={<MagnifyingGlassMinus size={16} aria-hidden />}
-      />
-      <span className="scribo-zoom-label tabular-nums">{props.zoom}%</span>
-      <EditorIconButton
-        label="Zoom in"
-        hint="Zoom in"
-        disabled={props.zoom >= 200}
-        onClick={() => setZoom(props.zoom + 10)}
-        icon={<MagnifyingGlassPlus size={16} aria-hidden />}
-      />
-    </div>
-  )
 }
 
 function ToolbarDivider() {
