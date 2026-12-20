@@ -1,0 +1,691 @@
+import { describe, expect, it } from 'bun:test'
+import { createHash } from 'node:crypto'
+
+import type { DocumentModelWire } from '@scribo/contracts'
+import type { DocumentVersionMeta } from '@scribo/core'
+
+import { buildConformanceCorpusFixture } from '../../ooxml/conformance/corpus-builder'
+import { conformanceCorpusManifest } from '../../ooxml/conformance/corpus-manifest'
+import { createPlaygroundApp, type PlaygroundApp } from './app'
+import type { DocumentSummary, RunSummary } from './model-summary'
+
+const DOCX_MIME =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+
+type DocumentPayload = {
+  documentId: string
+  title: string
+  version: DocumentVersionMeta
+  versions: DocumentVersionMeta[]
+  summary: DocumentSummary
+  model: DocumentModelWire
+}
+
+type VersionPayload = {
+  documentId: string
+  title: string
+  version: DocumentVersionMeta
+  summary: DocumentSummary
+  model: DocumentModelWire
+}
+
+type ErrorPayload = {
+  error: string
+  code: string
+  headVersionId?: string | null
+  issues?: Array<{ path: string; message: string }>
+}
+
+type ProfileListPayload = {
+  profiles: Array<{
+    id: string
+    title: string
+    profile: string
+    description: string
+    features: string[]
+    expectedBehavior: string
+    sha256: string
+  }>
+}
+
+type CompareResult =
+  | { equivalent: true }
+  | { equivalent: false; reason: string; partName?: string }
+
+type ComparePayload = {
+  documentId: string
+  title: string
+  left: DocumentVersionMeta
+  right: DocumentVersionMeta
+  equivalent: boolean
+  result: CompareResult
+  differences: Array<{ reason: string; partName?: string }>
+  summary: {
+    left: { versionId: string; counts: DocumentSummary['counts'] }
+    right: { versionId: string; counts: DocumentSummary['counts'] }
+  }
+}
+
+type DocumentsListPayload = {
+  documents: Array<{
+    documentId: string
+    title: string
+    versionCount: number
+    headVersion: DocumentVersionMeta | null
+  }>
+}
+
+function exactBuffer(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.byteLength)
+  new Uint8Array(buffer).set(bytes)
+  return buffer
+}
+
+function sha256Hex(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+function localUrl(path: string): string {
+  return `http://playground.local${path}`
+}
+
+async function fetchJson<T>(
+  app: PlaygroundApp,
+  path: string,
+  init?: RequestInit,
+) {
+  const response = await app.fetch(new Request(localUrl(path), init))
+  const body = (await response.json()) as T
+  return { response, body }
+}
+
+async function postJson<T>(app: PlaygroundApp, path: string, body: unknown) {
+  return fetchJson<T>(app, path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+function findRun(summary: DocumentSummary, runId: string): RunSummary {
+  for (const paragraph of summary.paragraphs) {
+    for (const run of paragraph.runs) {
+      if (run.id === runId) return run
+    }
+  }
+  throw new Error(`Expected run ${runId} in summary.`)
+}
+
+function firstNonEmptyRun(summary: DocumentSummary): RunSummary {
+  for (const paragraph of summary.paragraphs) {
+    for (const run of paragraph.runs) {
+      if (run.text.length > 0) return run
+    }
+  }
+  throw new Error('Expected a non-empty run in summary.')
+}
+
+function editBody(baseVersionId: string, runId: string, text: string) {
+  return {
+    baseVersionId,
+    operations: [{ type: 'replace_run_text', runId, text }],
+    reason: 'Typed editor test',
+  }
+}
+
+describe('Scribo playground HTTP app', () => {
+  it('serves offline-safe HTML with nosniff and reports six profiles', async () => {
+    const app = createPlaygroundApp()
+    const htmlResponse = await app.fetch(new Request(localUrl('/')))
+    expect(htmlResponse.status).toBe(200)
+    expect(htmlResponse.headers.get('content-type')).toContain('text/html')
+    expect(htmlResponse.headers.get('x-content-type-options')).toBe('nosniff')
+    const html = await htmlResponse.text()
+    expect(html).toContain('Scribo Playground')
+    expect(html).toContain('Simulate stale edit')
+    expect(html).toContain('replace_run_text')
+    expect(html).not.toContain('http://')
+    expect(html).not.toContain('https://')
+
+    const health = await fetchJson<{ ok: boolean; profiles: number }>(
+      app,
+      '/api/health',
+    )
+    expect(health.response.status).toBe(200)
+    expect(health.response.headers.get('x-content-type-options')).toBe(
+      'nosniff',
+    )
+    expect(health.body).toEqual({ ok: true, profiles: 6 })
+
+    const profiles = await fetchJson<ProfileListPayload>(app, '/api/profiles')
+    expect(profiles.response.status).toBe(200)
+    expect(profiles.body.profiles).toHaveLength(6)
+    expect(profiles.body.profiles.map((entry) => entry.id)).toEqual(
+      conformanceCorpusManifest.map((entry) => entry.id),
+    )
+    expect(profiles.body.profiles.map((entry) => entry.sha256)).toEqual(
+      conformanceCorpusManifest.map((entry) => entry.sha256),
+    )
+  })
+
+  it('serves the editor stylesheet and bundles the React client on first request', async () => {
+    const app = createPlaygroundApp()
+    const htmlResponse = await app.fetch(new Request(localUrl('/')))
+    const html = await htmlResponse.text()
+    expect(html).toContain('/assets/editor.css')
+    expect(html).toContain('/assets/app.js')
+    expect(html).toContain('<div id="root"></div>')
+
+    const css = await app.fetch(new Request(localUrl('/assets/editor.css')))
+    expect(css.status).toBe(200)
+    expect(css.headers.get('content-type')).toContain('text/css')
+    expect(css.headers.get('x-content-type-options')).toBe('nosniff')
+    const cssBody = await css.text()
+    expect(cssBody).toContain('--scribo-paper')
+    expect(cssBody).toContain('.pg-app')
+
+    const script = await app.fetch(new Request(localUrl('/assets/app.js')))
+    expect(script.status).toBe(200)
+    expect(script.headers.get('content-type')).toMatch(/javascript|ecmascript/u)
+    expect(script.headers.get('x-content-type-options')).toBe('nosniff')
+    const scriptBody = await script.text()
+    expect(scriptBody.length).toBeGreaterThan(500)
+    expect(scriptBody).toContain('Scribo')
+  })
+
+  it('returns the parsed document model alongside the legacy summary fields', async () => {
+    const app = createPlaygroundApp()
+    const created = await postJson<DocumentPayload>(
+      app,
+      '/api/documents/from-profile',
+      { profileId: 'numbered-clauses-defined-terms' },
+    )
+    expect(created.response.status).toBe(200)
+    const model = created.body.model
+    expect(model.stories.length).toBeGreaterThan(0)
+    const documentStory = model.stories.find(
+      (story) => story.kind === 'document',
+    )
+    expect(documentStory).toBeDefined()
+    expect(documentStory?.paragraphs.length).toBeGreaterThan(0)
+    expect(documentStory?.paragraphs[0]?.id.length).toBeGreaterThan(0)
+    expect(Array.isArray(documentStory?.paragraphs[0]?.runs)).toBe(true)
+
+    const fetched = await fetchJson<DocumentPayload>(
+      app,
+      `/api/documents/${created.body.documentId}`,
+    )
+    expect(fetched.response.status).toBe(200)
+    expect(fetched.body.model.stories.length).toBe(
+      created.body.model.stories.length,
+    )
+
+    const version = await fetchJson<VersionPayload>(
+      app,
+      `/api/documents/${created.body.documentId}/versions/${created.body.version.versionId}`,
+    )
+    expect(version.response.status).toBe(200)
+    expect(version.body.model.stories.length).toBeGreaterThan(0)
+  })
+
+  it('loads all six synthetic legal .docx profiles and downloads them matching manifest sha256', async () => {
+    const app = createPlaygroundApp()
+    for (const entry of conformanceCorpusManifest) {
+      const created = await postJson<DocumentPayload>(
+        app,
+        '/api/documents/from-profile',
+        { profileId: entry.id },
+      )
+      expect(created.response.status).toBe(200)
+      const payload = created.body
+      expect(payload.title).toBe(entry.title)
+      expect(payload.documentId.length).toBeGreaterThan(0)
+      expect(payload.version.parentVersionId).toBeNull()
+      expect(payload.versions).toHaveLength(1)
+      expect(payload.versions[0]?.versionId).toBe(payload.version.versionId)
+      expect(payload.summary.counts.paragraphs).toBe(
+        payload.summary.paragraphs.length,
+      )
+      expect(payload.summary.counts.paragraphs).toBeGreaterThan(0)
+      expect(
+        payload.summary.stories.some((story) => story.kind === 'document'),
+      ).toBe(true)
+      for (const paragraph of payload.summary.paragraphs) {
+        expect(paragraph.id.length).toBeGreaterThan(0)
+        expect(Array.isArray(paragraph.runs)).toBe(true)
+        for (const run of paragraph.runs) {
+          expect(run.id.length).toBeGreaterThan(0)
+          expect(typeof run.text).toBe('string')
+          expect(Array.isArray(run.emphasis)).toBe(true)
+        }
+      }
+      if (entry.id === 'preexisting-tracked-changes') {
+        expect(payload.summary.counts.trackedChanges).toBeGreaterThan(0)
+      }
+      if (entry.id === 'comments-and-replies') {
+        expect(payload.summary.counts.comments).toBeGreaterThan(0)
+      }
+      if (entry.id === 'sections-notes-headers-footers') {
+        expect(payload.summary.counts.footnotes).toBeGreaterThan(0)
+        expect(payload.summary.counts.endnotes).toBeGreaterThan(0)
+      }
+      if (entry.id === 'tables-fields-bundle') {
+        expect(payload.summary.counts.tables).toBeGreaterThan(0)
+      }
+
+      const download = await app.fetch(
+        new Request(
+          localUrl(
+            `/api/documents/${payload.documentId}/versions/${payload.version.versionId}/download`,
+          ),
+        ),
+      )
+      expect(download.status).toBe(200)
+      expect(download.headers.get('content-type')).toBe(DOCX_MIME)
+      expect(download.headers.get('x-content-type-options')).toBe('nosniff')
+      const disposition = download.headers.get('content-disposition') ?? ''
+      expect(disposition).toContain('attachment; filename="')
+      expect(disposition).toContain(`${entry.id}.docx`)
+      const bytes = new Uint8Array(await download.arrayBuffer())
+      expect(bytes[0]).toBe(0x50)
+      expect(bytes[1]).toBe(0x4b)
+      expect(sha256Hex(bytes)).toBe(entry.sha256)
+    }
+  })
+
+  it('applies typed edits, refuses stale writers, restores append-only history and compares versions', async () => {
+    const app = createPlaygroundApp()
+    const created = await postJson<DocumentPayload>(
+      app,
+      '/api/documents/from-profile',
+      { profileId: 'mixed-styles-direct-formatting' },
+    )
+    expect(created.response.status).toBe(200)
+    const v1 = created.body.version
+    const originalRun = firstNonEmptyRun(created.body.summary)
+
+    const editedText = 'Edited paragraph text for playground verification'
+    const edited = await postJson<DocumentPayload>(
+      app,
+      `/api/documents/${created.body.documentId}/edits`,
+      editBody(v1.versionId, originalRun.id, editedText),
+    )
+    expect(edited.response.status).toBe(200)
+    const v2 = edited.body.version
+    expect(v2.versionId).not.toBe(v1.versionId)
+    expect(v2.parentVersionId).toBe(v1.versionId)
+    expect(v2.reason).toBe('Typed editor test')
+    expect(edited.body.versions).toHaveLength(2)
+    expect(edited.body.versions[0]?.contentHash).toBe(v1.contentHash)
+    expect(edited.body.summary.counts.paragraphs).toBe(
+      created.body.summary.counts.paragraphs,
+    )
+    expect(findRun(edited.body.summary, originalRun.id).text).toBe(editedText)
+
+    const stale = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${created.body.documentId}/edits`,
+      {
+        baseVersionId: v1.versionId,
+        operations: [
+          {
+            type: 'replace_run_text',
+            runId: originalRun.id,
+            text: 'Stale edit must not be stored',
+          },
+        ],
+        reason: 'Stale attempt',
+      },
+    )
+    expect(stale.response.status).toBe(409)
+    expect(stale.body.code).toBe('stale_base_version')
+    expect(stale.body.headVersionId).toBe(v2.versionId)
+    expect(stale.body.error.length).toBeGreaterThan(0)
+
+    const current = await fetchJson<DocumentPayload>(
+      app,
+      `/api/documents/${created.body.documentId}`,
+    )
+    expect(current.response.status).toBe(200)
+    expect(current.body.version.versionId).toBe(v2.versionId)
+    expect(current.body.versions).toHaveLength(2)
+    expect(findRun(current.body.summary, originalRun.id).text).toBe(editedText)
+    expect(current.body.versions[0]?.contentHash).toBe(v1.contentHash)
+
+    const restored = await postJson<DocumentPayload>(
+      app,
+      `/api/documents/${created.body.documentId}/restore`,
+      { targetVersionId: v1.versionId, reason: 'Restore baseline' },
+    )
+    expect(restored.response.status).toBe(200)
+    const v3 = restored.body.version
+    expect(v3.versionId).not.toBe(v1.versionId)
+    expect(v3.versionId).not.toBe(v2.versionId)
+    expect(v3.parentVersionId).toBe(v2.versionId)
+    expect(v3.contentHash).toBe(v1.contentHash)
+    expect(v3.reason).toBe('Restore baseline')
+    expect(restored.body.versions.map((version) => version.versionId)).toEqual([
+      v1.versionId,
+      v2.versionId,
+      v3.versionId,
+    ])
+    expect(restored.body.versions[0]?.contentHash).toBe(v1.contentHash)
+    expect(restored.body.versions[1]?.contentHash).toBe(v2.contentHash)
+    expect(findRun(restored.body.summary, originalRun.id).text).toBe(
+      originalRun.text,
+    )
+
+    const v1Read = await fetchJson<VersionPayload>(
+      app,
+      `/api/documents/${created.body.documentId}/versions/${v1.versionId}`,
+    )
+    expect(v1Read.response.status).toBe(200)
+    expect(findRun(v1Read.body.summary, originalRun.id).text).toBe(
+      originalRun.text,
+    )
+    const v2Read = await fetchJson<VersionPayload>(
+      app,
+      `/api/documents/${created.body.documentId}/versions/${v2.versionId}`,
+    )
+    expect(v2Read.response.status).toBe(200)
+    expect(findRun(v2Read.body.summary, originalRun.id).text).toBe(editedText)
+
+    const equivalent = await fetchJson<ComparePayload>(
+      app,
+      `/api/documents/${created.body.documentId}/compare?left=${v1.versionId}&right=${v3.versionId}`,
+    )
+    expect(equivalent.response.status).toBe(200)
+    expect(equivalent.body.equivalent).toBe(true)
+    expect(equivalent.body.result).toEqual({ equivalent: true })
+    expect(equivalent.body.differences).toEqual([])
+    expect(equivalent.body.summary.left.versionId).toBe(v1.versionId)
+    expect(equivalent.body.summary.right.versionId).toBe(v3.versionId)
+
+    const different = await fetchJson<ComparePayload>(
+      app,
+      `/api/documents/${created.body.documentId}/compare?left=${v1.versionId}&right=${v2.versionId}`,
+    )
+    expect(different.response.status).toBe(200)
+    expect(different.body.equivalent).toBe(false)
+    expect(different.body.differences.length).toBeGreaterThan(0)
+    expect(different.body.differences[0]?.partName).toBe('word/document.xml')
+    if (!different.body.result.equivalent) {
+      expect(different.body.result.reason.length).toBeGreaterThan(0)
+      expect(different.body.result.partName).toBe('word/document.xml')
+    }
+  })
+
+  it('uploads valid .docx bytes via raw and multipart requests and rejects invalid bytes', async () => {
+    const app = createPlaygroundApp()
+    const fixtureBytes = await buildConformanceCorpusFixture(
+      'comments-and-replies',
+    )
+
+    const rawResponse = await app.fetch(
+      new Request(localUrl('/api/documents/upload'), {
+        method: 'POST',
+        headers: { 'X-Filename': 'Synthetic Upload.docx' },
+        body: exactBuffer(fixtureBytes),
+      }),
+    )
+    expect(rawResponse.status).toBe(200)
+    const raw = (await rawResponse.json()) as DocumentPayload
+    expect(raw.title).toBe('Synthetic Upload')
+    expect(raw.version.parentVersionId).toBeNull()
+    expect(raw.summary.counts.comments).toBeGreaterThan(0)
+    const rawDownload = await app.fetch(
+      new Request(
+        localUrl(
+          `/api/documents/${raw.documentId}/versions/${raw.version.versionId}/download`,
+        ),
+      ),
+    )
+    expect(rawDownload.status).toBe(200)
+    expect(rawDownload.headers.get('content-disposition')).toBe(
+      'attachment; filename="Synthetic-Upload.docx"',
+    )
+
+    const form = new FormData()
+    form.append(
+      'file',
+      new File([exactBuffer(fixtureBytes)], 'Browser Upload.docx', {
+        type: DOCX_MIME,
+      }),
+    )
+    const multipartResponse = await app.fetch(
+      new Request(localUrl('/api/documents/upload'), {
+        method: 'POST',
+        body: form,
+      }),
+    )
+    expect(multipartResponse.status).toBe(200)
+    const multipart = (await multipartResponse.json()) as DocumentPayload
+    expect(multipart.title).toBe('Browser Upload')
+    expect(multipart.documentId).not.toBe(raw.documentId)
+    expect(multipart.summary.counts.paragraphs).toBeGreaterThan(0)
+
+    const invalidResponse = await app.fetch(
+      new Request(localUrl('/api/documents/upload'), {
+        method: 'POST',
+        headers: { 'X-Filename': 'broken.docx' },
+        body: exactBuffer(new Uint8Array([1, 2, 3, 4, 5])),
+      }),
+    )
+    expect(invalidResponse.status).toBe(400)
+    const invalid = (await invalidResponse.json()) as ErrorPayload
+    expect(invalid.code).toBe('invalid_docx')
+
+    const list = await fetchJson<DocumentsListPayload>(app, '/api/documents')
+    expect(list.response.status).toBe(200)
+    expect(list.body.documents).toHaveLength(2)
+    expect(list.body.documents.map((entry) => entry.title)).toEqual([
+      'Synthetic Upload',
+      'Browser Upload',
+    ])
+    for (const entry of list.body.documents) {
+      expect(entry.versionCount).toBe(1)
+      expect(entry.headVersion?.versionId).toBe('ver_1')
+    }
+  })
+
+  it('returns 400 for invalid edits and 404 for missing documents or versions', async () => {
+    const app = createPlaygroundApp()
+
+    const missingDoc = await fetchJson<ErrorPayload>(
+      app,
+      '/api/documents/missing',
+    )
+    expect(missingDoc.response.status).toBe(404)
+    expect(missingDoc.body.code).toBe('document_not_found')
+    const missingDocVersion = await fetchJson<ErrorPayload>(
+      app,
+      '/api/documents/missing/versions/ver_1',
+    )
+    expect(missingDocVersion.response.status).toBe(404)
+    expect(missingDocVersion.body.code).toBe('document_not_found')
+    const missingDocEdit = await postJson<ErrorPayload>(
+      app,
+      '/api/documents/missing/edits',
+      editBody('ver_1', 'run_1', 'x'),
+    )
+    expect(missingDocEdit.response.status).toBe(404)
+    expect(missingDocEdit.body.code).toBe('document_not_found')
+    const missingDocRestore = await postJson<ErrorPayload>(
+      app,
+      '/api/documents/missing/restore',
+      { targetVersionId: 'ver_1' },
+    )
+    expect(missingDocRestore.response.status).toBe(404)
+    const missingDocCompare = await fetchJson<ErrorPayload>(
+      app,
+      '/api/documents/missing/compare?left=ver_1&right=ver_2',
+    )
+    expect(missingDocCompare.response.status).toBe(404)
+
+    const created = await postJson<DocumentPayload>(
+      app,
+      '/api/documents/from-profile',
+      { profileId: 'numbered-clauses-defined-terms' },
+    )
+    const documentId = created.body.documentId
+    const v1 = created.body.version
+    const run = firstNonEmptyRun(created.body.summary)
+
+    const missingVersion = await fetchJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/versions/missing`,
+    )
+    expect(missingVersion.response.status).toBe(404)
+    expect(missingVersion.body.code).toBe('version_not_found')
+
+    const emptyOps = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/edits`,
+      { baseVersionId: v1.versionId, operations: [] },
+    )
+    expect(emptyOps.response.status).toBe(400)
+    expect(emptyOps.body.code).toBe('invalid_edit_request')
+    expect((emptyOps.body.issues ?? []).length).toBeGreaterThan(0)
+
+    const invalidRunOp = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/edits`,
+      {
+        baseVersionId: v1.versionId,
+        operations: [{ type: 'replace_run_text', runId: '', text: 'x' }],
+      },
+    )
+    expect(invalidRunOp.response.status).toBe(400)
+    expect(invalidRunOp.body.code).toBe('invalid_edit_request')
+
+    const missingBaseVersion = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/edits`,
+      {
+        operations: [{ type: 'replace_run_text', runId: run.id, text: 'x' }],
+      },
+    )
+    expect(missingBaseVersion.response.status).toBe(400)
+    expect(missingBaseVersion.body.code).toBe('invalid_edit_request')
+
+    const unknownBaseVersion = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/edits`,
+      editBody('ver_missing', run.id, 'x'),
+    )
+    expect(unknownBaseVersion.response.status).toBe(404)
+    expect(unknownBaseVersion.body.code).toBe('version_not_found')
+
+    const unknownRestoreTarget = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/restore`,
+      { targetVersionId: 'ver_missing' },
+    )
+    expect(unknownRestoreTarget.response.status).toBe(404)
+    expect(unknownRestoreTarget.body.code).toBe('version_not_found')
+
+    const missingCompareQuery = await fetchJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/compare`,
+    )
+    expect(missingCompareQuery.response.status).toBe(400)
+    expect(missingCompareQuery.body.code).toBe('invalid_compare_request')
+
+    const unknownCompareVersion = await fetchJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/compare?left=ver_missing&right=${v1.versionId}`,
+    )
+    expect(unknownCompareVersion.response.status).toBe(404)
+    expect(unknownCompareVersion.body.code).toBe('version_not_found')
+
+    const invalidJsonResponse = await app.fetch(
+      new Request(localUrl('/api/documents/from-profile'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{',
+      }),
+    )
+    expect(invalidJsonResponse.status).toBe(400)
+    const invalidJson = (await invalidJsonResponse.json()) as ErrorPayload
+    expect(invalidJson.code).toBe('invalid_json')
+
+    const unknownRoute = await fetchJson<ErrorPayload>(app, '/api/nope')
+    expect(unknownRoute.response.status).toBe(404)
+    expect(unknownRoute.body.code).toBe('not_found')
+  })
+
+  it('serves the playground over a live ephemeral Bun HTTP server', async () => {
+    const app = createPlaygroundApp()
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: app.fetch,
+    })
+    try {
+      const base = `http://127.0.0.1:${String(server.port)}`
+
+      const htmlResponse = await fetch(`${base}/`)
+      expect(htmlResponse.status).toBe(200)
+      expect(await htmlResponse.text()).toContain('Scribo Playground')
+
+      const health = (await (await fetch(`${base}/api/health`)).json()) as {
+        ok: boolean
+        profiles: number
+      }
+      expect(health).toEqual({ ok: true, profiles: 6 })
+
+      const createdResponse = await fetch(
+        `${base}/api/documents/from-profile`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            profileId: 'numbered-clauses-defined-terms',
+          }),
+        },
+      )
+      expect(createdResponse.status).toBe(200)
+      const created = (await createdResponse.json()) as DocumentPayload
+      const run = firstNonEmptyRun(created.summary)
+
+      const editResponse = await fetch(
+        `${base}/api/documents/${created.documentId}/edits`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            editBody(created.version.versionId, run.id, 'Live HTTP edit'),
+          ),
+        },
+      )
+      expect(editResponse.status).toBe(200)
+      const edited = (await editResponse.json()) as DocumentPayload
+      expect(edited.version.parentVersionId).toBe(created.version.versionId)
+      expect(findRun(edited.summary, run.id).text).toBe('Live HTTP edit')
+
+      const staleResponse = await fetch(
+        `${base}/api/documents/${created.documentId}/edits`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            editBody(created.version.versionId, run.id, 'Stale over HTTP'),
+          ),
+        },
+      )
+      expect(staleResponse.status).toBe(409)
+      const stale = (await staleResponse.json()) as ErrorPayload
+      expect(stale.code).toBe('stale_base_version')
+
+      const download = await fetch(
+        `${base}/api/documents/${created.documentId}/versions/${edited.version.versionId}/download`,
+      )
+      expect(download.status).toBe(200)
+      const bytes = new Uint8Array(await download.arrayBuffer())
+      expect(bytes[0]).toBe(0x50)
+      expect(bytes[1]).toBe(0x4b)
+    } finally {
+      server.stop(true)
+    }
+  })
+})

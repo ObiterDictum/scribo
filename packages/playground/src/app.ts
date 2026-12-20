@@ -1,0 +1,943 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+import {
+  documentEditOperationsSchema,
+  type DocumentEditOperation,
+  type DocumentModelWire,
+} from '@scribo/contracts'
+import {
+  DocumentPersistenceError,
+  createInMemoryDocumentPersistenceAdapter,
+  type DocumentVersionMeta,
+} from '@scribo/core'
+import {
+  OoxmlError,
+  applyDocumentEdits,
+  compareOoxmlPackages,
+  loadOoxmlZipEntries,
+  parseDocx,
+  serialiseDocx,
+  type ComparableOoxmlPackage,
+  type OoxmlDocument,
+} from '@scribo/ooxml'
+
+import { buildConformanceCorpusFixture } from '../../ooxml/conformance/corpus-builder'
+import { conformanceCorpusManifest } from '../../ooxml/conformance/corpus-manifest'
+import { summariseDocument, type DocumentSummary } from './model-summary'
+import { PLAYGROUND_HTML } from './ui'
+
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+const MAX_JSON_BYTES = 1024 * 1024
+const MAX_REASON_LENGTH = 500
+const DOCX_CONTENT_TYPE =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+
+const decoder = new TextDecoder('utf-8', { fatal: false })
+const strictDecoder = new TextDecoder('utf-8', { fatal: true })
+
+const editorCssPath = fileURLToPath(
+  new URL('../../react/src/ui/editor.css', import.meta.url),
+)
+const clientCssPath = fileURLToPath(new URL('./client.css', import.meta.url))
+const clientEntryPath = fileURLToPath(new URL('./client.tsx', import.meta.url))
+
+let cachedEditorCss: string | null = null
+let cachedClientScript: string | null = null
+let pendingClientScript: Promise<string> | null = null
+
+function editorStylesheet() {
+  if (cachedEditorCss === null) {
+    cachedEditorCss = `${readFileSync(editorCssPath, 'utf8')}\n${readFileSync(clientCssPath, 'utf8')}`
+  }
+  return cachedEditorCss
+}
+
+async function clientScript() {
+  if (cachedClientScript !== null) return cachedClientScript
+  pendingClientScript ??= (async () => {
+    const buildConfig: Bun.BuildConfig & { write?: boolean } = {
+      entrypoints: [clientEntryPath],
+      target: 'browser',
+      format: 'esm',
+      minify: false,
+      write: false,
+      define: { 'process.env.NODE_ENV': '"production"' },
+    }
+    const result = await Bun.build(buildConfig)
+    if (!result.success) {
+      const details = result.logs
+        .map((log) => log.message)
+        .filter((message) => message.length > 0)
+        .join('; ')
+      throw new Error(
+        `Could not bundle the playground client${details ? `: ${details}` : '.'}`,
+      )
+    }
+    const entry = result.outputs.find((output) => output.kind === 'entry-point')
+    const output = entry ?? result.outputs[0]
+    if (!output) {
+      throw new Error('The playground client bundle produced no output.')
+    }
+    cachedClientScript = await output.text()
+    return cachedClientScript
+  })()
+  try {
+    return await pendingClientScript
+  } catch (error) {
+    pendingClientScript = null
+    throw error
+  }
+}
+
+type StoredDocumentInfo = {
+  readonly title: string
+  readonly downloadName: string
+}
+
+type ReadBytesResult =
+  | { readonly ok: true; readonly bytes: Uint8Array }
+  | { readonly ok: false; readonly tooLarge: boolean }
+
+type JsonObjectResult =
+  | { readonly ok: true; readonly value: Record<string, unknown> }
+  | { readonly ok: false; readonly response: Response }
+
+type ReasonResult =
+  | { readonly ok: true; readonly value: string | null }
+  | { readonly ok: false; readonly error: string }
+
+export type PlaygroundApp = {
+  fetch(request: Request): Promise<Response>
+}
+
+export function createPlaygroundApp(): PlaygroundApp {
+  const adapter = createInMemoryDocumentPersistenceAdapter()
+  const documents = new Map<string, StoredDocumentInfo>()
+  let nextDocumentNumber = 1
+
+  function nextDocumentId() {
+    const id = `doc_${String(nextDocumentNumber).padStart(4, '0')}`
+    nextDocumentNumber += 1
+    return id
+  }
+
+  function jsonResponse(
+    body: unknown,
+    status = 200,
+    extraHeaders: Record<string, string> = {},
+  ) {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        ...extraHeaders,
+      },
+    })
+  }
+
+  function errorResponse(
+    status: number,
+    error: string,
+    code: string,
+    extra: Record<string, unknown> = {},
+  ) {
+    return jsonResponse({ error, code, ...extra }, status)
+  }
+
+  function persistenceErrorResponse(error: DocumentPersistenceError) {
+    const status = error.code === 'stale_base_version' ? 409 : 404
+    return errorResponse(status, error.message, error.code)
+  }
+
+  function htmlResponse() {
+    return new Response(PLAYGROUND_HTML, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy':
+          "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; base-uri 'none'; form-action 'none'",
+      },
+    })
+  }
+
+  function stylesheetResponse() {
+    return new Response(editorStylesheet(), {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/css; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    })
+  }
+
+  async function scriptResponse() {
+    const script = await clientScript()
+    return new Response(script, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/javascript; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    })
+  }
+
+  async function readLimitedBytes(
+    request: Request,
+    limit: number,
+  ): Promise<ReadBytesResult> {
+    const declaredHeader = request.headers.get('content-length')
+    if (declaredHeader !== null) {
+      const declared = Number(declaredHeader)
+      if (Number.isFinite(declared) && declared > limit) {
+        return { ok: false, tooLarge: true }
+      }
+    }
+    if (!request.body) return { ok: true, bytes: new Uint8Array(0) }
+    const reader = request.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (!value) continue
+        total += value.byteLength
+        if (total > limit) {
+          await reader.cancel().catch(() => undefined)
+          return { ok: false, tooLarge: true }
+        }
+        chunks.push(value)
+      }
+    } catch {
+      return { ok: false, tooLarge: false }
+    }
+    const bytes = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return { ok: true, bytes }
+  }
+
+  async function readJsonObject(request: Request): Promise<JsonObjectResult> {
+    const read = await readLimitedBytes(request, MAX_JSON_BYTES)
+    if (!read.ok) {
+      return {
+        ok: false,
+        response: read.tooLarge
+          ? errorResponse(
+              413,
+              'Request body is too large.',
+              'payload_too_large',
+            )
+          : errorResponse(
+              400,
+              'Request body could not be read.',
+              'invalid_body',
+            ),
+      }
+    }
+    let decoded: string
+    try {
+      decoded = strictDecoder.decode(read.bytes)
+    } catch {
+      return {
+        ok: false,
+        response: errorResponse(
+          400,
+          'Request body must be valid UTF-8 JSON.',
+          'invalid_json',
+        ),
+      }
+    }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(decoded)
+    } catch {
+      return {
+        ok: false,
+        response: errorResponse(
+          400,
+          'Request body must be valid JSON.',
+          'invalid_json',
+        ),
+      }
+    }
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      return {
+        ok: false,
+        response: errorResponse(
+          400,
+          'Request body must be a JSON object.',
+          'invalid_json',
+        ),
+      }
+    }
+    return { ok: true, value: parsed as Record<string, unknown> }
+  }
+
+  function parseOptionalReason(value: unknown): ReasonResult {
+    if (value === undefined || value === null) return { ok: true, value: null }
+    if (typeof value !== 'string') {
+      return { ok: false, error: 'reason must be a string.' }
+    }
+    const trimmed = value.trim()
+    if (trimmed.length === 0) return { ok: true, value: null }
+    if (trimmed.length > MAX_REASON_LENGTH) {
+      return {
+        ok: false,
+        error: `reason must be at most ${String(MAX_REASON_LENGTH)} characters.`,
+      }
+    }
+    return { ok: true, value: trimmed }
+  }
+
+  function stripControlCharacters(value: string) {
+    let result = ''
+    for (const character of value) {
+      const codePoint = character.codePointAt(0) ?? 0
+      result += codePoint <= 0x1f || codePoint === 0x7f ? ' ' : character
+    }
+    return result
+  }
+
+  function deriveTitle(filename: string | null) {
+    const raw = (filename ?? '').trim()
+    if (!raw) return 'Uploaded document'
+    const base = raw.split(/[\\/]/u).pop() ?? raw
+    const withoutExtension = base.replace(/\.docx$/iu, '').trim()
+    const cleaned = stripControlCharacters(withoutExtension).trim()
+    const title = cleaned.length > 0 ? cleaned : 'Uploaded document'
+    return title.length > 120 ? title.slice(0, 120) : title
+  }
+
+  function safeDownloadFilename(title: string) {
+    let slug = title
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/gu, '')
+      .replace(/[^A-Za-z0-9._-]+/gu, '-')
+      .replace(/-+/gu, '-')
+      .replace(/^[-.]+|[-.]+$/gu, '')
+    if (!slug) slug = 'document'
+    if (slug.length > 80) slug = slug.slice(0, 80)
+    if (!slug.toLowerCase().endsWith('.docx')) slug += '.docx'
+    return slug
+  }
+
+  function int8Buffer(bytes: Uint8Array) {
+    const buffer = new ArrayBuffer(bytes.byteLength)
+    new Uint8Array(buffer).set(bytes)
+    return buffer
+  }
+
+  function requireDocumentInfo(documentId: string) {
+    return documents.get(documentId) ?? null
+  }
+
+  function buildDocumentPayload(
+    documentId: string,
+    info: StoredDocumentInfo,
+    version: DocumentVersionMeta,
+    versions: readonly DocumentVersionMeta[],
+    summary: DocumentSummary,
+    model: DocumentModelWire,
+  ) {
+    return {
+      documentId,
+      title: info.title,
+      version,
+      versions,
+      summary,
+      model,
+    }
+  }
+
+  function handleProfiles() {
+    return jsonResponse({
+      profiles: conformanceCorpusManifest.map((entry) => ({
+        id: entry.id,
+        title: entry.title,
+        profile: entry.profile,
+        description: entry.description,
+        features: entry.features,
+        expectedBehavior: entry.expectedBehavior,
+        sha256: entry.sha256,
+      })),
+    })
+  }
+
+  async function handleFromProfile(request: Request) {
+    const parsedBody = await readJsonObject(request)
+    if (!parsedBody.ok) return parsedBody.response
+    const profileId = parsedBody.value.profileId
+    if (typeof profileId !== 'string' || profileId.trim().length === 0) {
+      return errorResponse(
+        400,
+        'profileId must be a non-empty string.',
+        'invalid_request',
+      )
+    }
+    const profile = conformanceCorpusManifest.find(
+      (entry) => entry.id === profileId,
+    )
+    if (!profile) {
+      return errorResponse(404, 'Unknown corpus profile.', 'profile_not_found')
+    }
+    const bytes = await buildConformanceCorpusFixture(profile.id)
+    const document = await parseDocx(bytes)
+    const summary = summariseDocument(document)
+    const documentId = nextDocumentId()
+    const info: StoredDocumentInfo = {
+      title: profile.title,
+      downloadName: `${profile.id}.docx`,
+    }
+    const meta = await adapter.saveVersion({
+      documentId,
+      baseVersionId: null,
+      bytes,
+      reason: `Initial import from synthetic corpus profile ${profile.id}`,
+    })
+    documents.set(documentId, info)
+    const versions = await adapter.listVersions(documentId)
+    return jsonResponse(
+      buildDocumentPayload(
+        documentId,
+        info,
+        meta,
+        versions,
+        summary,
+        document.model,
+      ),
+    )
+  }
+
+  async function handleUpload(request: Request) {
+    const contentType = (
+      request.headers.get('content-type') ?? ''
+    ).toLowerCase()
+    let filename: string | null = request.headers.get('x-filename')
+    let bytes: Uint8Array
+
+    if (contentType.startsWith('multipart/form-data')) {
+      const declaredHeader = request.headers.get('content-length')
+      if (declaredHeader !== null) {
+        const declared = Number(declaredHeader)
+        if (
+          Number.isFinite(declared) &&
+          declared > MAX_UPLOAD_BYTES + 1024 * 1024
+        ) {
+          return errorResponse(
+            413,
+            'Upload exceeds the 10 MB limit.',
+            'payload_too_large',
+          )
+        }
+      }
+      let form: FormData
+      try {
+        form = await request.formData()
+      } catch {
+        return errorResponse(
+          400,
+          'Multipart upload form could not be parsed.',
+          'invalid_upload',
+        )
+      }
+      const entry = form.get('file')
+      if (!entry || typeof entry === 'string') {
+        return errorResponse(400, 'A file field is required.', 'missing_file')
+      }
+      if (entry.size > MAX_UPLOAD_BYTES) {
+        return errorResponse(
+          413,
+          'Upload exceeds the 10 MB limit.',
+          'payload_too_large',
+        )
+      }
+      bytes = new Uint8Array(await entry.arrayBuffer())
+      if (bytes.byteLength > MAX_UPLOAD_BYTES) {
+        return errorResponse(
+          413,
+          'Upload exceeds the 10 MB limit.',
+          'payload_too_large',
+        )
+      }
+      filename = entry.name || filename
+    } else {
+      const read = await readLimitedBytes(request, MAX_UPLOAD_BYTES)
+      if (!read.ok) {
+        return read.tooLarge
+          ? errorResponse(
+              413,
+              'Upload exceeds the 10 MB limit.',
+              'payload_too_large',
+            )
+          : errorResponse(
+              400,
+              'Upload body could not be read.',
+              'invalid_upload',
+            )
+      }
+      bytes = read.bytes
+    }
+
+    if (bytes.byteLength === 0) {
+      return errorResponse(400, 'The uploaded file is empty.', 'invalid_docx')
+    }
+
+    let document: OoxmlDocument
+    try {
+      document = await parseDocx(bytes)
+    } catch {
+      return errorResponse(
+        400,
+        'The uploaded file is not a valid .docx package.',
+        'invalid_docx',
+      )
+    }
+    const summary = summariseDocument(document)
+    const title = deriveTitle(filename)
+    const info: StoredDocumentInfo = {
+      title,
+      downloadName: safeDownloadFilename(title),
+    }
+    const documentId = nextDocumentId()
+    const meta = await adapter.saveVersion({
+      documentId,
+      baseVersionId: null,
+      bytes,
+      reason: 'Uploaded from a local .docx file',
+    })
+    documents.set(documentId, info)
+    const versions = await adapter.listVersions(documentId)
+    return jsonResponse(
+      buildDocumentPayload(
+        documentId,
+        info,
+        meta,
+        versions,
+        summary,
+        document.model,
+      ),
+    )
+  }
+
+  async function handleListDocuments() {
+    const list = []
+    for (const [documentId, info] of documents) {
+      const versions = await adapter.listVersions(documentId)
+      list.push({
+        documentId,
+        title: info.title,
+        versionCount: versions.length,
+        headVersion: versions.at(-1) ?? null,
+      })
+    }
+    return jsonResponse({ documents: list })
+  }
+
+  async function handleGetDocument(documentId: string) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const snapshot = await adapter.loadVersion(documentId)
+    const versions = await adapter.listVersions(documentId)
+    const document = await parseDocx(snapshot.bytes)
+    const summary = summariseDocument(document)
+    return jsonResponse(
+      buildDocumentPayload(
+        documentId,
+        info,
+        snapshot.meta,
+        versions,
+        summary,
+        document.model,
+      ),
+    )
+  }
+
+  async function handleGetVersion(documentId: string, versionId: string) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const snapshot = await adapter.loadVersion(documentId, versionId)
+    const document = await parseDocx(snapshot.bytes)
+    const summary = summariseDocument(document)
+    return jsonResponse({
+      documentId,
+      title: info.title,
+      version: snapshot.meta,
+      summary,
+      model: document.model,
+    })
+  }
+
+  async function handleDownloadVersion(documentId: string, versionId: string) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const snapshot = await adapter.loadVersion(documentId, versionId)
+    return new Response(int8Buffer(snapshot.bytes), {
+      status: 200,
+      headers: {
+        'Content-Type': DOCX_CONTENT_TYPE,
+        'Content-Disposition': `attachment; filename="${info.downloadName}"`,
+        'Content-Length': String(snapshot.bytes.byteLength),
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    })
+  }
+
+  async function handleEditDocument(documentId: string, request: Request) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const bodyResult = await readJsonObject(request)
+    if (!bodyResult.ok) return bodyResult.response
+    const body = bodyResult.value
+
+    const baseVersionId = body.baseVersionId
+    if (typeof baseVersionId !== 'string' || baseVersionId.length === 0) {
+      return errorResponse(
+        400,
+        'baseVersionId must be a non-empty string.',
+        'invalid_edit_request',
+      )
+    }
+    const parsedOperations = documentEditOperationsSchema.safeParse(
+      body.operations,
+    )
+    if (!parsedOperations.success) {
+      return errorResponse(
+        400,
+        'Invalid edit operations.',
+        'invalid_edit_request',
+        {
+          issues: parsedOperations.error.issues.slice(0, 10).map((issue) => ({
+            path: issue.path.map((part) => String(part)).join('.'),
+            message: issue.message,
+          })),
+        },
+      )
+    }
+    const reasonResult = parseOptionalReason(body.reason)
+    if (!reasonResult.ok) {
+      return errorResponse(400, reasonResult.error, 'invalid_edit_request')
+    }
+
+    const baseSnapshot = await adapter.loadVersion(documentId, baseVersionId)
+    let editedBytes: Uint8Array
+    try {
+      const document = await parseDocx(baseSnapshot.bytes)
+      const operations: readonly DocumentEditOperation[] = parsedOperations.data
+      applyDocumentEdits(document, operations)
+      editedBytes = await serialiseDocx(document)
+    } catch (error) {
+      if (error instanceof OoxmlError) {
+        return errorResponse(400, error.message, error.code)
+      }
+      return errorResponse(
+        400,
+        'The edit could not be applied to the document.',
+        'edit_failed',
+      )
+    }
+
+    let saved
+    try {
+      saved = await adapter.saveVersion({
+        documentId,
+        baseVersionId,
+        bytes: editedBytes,
+        reason: reasonResult.value,
+      })
+    } catch (error) {
+      if (error instanceof DocumentPersistenceError) {
+        if (error.code === 'stale_base_version') {
+          const versions = await adapter.listVersions(documentId)
+          return errorResponse(409, error.message, error.code, {
+            baseVersionId,
+            headVersionId: versions.at(-1)?.versionId ?? null,
+          })
+        }
+        return persistenceErrorResponse(error)
+      }
+      throw error
+    }
+
+    const versions = await adapter.listVersions(documentId)
+    const editedDocument = await parseDocx(editedBytes)
+    const summary = summariseDocument(editedDocument)
+    return jsonResponse(
+      buildDocumentPayload(
+        documentId,
+        info,
+        saved,
+        versions,
+        summary,
+        editedDocument.model,
+      ),
+    )
+  }
+
+  async function handleRestoreDocument(documentId: string, request: Request) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const bodyResult = await readJsonObject(request)
+    if (!bodyResult.ok) return bodyResult.response
+    const body = bodyResult.value
+    const targetVersionId = body.targetVersionId
+    if (typeof targetVersionId !== 'string' || targetVersionId.length === 0) {
+      return errorResponse(
+        400,
+        'targetVersionId must be a non-empty string.',
+        'invalid_restore_request',
+      )
+    }
+    const reasonResult = parseOptionalReason(body.reason)
+    if (!reasonResult.ok) {
+      return errorResponse(400, reasonResult.error, 'invalid_restore_request')
+    }
+    const restored = await adapter.restoreVersion({
+      documentId,
+      targetVersionId,
+      reason: reasonResult.value,
+    })
+    const headSnapshot = await adapter.loadVersion(
+      documentId,
+      restored.versionId,
+    )
+    const versions = await adapter.listVersions(documentId)
+    const restoredDocument = await parseDocx(headSnapshot.bytes)
+    const summary = summariseDocument(restoredDocument)
+    return jsonResponse(
+      buildDocumentPayload(
+        documentId,
+        info,
+        restored,
+        versions,
+        summary,
+        restoredDocument.model,
+      ),
+    )
+  }
+
+  async function comparablePackage(bytes: Uint8Array) {
+    const document = await parseDocx(bytes)
+    const parts = await loadOoxmlZipEntries(bytes)
+    const comparable: ComparableOoxmlPackage = new Map(
+      [...parts].map(([name, partBytes]) => [
+        name,
+        document.sourceParts.get(name)?.kind === 'xml'
+          ? { kind: 'xml' as const, xml: decoder.decode(partBytes) }
+          : { kind: 'binary' as const, bytes: partBytes },
+      ]),
+    )
+    return { comparable, document }
+  }
+
+  async function handleCompareDocument(documentId: string, url: URL) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const leftId = url.searchParams.get('left')
+    const rightId = url.searchParams.get('right')
+    if (!leftId || !rightId) {
+      return errorResponse(
+        400,
+        'Both left and right query parameters are required.',
+        'invalid_compare_request',
+      )
+    }
+    const leftSnapshot = await adapter.loadVersion(documentId, leftId)
+    const rightSnapshot = await adapter.loadVersion(documentId, rightId)
+    let leftPackage: Awaited<ReturnType<typeof comparablePackage>>
+    let rightPackage: Awaited<ReturnType<typeof comparablePackage>>
+    try {
+      leftPackage = await comparablePackage(leftSnapshot.bytes)
+      rightPackage = await comparablePackage(rightSnapshot.bytes)
+    } catch (error) {
+      if (error instanceof OoxmlError) {
+        return errorResponse(400, error.message, error.code)
+      }
+      return errorResponse(
+        400,
+        'The selected versions could not be compared.',
+        'compare_failed',
+      )
+    }
+    const result = compareOoxmlPackages(
+      leftPackage.comparable,
+      rightPackage.comparable,
+    )
+    const differences = result.equivalent
+      ? []
+      : [
+          {
+            reason: result.reason,
+            ...(result.partName === undefined
+              ? {}
+              : { partName: result.partName }),
+          },
+        ]
+    return jsonResponse({
+      documentId,
+      title: info.title,
+      left: leftSnapshot.meta,
+      right: rightSnapshot.meta,
+      equivalent: result.equivalent,
+      result,
+      differences,
+      summary: {
+        left: {
+          versionId: leftSnapshot.meta.versionId,
+          counts: summariseDocument(leftPackage.document).counts,
+        },
+        right: {
+          versionId: rightSnapshot.meta.versionId,
+          counts: summariseDocument(rightPackage.document).counts,
+        },
+      },
+    })
+  }
+
+  async function route(request: Request) {
+    const url = new URL(request.url)
+    const method = request.method.toUpperCase()
+    let segments: string[]
+    try {
+      segments = url.pathname
+        .split('/')
+        .filter((segment) => segment.length > 0)
+        .map((segment) => decodeURIComponent(segment))
+    } catch {
+      return errorResponse(400, 'Malformed request path.', 'invalid_path')
+    }
+
+    if (method === 'GET' && segments.length === 0) return htmlResponse()
+
+    if (method === 'GET' && segments.length === 2 && segments[0] === 'assets') {
+      if (segments[1] === 'editor.css') return stylesheetResponse()
+      if (segments[1] === 'app.js') return scriptResponse()
+    }
+
+    if (
+      method === 'GET' &&
+      segments.length === 2 &&
+      segments[0] === 'api' &&
+      segments[1] === 'health'
+    ) {
+      return jsonResponse({
+        ok: true,
+        profiles: conformanceCorpusManifest.length,
+      })
+    }
+
+    if (
+      method === 'GET' &&
+      segments.length === 2 &&
+      segments[0] === 'api' &&
+      segments[1] === 'profiles'
+    ) {
+      return handleProfiles()
+    }
+
+    if (segments[0] === 'api' && segments[1] === 'documents') {
+      if (segments.length === 2 && method === 'GET') {
+        return handleListDocuments()
+      }
+      if (
+        segments.length === 3 &&
+        method === 'POST' &&
+        segments[2] === 'from-profile'
+      ) {
+        return handleFromProfile(request)
+      }
+      if (
+        segments.length === 3 &&
+        method === 'POST' &&
+        segments[2] === 'upload'
+      ) {
+        return handleUpload(request)
+      }
+      if (segments.length === 3 && method === 'GET') {
+        return handleGetDocument(segments[2]!)
+      }
+      if (
+        segments.length === 5 &&
+        method === 'GET' &&
+        segments[3] === 'versions'
+      ) {
+        return handleGetVersion(segments[2]!, segments[4]!)
+      }
+      if (
+        segments.length === 6 &&
+        method === 'GET' &&
+        segments[3] === 'versions' &&
+        segments[5] === 'download'
+      ) {
+        return handleDownloadVersion(segments[2]!, segments[4]!)
+      }
+      if (
+        segments.length === 4 &&
+        method === 'POST' &&
+        segments[3] === 'edits'
+      ) {
+        return handleEditDocument(segments[2]!, request)
+      }
+      if (
+        segments.length === 4 &&
+        method === 'POST' &&
+        segments[3] === 'restore'
+      ) {
+        return handleRestoreDocument(segments[2]!, request)
+      }
+      if (
+        segments.length === 4 &&
+        method === 'GET' &&
+        segments[3] === 'compare'
+      ) {
+        return handleCompareDocument(segments[2]!, url)
+      }
+    }
+
+    return errorResponse(404, 'Not found.', 'not_found')
+  }
+
+  return {
+    async fetch(request: Request) {
+      try {
+        return await route(request)
+      } catch (error) {
+        if (error instanceof DocumentPersistenceError) {
+          return persistenceErrorResponse(error)
+        }
+        return errorResponse(
+          500,
+          'The playground request failed.',
+          'internal_error',
+        )
+      }
+    },
+  }
+}
