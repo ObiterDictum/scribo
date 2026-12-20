@@ -49,7 +49,7 @@ import {
 } from '../ui/icons'
 import { useLatestCallback } from '../use-latest-callback'
 import { DocumentDesk, DocumentPage, DocumentPrintStyle } from './document-page'
-import { DocumentRuler } from './document-ruler'
+import { DocumentRuler, DocumentVerticalRuler } from './document-ruler'
 import { FootnoteNavigation } from './footnote-navigation'
 import type { ParagraphWordEdit } from './model-paragraph'
 import { DocumentModelPage } from './model-view'
@@ -939,12 +939,14 @@ export function ScriboEditor({
           <div className="flex w-full min-w-0 flex-col items-center gap-6">
             {rulerShown && ruler && view === 'print' ? (
               <div className="flex w-full justify-center">
-                <DocumentRuler
-                  geometry={ruler.geometry}
-                  face={ruler.face}
-                  list={ruler.list}
-                  zoom={currentZoom}
-                />
+                <div style={{ paddingLeft: 28 }}>
+                  <DocumentRuler
+                    geometry={ruler.geometry}
+                    face={ruler.face}
+                    list={ruler.list}
+                    zoom={currentZoom}
+                  />
+                </div>
               </div>
             ) : null}
             <FootnoteNavigation
@@ -953,51 +955,71 @@ export function ScriboEditor({
               onClose={closeMarginEditing}
             >
               {pages.map((laid, index) => (
-                <DocumentPage
+                <div
                   key={`page-${index + 1}`}
-                  pageIndex={index}
-                  zoom={currentZoom}
-                  width={laid.box.widthPx}
-                  height={
-                    view === 'web'
-                      ? (laid.contentPx ?? laid.frame.heightPx)
-                      : laid.box.heightPx
-                  }
-                  fontFamily={fontFamily}
+                  className="flex items-start gap-2"
                 >
-                  <DocumentModelPage
-                    model={painted}
-                    emphasis={formatDrafts.emphasis}
-                    marginEditing={marginEditing}
-                    onExitMarginEditing={closeMarginEditing}
-                    onOpenNoteEditing={openNote}
-                    pageNumber={index + 1}
-                    pageReferences={pageReferences}
-                    pageBlocks={laid.blocks}
-                    pageFloats={laid.floats}
-                    pageTextBoxes={laid.textBoxes}
-                    pageLayout={laid}
-                    selectedParagraphId={selectedParagraphId}
-                    onSelectParagraph={selectParagraph}
-                    onTextSelection={handleTextSelection}
-                    drafts={editorState.drafts}
-                    onRunTextChange={handleRunTextChange}
-                    editing={!readOnly}
-                    inserts={editorState.inserts}
-                    deletedParagraphIds={editorState.deletedParagraphIds}
-                    extraRuns={editorState.extraRuns}
-                    onInsertTextChange={handleInsertTextChange}
-                    onInsertParagraph={handleInsertParagraph}
-                    onDeleteParagraph={handleDeleteParagraph}
-                    onJoinPrevious={handleJoinPrevious}
-                    onWordEdit={wordEditHandler}
-                    restoreCaret={restoreCaret}
-                    imageUrls={EMPTY_IMAGE_URLS}
-                    onFocusParagraph={focusParagraph}
-                    onMoveCaret={moveCaret}
-                    chromeless={view === 'web'}
-                  />
-                </DocumentPage>
+                  {rulerShown && ruler && view === 'print' ? (
+                    <DocumentVerticalRuler
+                      geometry={{
+                        box: laid.box,
+                        frame: laid.frame,
+                        column: laid.columns[0] ?? {
+                          left: 0,
+                          widthPx:
+                            laid.box.widthPx -
+                            laid.frame.left -
+                            laid.frame.right,
+                        },
+                      }}
+                      zoom={currentZoom}
+                    />
+                  ) : null}
+                  <DocumentPage
+                    pageIndex={index}
+                    zoom={currentZoom}
+                    width={laid.box.widthPx}
+                    height={
+                      view === 'web'
+                        ? (laid.contentPx ?? laid.frame.heightPx)
+                        : laid.box.heightPx
+                    }
+                    fontFamily={fontFamily}
+                  >
+                    <DocumentModelPage
+                      model={painted}
+                      emphasis={formatDrafts.emphasis}
+                      marginEditing={marginEditing}
+                      onExitMarginEditing={closeMarginEditing}
+                      onOpenNoteEditing={openNote}
+                      pageNumber={index + 1}
+                      pageReferences={pageReferences}
+                      pageBlocks={laid.blocks}
+                      pageFloats={laid.floats}
+                      pageTextBoxes={laid.textBoxes}
+                      pageLayout={laid}
+                      selectedParagraphId={selectedParagraphId}
+                      onSelectParagraph={selectParagraph}
+                      onTextSelection={handleTextSelection}
+                      drafts={editorState.drafts}
+                      onRunTextChange={handleRunTextChange}
+                      editing={!readOnly}
+                      inserts={editorState.inserts}
+                      deletedParagraphIds={editorState.deletedParagraphIds}
+                      extraRuns={editorState.extraRuns}
+                      onInsertTextChange={handleInsertTextChange}
+                      onInsertParagraph={handleInsertParagraph}
+                      onDeleteParagraph={handleDeleteParagraph}
+                      onJoinPrevious={handleJoinPrevious}
+                      onWordEdit={wordEditHandler}
+                      restoreCaret={restoreCaret}
+                      imageUrls={EMPTY_IMAGE_URLS}
+                      onFocusParagraph={focusParagraph}
+                      onMoveCaret={moveCaret}
+                      chromeless={view === 'web'}
+                    />
+                  </DocumentPage>
+                </div>
               ))}
             </FootnoteNavigation>
           </div>

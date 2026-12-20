@@ -22,7 +22,10 @@ export function DocumentDesk({
       data-document-desk
       className="relative min-h-0 min-w-0 flex-1 [scrollbar-gutter:stable] overflow-auto bg-inset"
     >
-      <div className="mx-auto flex w-max min-w-full flex-col items-center px-5 pt-6 pb-14">
+      <div
+        className="mx-auto flex w-max min-w-full flex-col items-center"
+        style={{ padding: '16px 12px 56px' }}
+      >
         {children}
       </div>
       {overlay}
