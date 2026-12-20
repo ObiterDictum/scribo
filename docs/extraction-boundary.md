@@ -58,9 +58,16 @@ scribo/
 - **Runtime dependencies:** `@scribo/contracts`, `@scribo/ooxml`, `zod`. Zero React, `@obiter/ui`, API clients, or `node:*` imports.
 - **Note on DOM:** `document-page-table-xml.ts` uses browser `DOMParser` when parsing table XML; all other helpers and the persistence adapter are runtime-agnostic.
 
-### Planned Future Packages (Phase 3+)
+### `@scribo/react` (Phase 3 — extracted)
 
-- `@scribo/react` — headless React hooks and workspace primitives (`useDocumentHistory`, draft/save state machines, paragraph editing primitives) with injected UI slots and no `@obiter/ui` dependency.
+- **Purpose:** Minimal headless React layer extracted from Obiter's workspace hooks: `useWorkspaceDraftHistory` with pure push/pop helpers and a controller, `useCaretLineageRemap` with pure remapping helpers, `useLatestCallback`/`useLatestHandlers`, the `tabSaveState`/`readOnlySaveState` helpers with a local `SaveState` union, and `useDocumentPersistence` wrapping `DocumentPersistenceAdapter` with sequence-guarded loads and explicit `DocumentPersistenceError` codes.
+- **Runtime dependencies:** `@scribo/contracts`, `@scribo/core`. `react` is a peer dependency only. Zero DOM assumptions, `@obiter/ui`, API clients, `@tanstack/react-query`, `better-auth`, matters, or `@docx-editor.dev` imports.
+- **Exports:** Root barrel (`.`) exposing the hooks, their pure controllers/helpers, `SaveState`, and the persistence controller and state types.
+- **Tests:** Pure controller/state-machine and helper tests with zero DOM globals.
+
+### Planned Future Packages (Phase 4+)
+
+- Unstyled/slot-based workspace primitives and paragraph editing hooks, parameterised by `DocumentPersistenceAdapter`, with injected UI slots and no `@obiter/ui` dependency.
 
 ## 3. Contract Ownership
 

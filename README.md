@@ -30,6 +30,10 @@ exports and API documentation will be finalised as extraction lands.
 - `packages/core` — `@scribo/core`, pure TypeScript client helpers (draft
   store, history grouping, baseline lineage, save plan, selection notices) and
   the `DocumentPersistenceAdapter` seam (`createInMemoryDocumentPersistenceAdapter`).
+- `packages/react` — `@scribo/react`, minimal headless React hooks
+  (`useWorkspaceDraftHistory`, `useDocumentPersistence`, `useLatestCallback`,
+  `useLatestHandlers`, caret lineage remapping) and save-state helpers, with
+  `react` as a peer dependency.
 - `docs/` — extraction boundary, normative OOXML specs, and conformance corpus
   / Word acceptance runbook.
 - `scripts/test/vitest-compat.ts` — Bun test preload with a small `vi`
