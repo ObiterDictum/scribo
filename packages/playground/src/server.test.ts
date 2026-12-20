@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { createHash } from 'node:crypto'
 
+import type { DocumentModelWire } from '@scribo/contracts'
 import type { DocumentVersionMeta } from '@scribo/core'
 
 import { buildConformanceCorpusFixture } from '../../ooxml/conformance/corpus-builder'
@@ -17,6 +18,7 @@ type DocumentPayload = {
   version: DocumentVersionMeta
   versions: DocumentVersionMeta[]
   summary: DocumentSummary
+  model: DocumentModelWire
 }
 
 type VersionPayload = {
@@ -24,6 +26,7 @@ type VersionPayload = {
   title: string
   version: DocumentVersionMeta
   summary: DocumentSummary
+  model: DocumentModelWire
 }
 
 type ErrorPayload = {
@@ -163,6 +166,66 @@ describe('Scribo playground HTTP app', () => {
     expect(profiles.body.profiles.map((entry) => entry.sha256)).toEqual(
       conformanceCorpusManifest.map((entry) => entry.sha256),
     )
+  })
+
+  it('serves the editor stylesheet and bundles the React client on first request', async () => {
+    const app = createPlaygroundApp()
+    const htmlResponse = await app.fetch(new Request(localUrl('/')))
+    const html = await htmlResponse.text()
+    expect(html).toContain('/assets/editor.css')
+    expect(html).toContain('/assets/app.js')
+    expect(html).toContain('<div id="root"></div>')
+
+    const css = await app.fetch(new Request(localUrl('/assets/editor.css')))
+    expect(css.status).toBe(200)
+    expect(css.headers.get('content-type')).toContain('text/css')
+    expect(css.headers.get('x-content-type-options')).toBe('nosniff')
+    const cssBody = await css.text()
+    expect(cssBody).toContain('--scribo-paper')
+    expect(cssBody).toContain('.pg-app')
+
+    const script = await app.fetch(new Request(localUrl('/assets/app.js')))
+    expect(script.status).toBe(200)
+    expect(script.headers.get('content-type')).toMatch(/javascript|ecmascript/u)
+    expect(script.headers.get('x-content-type-options')).toBe('nosniff')
+    const scriptBody = await script.text()
+    expect(scriptBody.length).toBeGreaterThan(500)
+    expect(scriptBody).toContain('Scribo')
+  })
+
+  it('returns the parsed document model alongside the legacy summary fields', async () => {
+    const app = createPlaygroundApp()
+    const created = await postJson<DocumentPayload>(
+      app,
+      '/api/documents/from-profile',
+      { profileId: 'numbered-clauses-defined-terms' },
+    )
+    expect(created.response.status).toBe(200)
+    const model = created.body.model
+    expect(model.stories.length).toBeGreaterThan(0)
+    const documentStory = model.stories.find(
+      (story) => story.kind === 'document',
+    )
+    expect(documentStory).toBeDefined()
+    expect(documentStory?.paragraphs.length).toBeGreaterThan(0)
+    expect(documentStory?.paragraphs[0]?.id.length).toBeGreaterThan(0)
+    expect(Array.isArray(documentStory?.paragraphs[0]?.runs)).toBe(true)
+
+    const fetched = await fetchJson<DocumentPayload>(
+      app,
+      `/api/documents/${created.body.documentId}`,
+    )
+    expect(fetched.response.status).toBe(200)
+    expect(fetched.body.model.stories.length).toBe(
+      created.body.model.stories.length,
+    )
+
+    const version = await fetchJson<VersionPayload>(
+      app,
+      `/api/documents/${created.body.documentId}/versions/${created.body.version.versionId}`,
+    )
+    expect(version.response.status).toBe(200)
+    expect(version.body.model.stories.length).toBeGreaterThan(0)
   })
 
   it('loads all six synthetic legal .docx profiles and downloads them matching manifest sha256', async () => {

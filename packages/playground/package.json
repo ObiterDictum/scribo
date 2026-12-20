@@ -13,6 +13,13 @@
   "dependencies": {
     "@scribo/contracts": "workspace:*",
     "@scribo/ooxml": "workspace:*",
-    "@scribo/core": "workspace:*"
+    "@scribo/core": "workspace:*",
+    "@scribo/react": "workspace:*",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.5"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.3"
   }
 }

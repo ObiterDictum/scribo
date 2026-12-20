@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
 import {
   documentEditOperationsSchema,
   type DocumentEditOperation,
+  type DocumentModelWire,
 } from '@scribo/contracts'
 import {
   DocumentPersistenceError,
@@ -31,6 +35,60 @@ const DOCX_CONTENT_TYPE =
 
 const decoder = new TextDecoder('utf-8', { fatal: false })
 const strictDecoder = new TextDecoder('utf-8', { fatal: true })
+
+const editorCssPath = fileURLToPath(
+  new URL('../../react/src/ui/editor.css', import.meta.url),
+)
+const clientCssPath = fileURLToPath(new URL('./client.css', import.meta.url))
+const clientEntryPath = fileURLToPath(new URL('./client.tsx', import.meta.url))
+
+let cachedEditorCss: string | null = null
+let cachedClientScript: string | null = null
+let pendingClientScript: Promise<string> | null = null
+
+function editorStylesheet() {
+  if (cachedEditorCss === null) {
+    cachedEditorCss = `${readFileSync(editorCssPath, 'utf8')}\n${readFileSync(clientCssPath, 'utf8')}`
+  }
+  return cachedEditorCss
+}
+
+async function clientScript() {
+  if (cachedClientScript !== null) return cachedClientScript
+  pendingClientScript ??= (async () => {
+    const buildConfig: Bun.BuildConfig & { write?: boolean } = {
+      entrypoints: [clientEntryPath],
+      target: 'browser',
+      format: 'esm',
+      minify: false,
+      write: false,
+      define: { 'process.env.NODE_ENV': '"production"' },
+    }
+    const result = await Bun.build(buildConfig)
+    if (!result.success) {
+      const details = result.logs
+        .map((log) => log.message)
+        .filter((message) => message.length > 0)
+        .join('; ')
+      throw new Error(
+        `Could not bundle the playground client${details ? `: ${details}` : '.'}`,
+      )
+    }
+    const entry = result.outputs.find((output) => output.kind === 'entry-point')
+    const output = entry ?? result.outputs[0]
+    if (!output) {
+      throw new Error('The playground client bundle produced no output.')
+    }
+    cachedClientScript = await output.text()
+    return cachedClientScript
+  })()
+  try {
+    return await pendingClientScript
+  } catch (error) {
+    pendingClientScript = null
+    throw error
+  }
+}
 
 type StoredDocumentInfo = {
   readonly title: string
@@ -102,7 +160,30 @@ export function createPlaygroundApp(): PlaygroundApp {
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy':
-          "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'",
+          "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; base-uri 'none'; form-action 'none'",
+      },
+    })
+  }
+
+  function stylesheetResponse() {
+    return new Response(editorStylesheet(), {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/css; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    })
+  }
+
+  async function scriptResponse() {
+    const script = await clientScript()
+    return new Response(script, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/javascript; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
       },
     })
   }
@@ -271,6 +352,7 @@ export function createPlaygroundApp(): PlaygroundApp {
     version: DocumentVersionMeta,
     versions: readonly DocumentVersionMeta[],
     summary: DocumentSummary,
+    model: DocumentModelWire,
   ) {
     return {
       documentId,
@@ -278,6 +360,7 @@ export function createPlaygroundApp(): PlaygroundApp {
       version,
       versions,
       summary,
+      model,
     }
   }
 
@@ -329,7 +412,14 @@ export function createPlaygroundApp(): PlaygroundApp {
     documents.set(documentId, info)
     const versions = await adapter.listVersions(documentId)
     return jsonResponse(
-      buildDocumentPayload(documentId, info, meta, versions, summary),
+      buildDocumentPayload(
+        documentId,
+        info,
+        meta,
+        versions,
+        summary,
+        document.model,
+      ),
     )
   }
 
@@ -433,7 +523,14 @@ export function createPlaygroundApp(): PlaygroundApp {
     documents.set(documentId, info)
     const versions = await adapter.listVersions(documentId)
     return jsonResponse(
-      buildDocumentPayload(documentId, info, meta, versions, summary),
+      buildDocumentPayload(
+        documentId,
+        info,
+        meta,
+        versions,
+        summary,
+        document.model,
+      ),
     )
   }
 
@@ -458,9 +555,17 @@ export function createPlaygroundApp(): PlaygroundApp {
     }
     const snapshot = await adapter.loadVersion(documentId)
     const versions = await adapter.listVersions(documentId)
-    const summary = summariseDocument(await parseDocx(snapshot.bytes))
+    const document = await parseDocx(snapshot.bytes)
+    const summary = summariseDocument(document)
     return jsonResponse(
-      buildDocumentPayload(documentId, info, snapshot.meta, versions, summary),
+      buildDocumentPayload(
+        documentId,
+        info,
+        snapshot.meta,
+        versions,
+        summary,
+        document.model,
+      ),
     )
   }
 
@@ -470,12 +575,14 @@ export function createPlaygroundApp(): PlaygroundApp {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
     const snapshot = await adapter.loadVersion(documentId, versionId)
-    const summary = summariseDocument(await parseDocx(snapshot.bytes))
+    const document = await parseDocx(snapshot.bytes)
+    const summary = summariseDocument(document)
     return jsonResponse({
       documentId,
       title: info.title,
       version: snapshot.meta,
       summary,
+      model: document.model,
     })
   }
 
@@ -576,9 +683,17 @@ export function createPlaygroundApp(): PlaygroundApp {
     }
 
     const versions = await adapter.listVersions(documentId)
-    const summary = summariseDocument(await parseDocx(editedBytes))
+    const editedDocument = await parseDocx(editedBytes)
+    const summary = summariseDocument(editedDocument)
     return jsonResponse(
-      buildDocumentPayload(documentId, info, saved, versions, summary),
+      buildDocumentPayload(
+        documentId,
+        info,
+        saved,
+        versions,
+        summary,
+        editedDocument.model,
+      ),
     )
   }
 
@@ -612,9 +727,17 @@ export function createPlaygroundApp(): PlaygroundApp {
       restored.versionId,
     )
     const versions = await adapter.listVersions(documentId)
-    const summary = summariseDocument(await parseDocx(headSnapshot.bytes))
+    const restoredDocument = await parseDocx(headSnapshot.bytes)
+    const summary = summariseDocument(restoredDocument)
     return jsonResponse(
-      buildDocumentPayload(documentId, info, restored, versions, summary),
+      buildDocumentPayload(
+        documentId,
+        info,
+        restored,
+        versions,
+        summary,
+        restoredDocument.model,
+      ),
     )
   }
 
@@ -712,6 +835,11 @@ export function createPlaygroundApp(): PlaygroundApp {
     }
 
     if (method === 'GET' && segments.length === 0) return htmlResponse()
+
+    if (method === 'GET' && segments.length === 2 && segments[0] === 'assets') {
+      if (segments[1] === 'editor.css') return stylesheetResponse()
+      if (segments[1] === 'app.js') return scriptResponse()
+    }
 
     if (
       method === 'GET' &&
