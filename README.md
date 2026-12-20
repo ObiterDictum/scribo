@@ -1,8 +1,8 @@
-# Pauca
+# Scribo
 
-**Pauca** is Obiter's open-source document editor: a model-driven OOXML (`.docx`) editing and round-trip engine extracted from the Obiter product monorepo.
+**Scribo** is Obiter's open-source document editor: a model-driven OOXML (`.docx`) editing and round-trip engine extracted from the Obiter product monorepo.
 
-The name comes from Latin *pauca* ("few things"), as in *multa paucis* — "much in few words" — and *pauca sed matura*, "few but ripe." Short, literary, writing-neutral, and equally at home in legal drafting and general writing.
+The name is Latin **scribo — “I write.”** Short, writing-native, and neutral across legal drafting, academic work and general writing.
 
 ## Status
 
