@@ -220,6 +220,14 @@ export function DotsThree(props: IconProps) {
   )
 }
 
+export function DownloadSimple(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 4v11M8 12l4 4 4-4M5 20h14" />
+    </IconBase>
+  )
+}
+
 export function Eraser(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -384,6 +392,16 @@ export function PencilSimple(props: IconProps) {
   )
 }
 
+export function Printer(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M7 8V4h10v4" />
+      <rect x="5" y="8" width="14" height="8" rx="2" />
+      <path d="M7 16h10v4H7z" />
+    </IconBase>
+  )
+}
+
 export function RectangleDashed(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -498,6 +516,15 @@ export function TextB(props: IconProps) {
   return (
     <IconBase {...props}>
       <path d="M7 5h6a3 3 0 0 1 0 6H7zM7 11h7a4 4 0 0 1 0 8H7z" />
+    </IconBase>
+  )
+}
+
+export function TextColor(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M5 16L11 4h2l6 12M8 12h8" />
+      <path d="M4 20h16" />
     </IconBase>
   )
 }

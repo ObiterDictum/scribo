@@ -1,29 +1,52 @@
-import { useMemo, useState, type ReactNode } from 'react'
-import { normaliseEditText, type DocumentModelWire } from '@scribo/contracts'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
+import {
+  normaliseEditText,
+  type DocumentEditOperation,
+  type DocumentModelWire,
+} from '@scribo/contracts'
 import {
   applyWordEdit,
+  collectFormatOperations,
   documentDefaultFace,
+  documentFormatToolbar,
   documentNotes,
   documentStory,
+  downloadPlainText,
   editingStoryFor,
   emptyEditorState,
+  emptyFormatDrafts,
+  formattedModel,
+  isPrimaryModifier,
   joinIntoPrevious,
   layoutDocument,
+  modelPlainText,
   pageReferenceMap,
   paragraphPlainText,
   rulerContextFor,
   storyBlocks,
   type EditorState,
+  type FormatDrafts,
+  type FormatTarget,
 } from '@scribo/core'
-import { Badge, Button } from '../ui'
+import { Button } from '../ui'
 import {
-  ArrowClockwise,
-  ArrowCounterClockwise,
-  FileDoc,
-  FloppyDisk,
-  MagnifyingGlassMinus,
-  MagnifyingGlassPlus,
-  Ruler,
+  TextAa,
+  TextAlignCenter,
+  TextAlignJustify,
+  TextAlignLeft,
+  TextAlignRight,
+  TextB,
+  TextItalic,
+  TextStrikethrough,
+  TextUnderline,
 } from '../ui/icons'
 import { useLatestCallback } from '../use-latest-callback'
 import { DocumentDesk, DocumentPage, DocumentPrintStyle } from './document-page'
@@ -31,25 +54,120 @@ import { DocumentRuler } from './document-ruler'
 import { FootnoteNavigation } from './footnote-navigation'
 import type { ParagraphWordEdit } from './model-paragraph'
 import { DocumentModelPage } from './model-view'
+import {
+  EditorFormattingPanel,
+  FONT_COLOURS,
+  FONT_FAMILY_OPTIONS,
+  FONT_SIZE_OPTIONS,
+  fontColourSelectValue,
+} from './editor-formatting-panel'
+import { EditorRibbon } from './editor-ribbon'
+import {
+  editorMenus,
+  type EditorChromeActions,
+  type EditorChromeProps,
+} from './editor-commands'
+import type { DocumentFindToolbar, DocumentFormatToolbar } from './ribbon-types'
+import { EditorFindBar } from './editor-find-bar'
+import { EditorCommandPalette } from './editor-command-palette'
+import {
+  EditorSelectionToolbar,
+  type SelectionToolbarPosition,
+} from './editor-selection-toolbar'
+import { EditorIconButton, EditorSelect } from './editor-controls'
+import { revealParagraph } from './document-actions'
+import { useToolbarLayout } from './toolbar-layout'
 
 type EditingKind = 'document' | 'header' | 'footer' | 'footnotes'
 
 type EditorSession = {
   model: DocumentModelWire
   editor: EditorState
+  format: FormatDrafts
+}
+
+type SelectionState = {
+  paragraphId: string
+  from: number
+  to: number
+}
+
+type FindMatch = {
+  paragraphId: string
+  from: number
+  to: number
 }
 
 const EMPTY_EDITOR_STATE = emptyEditorState()
+const EMPTY_FORMAT = emptyFormatDrafts
 const EMPTY_IMAGE_URLS: Record<string, string> = {}
 const MIN_ZOOM = 50
 const MAX_ZOOM = 200
-const ZOOM_STEP = 10
 
 function newDraftId() {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
     return crypto.randomUUID()
   }
   return `draft-${String(Date.now())}-${Math.random().toString(36).slice(2)}`
+}
+
+function useElementWidth(ref: RefObject<HTMLElement | null>, active: boolean) {
+  const [width, setWidth] = useState<number | null>(null)
+  useEffect(() => {
+    if (!active) return undefined
+    const node = ref.current
+    if (!node) return undefined
+    const update = () => setWidth(node.clientWidth)
+    update()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(update)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [ref, active])
+  return width
+}
+
+function safeCssEscape(value: string) {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(value)
+  }
+  return value.replace(/["\\]/gu, '\\$&')
+}
+
+function findMatchesInText(
+  paragraphId: string,
+  text: string,
+  query: string,
+  options: { matchCase: boolean; wholeWord: boolean },
+): FindMatch[] {
+  if (query.length === 0) return []
+  const haystack = options.matchCase ? text : text.toLowerCase()
+  const needle = options.matchCase ? query : query.toLowerCase()
+  const matches: FindMatch[] = []
+  let from = 0
+  while (from <= haystack.length - needle.length) {
+    const index = haystack.indexOf(needle, from)
+    if (index === -1) break
+    const before = index === 0 ? '' : (text[index - 1] ?? '')
+    const after = text[index + needle.length] ?? ''
+    const wholeWordOk =
+      !options.wholeWord || (!/\w/u.test(before) && !/\w/u.test(after))
+    if (wholeWordOk) {
+      matches.push({
+        paragraphId,
+        from: index,
+        to: index + needle.length,
+      })
+    }
+    from = index + Math.max(1, needle.length)
+  }
+  return matches
+}
+
+function safeBaseName(title: string | undefined) {
+  const raw = (title ?? 'document').trim()
+  const base = raw.length > 0 ? raw : 'document'
+  return base.replace(/[\\/:*?"<>|]+/gu, '-')
 }
 
 export interface ScriboEditorProps {
@@ -62,6 +180,7 @@ export interface ScriboEditorProps {
   onToggleRuler?: () => void
   onWordEdit?: (edit: ParagraphWordEdit) => void
   onRunTextChange?: (runId: string, text: string) => void
+  onApplyOperations?: (operations: DocumentEditOperation[]) => void
   onSave?: () => void
   canSave?: boolean
   saving?: boolean
@@ -73,6 +192,10 @@ export interface ScriboEditorProps {
   onSimulateStaleEdit?: () => void
   toolbarExtras?: ReactNode
   sidePanel?: ReactNode
+  sidePanelOpen?: boolean
+  onToggleSidePanel?: () => void
+  infoOpen?: boolean
+  onToggleInfo?: () => void
   statusBarText?: string
 }
 
@@ -86,6 +209,7 @@ export function ScriboEditor({
   onToggleRuler,
   onWordEdit,
   onRunTextChange,
+  onApplyOperations,
   onSave,
   canSave = true,
   saving = false,
@@ -97,11 +221,16 @@ export function ScriboEditor({
   onSimulateStaleEdit,
   toolbarExtras,
   sidePanel,
+  sidePanelOpen,
+  onToggleSidePanel,
+  infoOpen,
+  onToggleInfo,
   statusBarText,
 }: ScriboEditorProps) {
   const [session, setSession] = useState<EditorSession>(() => ({
     model,
     editor: EMPTY_EDITOR_STATE,
+    format: EMPTY_FORMAT,
   }))
   const [selectedParagraphId, setSelectedParagraphId] = useState<string | null>(
     null,
@@ -110,22 +239,78 @@ export function ScriboEditor({
     paragraphId: string
     offset: number
   } | null>(null)
+  const [selection, setSelection] = useState<SelectionState | null>(null)
   const [editingKind, setEditingKind] = useState<EditingKind>('document')
   const [internalRuler, setInternalRuler] = useState(true)
   const [internalZoom, setInternalZoom] = useState(100)
+  const [trackChanges, setTrackChanges] = useState(false)
+  const [view, setView] = useState<'print' | 'web'>('print')
+  const [spelling, setSpelling] = useState(false)
+  const [internalNavOpen, setInternalNavOpen] = useState(true)
+  const [changesOpen, setChangesOpen] = useState(false)
+  const [findOpen, setFindOpen] = useState(false)
+  const [findQuery, setFindQuery] = useState('')
+  const [findOptions, setFindOptions] = useState({
+    matchCase: false,
+    wholeWord: false,
+  })
+  const [findIndex, setFindIndex] = useState(0)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [formattingOpen, setFormattingOpen] = useState(false)
+  const [formattingAnchor, setFormattingAnchor] = useState<HTMLElement | null>(
+    null,
+  )
+  const [selectionPosition, setSelectionPosition] =
+    useState<SelectionToolbarPosition | null>(null)
+  const [toolbarLayout, setToolbarLayout] = useToolbarLayout()
+  const deskRef = useRef<HTMLDivElement | null>(null)
+  const deskWidth = useElementWidth(deskRef, view === 'web')
 
   // When the parent supplies a new model, its content supersedes local drafts.
-  const editorState =
-    session.model === model ? session.editor : EMPTY_EDITOR_STATE
+  const currentSession =
+    session.model === model
+      ? session
+      : {
+          model,
+          editor: EMPTY_EDITOR_STATE,
+          format: EMPTY_FORMAT,
+        }
+  const editorState = currentSession.editor
+  const formatDrafts = currentSession.format
 
   const currentZoom = clampZoom(zoom ?? internalZoom)
   const rulerShown = showRuler ?? internalRuler
+  const navOpen = sidePanelOpen ?? internalNavOpen
 
-  const changeZoom = useLatestCallback((delta: number) => {
-    const next = clampZoom(currentZoom + delta)
-    if (zoom === undefined) setInternalZoom(next)
-    onZoomChange?.(next)
+  const commitEditorState = useLatestCallback((next: EditorState) => {
+    setSession((current) => {
+      const base =
+        current.model === model
+          ? current
+          : {
+              model,
+              editor: EMPTY_EDITOR_STATE,
+              format: EMPTY_FORMAT,
+            }
+      return { ...base, editor: next }
+    })
   })
+
+  const setFormat = useLatestCallback(
+    (update: (current: FormatDrafts) => FormatDrafts) => {
+      setSession((current) => {
+        const base =
+          current.model === model
+            ? current
+            : {
+                model,
+                editor: EMPTY_EDITOR_STATE,
+                format: EMPTY_FORMAT,
+              }
+        return { ...base, format: update(base.format) }
+      })
+    },
+  )
 
   const setZoom = useLatestCallback((next: number) => {
     const clamped = clampZoom(next)
@@ -138,8 +323,9 @@ export function ScriboEditor({
     onToggleRuler?.()
   })
 
-  const commitEditorState = useLatestCallback((next: EditorState) => {
-    setSession({ model, editor: next })
+  const toggleNavPane = useLatestCallback(() => {
+    if (onToggleSidePanel) onToggleSidePanel()
+    else setInternalNavOpen((value) => !value)
   })
 
   const selectParagraph = useLatestCallback(
@@ -148,6 +334,9 @@ export function ScriboEditor({
       if (offset !== undefined) {
         setRestoreCaret({ paragraphId, offset })
       }
+      setSelection((current) =>
+        current && current.paragraphId === paragraphId ? current : null,
+      )
     },
   )
 
@@ -158,7 +347,26 @@ export function ScriboEditor({
   const moveCaret = useLatestCallback((paragraphId: string, offset: number) => {
     setSelectedParagraphId(paragraphId)
     setRestoreCaret({ paragraphId, offset })
+    setSelection((current) =>
+      current && current.paragraphId === paragraphId ? current : null,
+    )
   })
+
+  const handleTextSelection = useLatestCallback(
+    (paragraphId: string, from: number, to: number) => {
+      setSelectedParagraphId(paragraphId)
+      if (from === to) {
+        setSelection(null)
+        setRestoreCaret({ paragraphId, offset: from })
+      } else {
+        setSelection({
+          paragraphId,
+          from: Math.min(from, to),
+          to: Math.max(from, to),
+        })
+      }
+    },
+  )
 
   const handleWordEdit = useLatestCallback((edit: ParagraphWordEdit) => {
     if (readOnly) return
@@ -259,8 +467,23 @@ export function ScriboEditor({
     setEditingKind('document')
   })
 
+  // The rendered model carries pending font/paragraph formatting immediately.
+  const painted = useMemo(
+    () => formattedModel(model, formatDrafts),
+    [model, formatDrafts],
+  )
+
+  const webWidthPx = Math.max(320, Math.floor((deskWidth ?? 720) - 96))
+  const flow = useMemo(
+    () =>
+      view === 'web'
+        ? { kind: 'web' as const, widthPx: webWidthPx }
+        : undefined,
+    [view, webWidthPx],
+  )
+
   const blocks = useMemo(() => {
-    const story = documentStory(model)
+    const story = documentStory(painted)
     if (!story) return undefined
     const source = storyBlocks(story)
     if (editorState.deletedParagraphIds.length === 0) return source
@@ -268,55 +491,58 @@ export function ScriboEditor({
     return source.filter(
       (block) => block.type !== 'paragraph' || !deleted.has(block.paragraph.id),
     )
-  }, [model, editorState.deletedParagraphIds])
+  }, [painted, editorState.deletedParagraphIds])
 
   const pages = useMemo(
     () =>
       layoutDocument(
-        model,
+        painted,
         editorState.drafts,
         editorState.inserts,
         editorState.extraRuns,
         blocks,
+        [],
+        flow,
       ),
     [
-      model,
+      painted,
       editorState.drafts,
       editorState.inserts,
       editorState.extraRuns,
       blocks,
+      flow,
     ],
   )
 
   const pageReferences = useMemo(
-    () => pageReferenceMap(model, pages),
-    [model, pages],
+    () => pageReferenceMap(painted, pages),
+    [painted, pages],
   )
 
   const ruler = useMemo(
     () =>
       rulerContextFor({
         pages,
-        painted: model,
+        painted,
         paragraphId: selectedParagraphId,
       }),
-    [pages, model, selectedParagraphId],
+    [pages, painted, selectedParagraphId],
   )
 
   const fontFamily = useMemo(
-    () => documentDefaultFace(model.styles).fontFamily,
-    [model.styles],
+    () => documentDefaultFace(painted.styles).fontFamily,
+    [painted.styles],
   )
 
   const counts = useMemo(() => {
-    const story = documentStory(model)
+    const story = documentStory(painted)
     const paragraphs = story?.paragraphs ?? []
     let words = 0
     for (const paragraph of paragraphs) {
       const text = paragraphPlainText(paragraph, editorState.drafts).trim()
       if (text.length > 0) words += text.split(/\s+/u).length
     }
-    const notes = documentNotes(model)
+    const notes = documentNotes(painted)
     return {
       pages: pages.length,
       paragraphs: paragraphs.length,
@@ -325,12 +551,319 @@ export function ScriboEditor({
       comments: model.comments.length,
       footnotes: notes.filter((note) => note.kind === 'footnote').length,
     }
-  }, [model, pages.length, editorState.drafts])
+  }, [painted, pages.length, editorState.drafts, model])
+
+  const formatTarget: FormatTarget = useMemo(() => {
+    if (selection && selection.from !== selection.to) {
+      return {
+        kind: 'selection',
+        ranges: [
+          {
+            paragraphId: selection.paragraphId,
+            from: selection.from,
+            to: selection.to,
+          },
+        ],
+      }
+    }
+    const paragraphId = selectedParagraphId ?? ''
+    const caret =
+      restoreCaret?.paragraphId === paragraphId ? restoreCaret.offset : 0
+    return { kind: 'caret', paragraphId, from: caret, to: caret }
+  }, [selection, selectedParagraphId, restoreCaret])
+
+  const format = useMemo(
+    () =>
+      documentFormatToolbar(
+        painted,
+        formatDrafts,
+        selectedParagraphId,
+        setFormat,
+        formatTarget,
+        trackChanges,
+        editorState.drafts,
+        editorState.extraRuns,
+        editorState.inserts,
+      ),
+    [
+      painted,
+      formatDrafts,
+      selectedParagraphId,
+      setFormat,
+      formatTarget,
+      trackChanges,
+      editorState.drafts,
+      editorState.extraRuns,
+      editorState.inserts,
+    ],
+  )
+
+  const applyOperations = useLatestCallback(
+    (operations: DocumentEditOperation[]) => {
+      onApplyOperations?.(operations)
+    },
+  )
+
+  useEffect(() => {
+    applyOperations(
+      collectFormatOperations(
+        model,
+        formatDrafts,
+        editorState.deletedParagraphIds,
+      ),
+    )
+  }, [model, formatDrafts, editorState.deletedParagraphIds, applyOperations])
+
+  const findMatches = useMemo(() => {
+    if (findQuery.length === 0) return []
+    const story = documentStory(painted)
+    if (!story) return []
+    const deleted = new Set(editorState.deletedParagraphIds)
+    const matches: FindMatch[] = []
+    for (const paragraph of story.paragraphs) {
+      if (deleted.has(paragraph.id)) continue
+      const text = paragraphPlainText(paragraph, editorState.drafts)
+      matches.push(
+        ...findMatchesInText(paragraph.id, text, findQuery, findOptions),
+      )
+    }
+    return matches
+  }, [
+    painted,
+    editorState.drafts,
+    editorState.deletedParagraphIds,
+    findQuery,
+    findOptions,
+  ])
+
+  const currentFindIndex =
+    findMatches.length > 0 ? Math.min(findIndex, findMatches.length - 1) : 0
+  const matchLabel =
+    findQuery.length === 0
+      ? ''
+      : findMatches.length === 0
+        ? 'No matches'
+        : `${String(currentFindIndex + 1)} of ${String(findMatches.length)}`
+
+  const goToMatch = useLatestCallback((delta: number) => {
+    if (findMatches.length === 0) return
+    const current = Math.min(findIndex, findMatches.length - 1)
+    const next = (current + delta + findMatches.length) % findMatches.length
+    setFindIndex(next)
+    const match = findMatches[next]
+    if (!match) return
+    setSelectedParagraphId(match.paragraphId)
+    setRestoreCaret({ paragraphId: match.paragraphId, offset: match.from })
+    setSelection(null)
+    revealParagraph(match.paragraphId)
+  })
+
+  const findToolbar: DocumentFindToolbar = {
+    query: findQuery,
+    matchLabel,
+    options: findOptions,
+    onQuery: (query) => {
+      setFindQuery(query)
+      setFindIndex(0)
+    },
+    onToggleOption: (key) => {
+      setFindOptions((current) => ({ ...current, [key]: !current[key] }))
+      setFindIndex(0)
+    },
+    onNext: () => goToMatch(1),
+    onPrevious: () => goToMatch(-1),
+  }
+
+  const print = useLatestCallback(() => {
+    if (typeof window === 'undefined' || typeof window.print !== 'function') {
+      return
+    }
+    if (view === 'web') {
+      setView('print')
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => window.print())
+      } else {
+        window.print()
+      }
+      return
+    }
+    window.print()
+  })
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined
+    const beforePrint = () => setView('print')
+    window.addEventListener('beforeprint', beforePrint)
+    return () => window.removeEventListener('beforeprint', beforePrint)
+  }, [])
+
+  const exportText = useLatestCallback(() => {
+    if (typeof document === 'undefined') return
+    downloadPlainText(safeBaseName(title), modelPlainText(painted))
+  })
+
+  const openFormattingPanel = useLatestCallback(() => {
+    if (typeof document === 'undefined') return
+    setFormattingAnchor(
+      document.querySelector<HTMLElement>('[data-editor-toolbar]') ?? null,
+    )
+    setFormattingOpen(true)
+  })
+
+  useEffect(() => {
+    if (!selection || typeof document === 'undefined') {
+      setSelectionPosition(null)
+      return undefined
+    }
+    const update = () => {
+      const target = document.querySelector<HTMLElement>(
+        `[data-paragraph-id="${safeCssEscape(selection.paragraphId)}"]`,
+      )
+      if (!target) return
+      const rect = target.getBoundingClientRect()
+      const above = rect.top > 56
+      setSelectionPosition({
+        left: Math.min(
+          Math.max(8, rect.left + rect.width / 2 - 110),
+          Math.max(8, window.innerWidth - 240),
+        ),
+        top: above ? rect.top - 44 : rect.bottom + 8,
+      })
+    }
+    update()
+    window.addEventListener('scroll', update, true)
+    window.addEventListener('resize', update)
+    return () => {
+      window.removeEventListener('scroll', update, true)
+      window.removeEventListener('resize', update)
+    }
+  }, [selection])
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Escape' && findOpen) {
+      event.preventDefault()
+      setFindOpen(false)
+      return
+    }
+    if (!isPrimaryModifier(event)) return
+    const key = event.key.toLowerCase()
+    if (key === 'k' || (event.shiftKey && key === 'p')) {
+      event.preventDefault()
+      setPaletteOpen(true)
+      return
+    }
+    if (key === 'f') {
+      event.preventDefault()
+      setFindOpen(true)
+      return
+    }
+    if (key === 's') {
+      event.preventDefault()
+      if (onSave && canSave && !saving) onSave()
+      return
+    }
+    if (key === 'p') {
+      event.preventDefault()
+      print()
+      return
+    }
+    if (key === 'z') {
+      event.preventDefault()
+      if (event.shiftKey) {
+        if (canRedo) onRedo?.()
+      } else if (canUndo) {
+        onUndo?.()
+      }
+      return
+    }
+    if (readOnly) return
+    if (key === 'b') {
+      event.preventDefault()
+      format.onToggleBold()
+    } else if (key === 'i') {
+      event.preventDefault()
+      format.onToggleItalic()
+    } else if (key === 'u') {
+      event.preventDefault()
+      format.onToggleUnderline()
+    }
+  }
+
+  const editing = !readOnly && selectedParagraphId !== null
+
+  const actions: EditorChromeActions = {
+    toolbarLayout,
+    onToolbarLayout: setToolbarLayout,
+    openFormatting: openFormattingPanel,
+    openFind: () => setFindOpen(true),
+    openPalette: () => setPaletteOpen(true),
+    openTable: () => undefined,
+    openLink: () => undefined,
+    openCrossReference: () => undefined,
+    openAuthority: () => undefined,
+    closeStory: closeMarginEditing,
+  }
+
+  const chromeProps: EditorChromeProps = {
+    canEdit: !readOnly,
+    trackChanges,
+    zoom: currentZoom,
+    commentsOpen: false,
+    changesOpen,
+    authoritiesOpen: false,
+    infoOpen: infoOpen ?? false,
+    commentCount: model.comments.length,
+    changeCount: model.changes.length,
+    canUndo,
+    canRedo,
+    onToggleChanges: () => setChangesOpen((value) => !value),
+    onToggleInfo,
+    onToggleTrackChanges: () => setTrackChanges((value) => !value),
+    onZoom: setZoom,
+    onExportText: exportText,
+    onDownload,
+    onPrint: print,
+    onUndo: () => onUndo?.(),
+    onRedo: () => onRedo?.(),
+    onInsertParagraph:
+      selectedParagraphId === null
+        ? undefined
+        : () => handleInsertParagraph(selectedParagraphId),
+    onDeleteParagraph:
+      selectedParagraphId === null
+        ? undefined
+        : () => handleDeleteParagraph(selectedParagraphId),
+    deleteParagraphReason:
+      selectedParagraphId === null
+        ? 'Place the cursor in a paragraph first.'
+        : undefined,
+    format,
+    find: findToolbar,
+    view,
+    onView: setView,
+    rulerOn: rulerShown,
+    onToggleRuler: toggleRuler,
+    navOpen,
+    onToggleNavPane: toggleNavPane,
+    spelling,
+    onToggleSpelling: () => setSpelling((value) => !value),
+    onSave: () => onSave?.(),
+    canSave: Boolean(onSave) && canSave && !saving,
+    saveReason: saving
+      ? 'Saving…'
+      : onSave
+        ? undefined
+        : 'Saving is not available here.',
+    breakUnavailable: 'Breaks are not available in this build.',
+    citationStyle: 'oscola',
+  }
+
+  const menus = editorMenus(chromeProps, actions)
 
   const marginEditing =
     readOnly || editingKind === 'document'
       ? undefined
-      : editingStoryFor(model, editingKind)
+      : editingStoryFor(painted, editingKind)
 
   const wordEditHandler = readOnly
     ? undefined
@@ -338,146 +871,73 @@ export function ScriboEditor({
       ? handleWordEdit
       : undefined
 
+  const activeSidePanel = changesOpen
+    ? renderChangesPanel(model, (paragraphId) => {
+        setSelectedParagraphId(paragraphId)
+        revealParagraph(paragraphId)
+      })
+    : navOpen
+      ? sidePanel
+      : undefined
+
+  const quickExtras = (
+    <>
+      <span
+        className="scribo-document-title truncate text-caption font-semibold text-ink"
+        title={title ?? 'Document'}
+      >
+        {title ?? 'Document'}
+      </span>
+      {onSimulateStaleEdit ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          title="Simulate a stale edit"
+          onClick={onSimulateStaleEdit}
+        >
+          Simulate stale edit
+        </Button>
+      ) : null}
+      {toolbarExtras}
+    </>
+  )
+
   return (
     <section
       data-scribo-editor
       aria-label={title ?? 'Document editor'}
       className="relative flex h-full min-h-0 flex-col overflow-hidden bg-surface text-ink"
+      onKeyDown={handleKeyDown}
     >
-      <header
-        data-editor-toolbar
-        className="scribo-ribbon flex flex-wrap items-center gap-2 px-3 py-2"
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <FileDoc size={16} aria-hidden={true} />
-          <h2 className="truncate text-item font-semibold">
-            {title ?? 'Document'}
-          </h2>
-        </div>
-        <div
-          className="scribo-ribbon-group flex items-center gap-1"
-          role="group"
-          aria-label="File actions"
-        >
-          <Button
-            variant="primary"
-            size="sm"
-            aria-label="Save"
-            title="Save"
-            iconStart={<FloppyDisk size={14} />}
-            loading={saving}
-            disabled={!onSave || !canSave || saving}
-            onClick={onSave}
-          >
-            Save
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Undo"
-            title="Undo"
-            iconStart={<ArrowCounterClockwise size={14} />}
-            disabled={!onUndo || !canUndo}
-            onClick={onUndo}
+      <EditorRibbon
+        menus={menus}
+        props={chromeProps}
+        onOpenPalette={() => setPaletteOpen(true)}
+        onOpenFormatting={openFormattingPanel}
+        onOpenFind={() => setFindOpen(true)}
+        quickExtras={quickExtras}
+        formattingStrip={
+          <HomeFormattingStrip
+            format={format}
+            editing={editing}
+            onOpenFormatting={openFormattingPanel}
           />
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Redo"
-            title="Redo"
-            iconStart={<ArrowClockwise size={14} />}
-            disabled={!onRedo || !canRedo}
-            onClick={onRedo}
-          />
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Download"
-            title="Download"
-            iconStart={<FileDoc size={14} />}
-            disabled={!onDownload}
-            onClick={onDownload}
-          >
-            Download
-          </Button>
-        </div>
-        <div
-          className="scribo-ribbon-group flex items-center gap-1"
-          role="group"
-          aria-label="View"
-        >
-          <Button
-            variant={rulerShown ? 'secondary' : 'ghost'}
-            size="sm"
-            aria-label="Toggle ruler"
-            aria-pressed={rulerShown}
-            title="Toggle ruler"
-            iconStart={<Ruler size={14} />}
-            onClick={toggleRuler}
-          >
-            Ruler
-          </Button>
-          <Badge
-            tone={counts.changes > 0 ? 'warning' : 'neutral'}
-            title={`${String(counts.changes)} tracked changes`}
-          >
-            {counts.changes} tracked{' '}
-            {counts.changes === 1 ? 'change' : 'changes'}
-          </Badge>
-        </div>
-        <div className="flex flex-1 items-center justify-end gap-2">
-          {onSimulateStaleEdit ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              title="Simulate a stale edit"
-              onClick={onSimulateStaleEdit}
-            >
-              Simulate stale edit
-            </Button>
-          ) : null}
-          {toolbarExtras}
-          <div
-            className="scribo-ribbon-group flex items-center gap-1"
-            role="group"
-            aria-label="Zoom"
-          >
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label="Zoom out"
-              title="Zoom out"
-              iconStart={<MagnifyingGlassMinus size={14} />}
-              disabled={currentZoom <= MIN_ZOOM}
-              onClick={() => changeZoom(-ZOOM_STEP)}
-            />
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label="Reset zoom to 100%"
-              title="Reset zoom to 100%"
-              className="min-w-12 tabular-nums"
-              onClick={() => setZoom(100)}
-            >
-              {currentZoom}%
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label="Zoom in"
-              title="Zoom in"
-              iconStart={<MagnifyingGlassPlus size={14} />}
-              disabled={currentZoom >= MAX_ZOOM}
-              onClick={() => changeZoom(ZOOM_STEP)}
-            />
-          </div>
-        </div>
-      </header>
+        }
+        layout={toolbarLayout}
+        onLayout={setToolbarLayout}
+      />
+
+      {findOpen ? (
+        <EditorFindBar find={findToolbar} onClose={() => setFindOpen(false)} />
+      ) : null}
 
       <div className="flex min-h-0 flex-1 items-stretch overflow-hidden">
-        <DocumentDesk paperWidth={pages[0]?.box.widthPx ?? null}>
+        <DocumentDesk
+          deskRef={deskRef}
+          paperWidth={pages[0]?.box.widthPx ?? null}
+        >
           <div className="flex w-full min-w-0 flex-col items-center gap-6">
-            {rulerShown && ruler ? (
+            {rulerShown && ruler && view === 'print' ? (
               <div className="flex w-full justify-center">
                 <DocumentRuler
                   geometry={ruler.geometry}
@@ -488,7 +948,7 @@ export function ScriboEditor({
               </div>
             ) : null}
             <FootnoteNavigation
-              model={model}
+              model={painted}
               onOpen={openNote}
               onClose={closeMarginEditing}
             >
@@ -498,11 +958,16 @@ export function ScriboEditor({
                   pageIndex={index}
                   zoom={currentZoom}
                   width={laid.box.widthPx}
-                  height={laid.box.heightPx}
+                  height={
+                    view === 'web'
+                      ? (laid.contentPx ?? laid.frame.heightPx)
+                      : laid.box.heightPx
+                  }
                   fontFamily={fontFamily}
                 >
                   <DocumentModelPage
-                    model={model}
+                    model={painted}
+                    emphasis={formatDrafts.emphasis}
                     marginEditing={marginEditing}
                     onExitMarginEditing={closeMarginEditing}
                     onOpenNoteEditing={openNote}
@@ -514,6 +979,7 @@ export function ScriboEditor({
                     pageLayout={laid}
                     selectedParagraphId={selectedParagraphId}
                     onSelectParagraph={selectParagraph}
+                    onTextSelection={handleTextSelection}
                     drafts={editorState.drafts}
                     onRunTextChange={handleRunTextChange}
                     editing={!readOnly}
@@ -529,13 +995,14 @@ export function ScriboEditor({
                     imageUrls={EMPTY_IMAGE_URLS}
                     onFocusParagraph={focusParagraph}
                     onMoveCaret={moveCaret}
+                    chromeless={view === 'web'}
                   />
                 </DocumentPage>
               ))}
             </FootnoteNavigation>
           </div>
         </DocumentDesk>
-        {sidePanel ? (
+        {activeSidePanel ? (
           <aside
             className="scribo-panel overflow-hidden"
             data-print-hide
@@ -545,12 +1012,29 @@ export function ScriboEditor({
               maxHeight: '100%',
             }}
           >
-            {sidePanel}
+            {activeSidePanel}
           </aside>
         ) : null}
       </div>
 
       <DocumentPrintStyle box={pages[0]?.box} />
+
+      <EditorFormattingPanel
+        open={formattingOpen}
+        onOpenChange={setFormattingOpen}
+        anchor={formattingAnchor}
+        format={format}
+      />
+      <EditorCommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        menus={menus}
+      />
+      <EditorSelectionToolbar
+        visible={selection !== null && !readOnly}
+        format={format}
+        position={selectionPosition}
+      />
 
       <footer
         className="scribo-status-bar"
@@ -576,6 +1060,12 @@ export function ScriboEditor({
         <span>
           {counts.footnotes} {counts.footnotes === 1 ? 'footnote' : 'footnotes'}
         </span>
+        {trackChanges ? (
+          <span className="scribo-status-flag">Track changes on</span>
+        ) : null}
+        {view === 'web' ? (
+          <span className="scribo-status-flag">Web layout</span>
+        ) : null}
         {statusBarText ? (
           <span className="ms-auto truncate" title={statusBarText}>
             {statusBarText}
@@ -588,6 +1078,186 @@ export function ScriboEditor({
         </span>
       </footer>
     </section>
+  )
+}
+
+function HomeFormattingStrip({
+  format,
+  editing,
+  onOpenFormatting,
+}: {
+  format: DocumentFormatToolbar
+  editing: boolean
+  onOpenFormatting: () => void
+}) {
+  const disabled = !editing
+  const emphasisDisabled = disabled || Boolean(format.emphasisUnavailable)
+  const disabledReason = !editing
+    ? 'Place the cursor in the document to format.'
+    : (format.emphasisUnavailable ?? 'Requires an editable document.')
+  const fontOptions = [
+    { value: '', label: 'Document default' },
+    ...FONT_FAMILY_OPTIONS,
+  ]
+  const sizeOptions = [{ value: '', label: 'Default' }, ...FONT_SIZE_OPTIONS]
+  const colourOptions = [{ value: '', label: 'Automatic' }, ...FONT_COLOURS]
+  return (
+    <>
+      <EditorSelect
+        label="Font family"
+        className="scribo-font-family w-36"
+        value={format.fontFamily ?? ''}
+        options={fontOptions}
+        disabled={emphasisDisabled}
+        disabledReason={disabledReason}
+        placeholder="Calibri"
+        onChange={(value) => format.onFontFamily(value === '' ? null : value)}
+      />
+      <EditorSelect
+        label="Font size"
+        className="scribo-font-size w-20"
+        value={format.fontSize == null ? '' : String(format.fontSize)}
+        options={sizeOptions}
+        disabled={emphasisDisabled}
+        disabledReason={disabledReason}
+        placeholder="11"
+        onChange={(value) =>
+          format.onFontSize(value === '' ? null : Number(value))
+        }
+      />
+      <span className="scribo-format-strip-divider" aria-hidden />
+      <EditorIconButton
+        label="Bold"
+        hint="Bold"
+        pressed={format.bold}
+        disabled={emphasisDisabled}
+        disabledReason={disabledReason}
+        onClick={format.onToggleBold}
+        icon={<TextB size={16} aria-hidden />}
+      />
+      <EditorIconButton
+        label="Italic"
+        hint="Italic"
+        pressed={format.italic}
+        disabled={emphasisDisabled}
+        disabledReason={disabledReason}
+        onClick={format.onToggleItalic}
+        icon={<TextItalic size={16} aria-hidden />}
+      />
+      <EditorIconButton
+        label="Underline"
+        hint="Underline"
+        pressed={format.underline}
+        disabled={emphasisDisabled}
+        disabledReason={disabledReason}
+        onClick={format.onToggleUnderline}
+        icon={<TextUnderline size={16} aria-hidden />}
+      />
+      <EditorIconButton
+        label="Strikethrough"
+        hint="Strikethrough"
+        pressed={format.strikethrough}
+        disabled={emphasisDisabled}
+        disabledReason={disabledReason}
+        onClick={format.onToggleStrikethrough}
+        icon={<TextStrikethrough size={16} aria-hidden />}
+      />
+      <span className="scribo-format-strip-divider" aria-hidden />
+      <EditorIconButton
+        label="Align left"
+        hint="Align left"
+        pressed={format.alignment === 'left'}
+        disabled={disabled}
+        disabledReason={disabledReason}
+        onClick={() => format.onAlignment('left')}
+        icon={<TextAlignLeft size={16} aria-hidden />}
+      />
+      <EditorIconButton
+        label="Align centre"
+        hint="Align centre"
+        pressed={format.alignment === 'center'}
+        disabled={disabled}
+        disabledReason={disabledReason}
+        onClick={() => format.onAlignment('center')}
+        icon={<TextAlignCenter size={16} aria-hidden />}
+      />
+      <EditorIconButton
+        label="Align right"
+        hint="Align right"
+        pressed={format.alignment === 'right'}
+        disabled={disabled}
+        disabledReason={disabledReason}
+        onClick={() => format.onAlignment('right')}
+        icon={<TextAlignRight size={16} aria-hidden />}
+      />
+      <EditorIconButton
+        label="Justify"
+        hint="Justify"
+        pressed={format.alignment === 'both'}
+        disabled={disabled}
+        disabledReason={disabledReason}
+        onClick={() => format.onAlignment('both')}
+        icon={<TextAlignJustify size={16} aria-hidden />}
+      />
+      <span className="scribo-format-strip-divider" aria-hidden />
+      <EditorSelect
+        label="Text colour"
+        className="scribo-text-colour w-32"
+        value={fontColourSelectValue(format.colour)}
+        options={colourOptions}
+        disabled={emphasisDisabled}
+        disabledReason={disabledReason}
+        onChange={(value) => format.onColour(value === '' ? null : value)}
+      />
+      <span className="scribo-format-strip-divider" aria-hidden />
+      <EditorIconButton
+        label="Formatting panel"
+        hint="Font, paragraph and page"
+        onClick={onOpenFormatting}
+        icon={<TextAa size={16} aria-hidden />}
+      />
+    </>
+  )
+}
+
+function renderChangesPanel(
+  model: DocumentModelWire,
+  onSelectParagraph: (paragraphId: string) => void,
+) {
+  return (
+    <div className="scribo-changes-panel flex h-full flex-col gap-3 p-4">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-item font-semibold text-ink">Tracked changes</h2>
+        <span className="scribo-badge">{model.changes.length}</span>
+      </div>
+      {model.changes.length === 0 ? (
+        <p className="text-caption text-muted">
+          No tracked changes in this document.
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-2 overflow-y-auto">
+          {model.changes.map((change) => (
+            <li key={change.id}>
+              <button
+                type="button"
+                className="scribo-change-row flex w-full flex-col gap-1 rounded-md border border-line bg-raised px-3 py-2 text-left"
+                onClick={() => {
+                  if (change.paragraphId) onSelectParagraph(change.paragraphId)
+                }}
+              >
+                <span className="flex items-center gap-2 text-caption text-subtle">
+                  <span className="scribo-change-kind">{change.kind}</span>
+                  {change.author ? <span>{change.author}</span> : null}
+                </span>
+                <span className="text-caption text-ink">
+                  {change.text.length > 0 ? change.text : '(no text)'}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
 

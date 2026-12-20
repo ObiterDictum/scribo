@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import { normaliseEditText, type DocumentModelWire } from '@scribo/contracts'
+import {
+  normaliseEditText,
+  type DocumentEditOperation,
+  type DocumentModelWire,
+} from '@scribo/contracts'
 import {
   applyWordEdit,
   collectEditOperations,
@@ -287,6 +291,9 @@ function App() {
   const [editorModel, setEditorModel] = useState<DocumentModelWire | null>(null)
   const [editorKey, setEditorKey] = useState(0)
   const [pendingDrafts, setPendingDrafts] = useState<Record<string, string>>({})
+  const [pendingFormatOps, setPendingFormatOps] = useState<
+    readonly DocumentEditOperation[]
+  >([])
   const [historyPast, setHistoryPast] = useState<
     readonly Record<string, string>[]
   >([])
@@ -321,6 +328,7 @@ function App() {
     state: emptyEditorState(),
   })
   const pendingRef = useRef<Record<string, string>>({})
+  const pendingFormatOpsRef = useRef<readonly DocumentEditOperation[]>([])
   const pastRef = useRef<Record<string, string>[]>([])
   const futureRef = useRef<Record<string, string>[]>([])
   const lastPushAtRef = useRef(0)
@@ -378,6 +386,7 @@ function App() {
     baselineRef.current = buildBaselineTexts(data.model)
     shadowRef.current = { model: data.model, state: emptyEditorState() }
     pendingRef.current = {}
+    pendingFormatOpsRef.current = []
     pastRef.current = []
     futureRef.current = []
     lastPushAtRef.current = 0
@@ -385,6 +394,7 @@ function App() {
     setEditorModel(data.model)
     setEditorKey((key) => key + 1)
     setPendingDrafts({})
+    setPendingFormatOps([])
     setHistoryPast([])
     setHistoryFuture([])
     setConflictBanner(null)
@@ -448,6 +458,11 @@ function App() {
     recordPending(pendingFromShadow(model, nextState, baselineRef.current))
   }
 
+  function handleApplyOperations(operations: DocumentEditOperation[]) {
+    pendingFormatOpsRef.current = operations
+    setPendingFormatOps(operations)
+  }
+
   function stepHistory(direction: 'undo' | 'redo') {
     const current = cloneDrafts(pendingRef.current)
     let target: Record<string, string> | undefined
@@ -475,6 +490,8 @@ function App() {
     const restored = cloneDrafts(target)
     pendingRef.current = restored
     setPendingDrafts(restored)
+    pendingFormatOpsRef.current = []
+    setPendingFormatOps([])
     const doc = activeDocRef.current
     if (!doc) return
     const nextModel = applyRunDrafts(doc.model, restored)
@@ -566,12 +583,17 @@ function App() {
   async function saveEdit() {
     const doc = activeDocRef.current
     if (!doc || saving || busyRef.current) return
-    const operations = replaceRunOperations(doc.model, pendingRef.current)
+    const formatOperations = pendingFormatOpsRef.current
+    const textOperations = replaceRunOperations(doc.model, pendingRef.current)
+    const operations: DocumentEditOperation[] = [
+      ...textOperations,
+      ...formatOperations,
+    ]
     if (operations.length === 0) {
       setNotice({
         kind: 'warn',
         title: 'Nothing to save',
-        detail: 'Edit some run text in the document first.',
+        detail: 'Edit some text or apply formatting in the document first.',
       })
       return
     }
@@ -814,14 +836,16 @@ function App() {
   }, [])
 
   const pendingCount = Object.keys(pendingDrafts).length
-  const canSave = activeDoc !== null && pendingCount > 0 && !saving && !busy
+  const pendingFormatCount = pendingFormatOps.length
+  const hasPending = pendingCount > 0 || pendingFormatCount > 0
+  const canSave = activeDoc !== null && hasPending && !saving && !busy
   const statusBarText =
     busy && !saving
       ? 'Working…'
       : conflictBanner
         ? conflictBanner
-        : pendingCount > 0
-          ? `Unsaved changes · ${String(pendingCount)} pending run edit${pendingCount === 1 ? '' : 's'}`
+        : hasPending
+          ? `Unsaved changes · ${String(pendingCount)} run edit${pendingCount === 1 ? '' : 's'} · ${String(pendingFormatCount)} format edit${pendingFormatCount === 1 ? '' : 's'}`
           : activeDoc
             ? `Base ${activeDoc.version.versionId} · ${String(activeDoc.versions.length)} immutable version${activeDoc.versions.length === 1 ? '' : 's'}`
             : ''
@@ -1284,6 +1308,7 @@ function App() {
               onToggleRuler={() => setShowRuler((value) => !value)}
               onWordEdit={handleWordEdit}
               onRunTextChange={handleRunTextChange}
+              onApplyOperations={handleApplyOperations}
               onSave={() => void saveEdit()}
               canSave={canSave}
               saving={saving}
@@ -1293,6 +1318,13 @@ function App() {
               canRedo={historyFuture.length > 0}
               onDownload={() => downloadVersion()}
               onSimulateStaleEdit={() => void simulateStaleEdit()}
+              sidePanelOpen={sidePanelOpen}
+              onToggleSidePanel={() => setSidePanelOpen((value) => !value)}
+              infoOpen={sidePanelOpen && panelTab === 'info'}
+              onToggleInfo={() => {
+                setSidePanelOpen(true)
+                setPanelTab('info')
+              }}
               toolbarExtras={
                 <>
                   <span
@@ -1314,7 +1346,7 @@ function App() {
                   </button>
                 </>
               }
-              sidePanel={sidePanelOpen ? renderSidePanel() : undefined}
+              sidePanel={renderSidePanel()}
               statusBarText={statusBarText}
             />
           ) : (
