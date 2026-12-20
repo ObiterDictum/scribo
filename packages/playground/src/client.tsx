@@ -5,6 +5,7 @@ import {
   normaliseEditText,
   type DocumentEditOperation,
   type DocumentModelWire,
+  type TrackerRefusal,
 } from '@scribo/contracts'
 import {
   applyWordEdit,
@@ -14,7 +15,15 @@ import {
   type EditorState,
 } from '@scribo/core'
 import { ScriboEditor, type ParagraphWordEdit } from '@scribo/react'
+import type { DocumentBlame, VersionComparison } from '@scribo/tracker'
 
+import {
+  AuthorshipView,
+  ChainIntegrityBadge,
+  RefusalList,
+  SemanticCompareView,
+  formatTimestamp,
+} from './history-panel'
 import type { DocumentSummary } from './model-summary'
 
 type DocumentVersionMeta = {
@@ -25,6 +34,7 @@ type DocumentVersionMeta = {
   readonly authorName: string
   readonly createdAt: string
   readonly reason: string | null
+  readonly restoredFromVersionId?: string
 }
 
 type DocumentPayload = {
@@ -42,6 +52,25 @@ type VersionPayload = {
   readonly version: DocumentVersionMeta
   readonly summary: DocumentSummary
   readonly model: DocumentModelWire
+}
+
+type HistoryPayload = {
+  readonly documentId: string
+  readonly latestVersionId: string | null
+  readonly rootVersionId: string | null
+  readonly isValid: boolean
+  readonly issues: readonly TrackerRefusal[]
+  readonly versions: readonly DocumentVersionMeta[]
+}
+
+type RestorePayload = DocumentPayload & {
+  readonly restore: {
+    readonly targetVersionId: string
+    readonly restoredFromVersionId: string
+    readonly previousLatestVersionId: string | null
+    readonly identical: boolean
+    readonly identicalContent: boolean
+  }
 }
 
 type ProfileInfo = {
@@ -106,7 +135,7 @@ type Notice = {
   readonly detail?: string
 }
 
-type PanelTab = 'history' | 'compare' | 'info'
+type PanelTab = 'history' | 'compare' | 'authorship' | 'info'
 
 type ShadowEditor = {
   model: DocumentModelWire | null
@@ -256,16 +285,18 @@ function versionLabelFor(doc: DocumentPayload) {
   return index >= 0 ? `v${String(index + 1)}` : 'v1'
 }
 
-function formatTimestamp(value: string) {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
+function versionIndexLabel(
+  versions: readonly DocumentVersionMeta[],
+  versionId: string | null | undefined,
+) {
+  if (!versionId) return '—'
+  const index = versions.findIndex((version) => version.versionId === versionId)
+  return index >= 0 ? `v${String(index + 1)}` : versionId
+}
+
+function errorMessage(error: unknown) {
+  const apiError = error as ApiError
+  return apiError.message || String(error)
 }
 
 function CountGrid({ counts }: { counts: DocumentSummary['counts'] }) {
@@ -319,9 +350,22 @@ function App() {
   const [reason, setReason] = useState('')
   const [compareLeft, setCompareLeft] = useState('')
   const [compareRight, setCompareRight] = useState('')
-  const [compareResult, setCompareResult] = useState<ComparePayload | null>(
+  const [packageCompare, setPackageCompare] = useState<ComparePayload | null>(
     null,
   )
+  const [semanticCompare, setSemanticCompare] =
+    useState<VersionComparison | null>(null)
+  const [compareLoading, setCompareLoading] = useState(false)
+  const [compareError, setCompareError] = useState<string | null>(null)
+  const [compareNonce, setCompareNonce] = useState(0)
+  const [historyData, setHistoryData] = useState<HistoryPayload | null>(null)
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const [historyNonce, setHistoryNonce] = useState(0)
+  const [blameData, setBlameData] = useState<DocumentBlame | null>(null)
+  const [blameLoading, setBlameLoading] = useState(false)
+  const [blameError, setBlameError] = useState<string | null>(null)
+  const [blameNonce, setBlameNonce] = useState(0)
   const [viewedVersion, setViewedVersion] = useState<VersionPayload | null>(
     null,
   )
@@ -406,9 +450,22 @@ function App() {
     setHistoryFuture([])
     setConflictBanner(null)
     setReason('')
-    setCompareLeft(data.versions[0]?.versionId ?? data.version.versionId)
+    const headIndex = data.versions.findIndex(
+      (version) => version.versionId === data.version.versionId,
+    )
+    const previous =
+      headIndex > 0
+        ? data.versions[headIndex - 1]
+        : (data.versions[0] ?? data.version)
+    setCompareLeft(previous.versionId)
     setCompareRight(data.version.versionId)
-    setCompareResult(null)
+    setPackageCompare(null)
+    setSemanticCompare(null)
+    setCompareError(null)
+    setHistoryData(null)
+    setHistoryError(null)
+    setBlameData(null)
+    setBlameError(null)
     setViewedVersion(null)
     void refreshDocumentsList()
   }
@@ -658,21 +715,44 @@ function App() {
     markBusy(true)
     setNotice(null)
     try {
-      const data = await api<DocumentPayload>(
+      const data = await api<RestorePayload>(
         documentPath(doc.documentId, '/restore'),
         jsonOptions({
           targetVersionId,
           reason: 'Restored from playground UI',
+          expectedBaseVersionId: doc.version.versionId,
         }),
       )
+      const targetLabel = versionIndexLabel(data.versions, targetVersionId)
       applyDocumentResponse(data)
+      setHistoryNonce((value) => value + 1)
       setNotice({
         kind: 'ok',
         title: 'Restored as new version',
-        detail: `${targetVersionId} → ${data.version.versionId} (append-only history).`,
+        detail: data.restore.identicalContent
+          ? `Content identical to ${targetLabel} — recorded as a new version (${data.version.versionId}).`
+          : `${targetVersionId} → ${data.version.versionId} (append-only history).`,
       })
     } catch (error) {
-      showError(error, 'Restore failed')
+      const apiError = error as ApiError
+      if (apiError.status === 409) {
+        showConflict(apiError, doc.version.versionId)
+        setHistoryNonce((value) => value + 1)
+        if (Object.keys(pendingRef.current).length === 0) {
+          try {
+            const fresh = await api<DocumentPayload>(
+              documentPath(doc.documentId),
+            )
+            applyDocumentResponse(fresh)
+            setHistoryNonce((value) => value + 1)
+            showConflict(apiError, fresh.version.versionId)
+          } catch {
+            // Keep the conflict notice from the original 409 response.
+          }
+        }
+      } else {
+        showError(error, 'Restore failed')
+      }
     } finally {
       markBusy(false)
     }
@@ -691,32 +771,6 @@ function App() {
       setViewedVersion(data)
     } catch (error) {
       showError(error, 'Could not load version')
-    }
-  }
-
-  async function compareVersions() {
-    const doc = activeDocRef.current
-    if (!doc || busyRef.current) return
-    if (!compareLeft || !compareRight) {
-      setNotice({
-        kind: 'warn',
-        title: 'Pick two versions',
-        detail: 'Choose a left and right version to compare.',
-      })
-      return
-    }
-    markBusy(true)
-    setNotice(null)
-    try {
-      const query = `?left=${encodeURIComponent(compareLeft)}&right=${encodeURIComponent(compareRight)}`
-      const data = await api<ComparePayload>(
-        documentPath(doc.documentId, '/compare') + query,
-      )
-      setCompareResult(data)
-    } catch (error) {
-      showError(error, 'Compare failed')
-    } finally {
-      markBusy(false)
     }
   }
 
@@ -842,6 +896,94 @@ function App() {
     })()
   }, [])
 
+  const activeDocumentId = activeDoc?.documentId ?? null
+  const activeHeadVersionId = activeDoc?.version.versionId ?? null
+
+  useEffect(() => {
+    if (!activeDocumentId) {
+      setHistoryData(null)
+      setHistoryError(null)
+      return
+    }
+    let cancelled = false
+    setHistoryLoading(true)
+    setHistoryError(null)
+    api<HistoryPayload>(documentPath(activeDocumentId, '/history'))
+      .then((data) => {
+        if (cancelled) return
+        setHistoryData(data)
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setHistoryData(null)
+        setHistoryError(errorMessage(error))
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeDocumentId, activeHeadVersionId, historyNonce])
+
+  const compareActive = panelTab === 'compare' && activeDocumentId !== null
+
+  useEffect(() => {
+    if (!compareActive || !activeDocumentId || !compareLeft || !compareRight) {
+      return
+    }
+    let cancelled = false
+    setCompareLoading(true)
+    setCompareError(null)
+    setSemanticCompare(null)
+    setPackageCompare(null)
+    const semanticPath = `${documentPath(activeDocumentId, '/semantic-compare')}?from=${encodeURIComponent(compareLeft)}&to=${encodeURIComponent(compareRight)}`
+    const packagePath = `${documentPath(activeDocumentId, '/compare')}?left=${encodeURIComponent(compareLeft)}&right=${encodeURIComponent(compareRight)}`
+    void Promise.allSettled([
+      api<VersionComparison>(semanticPath),
+      api<ComparePayload>(packagePath),
+    ]).then(([semantic, pkg]) => {
+      if (cancelled) return
+      if (semantic.status === 'fulfilled') {
+        setSemanticCompare(semantic.value)
+      } else {
+        setCompareError(errorMessage(semantic.reason))
+      }
+      if (pkg.status === 'fulfilled') setPackageCompare(pkg.value)
+      setCompareLoading(false)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [compareActive, activeDocumentId, compareLeft, compareRight, compareNonce])
+
+  const blameActive = panelTab === 'authorship' && activeDocumentId !== null
+
+  useEffect(() => {
+    if (!blameActive || !activeDocumentId || !activeHeadVersionId) return
+    let cancelled = false
+    setBlameLoading(true)
+    setBlameError(null)
+    api<DocumentBlame>(
+      `${documentPath(activeDocumentId, '/blame')}?versionId=${encodeURIComponent(activeHeadVersionId)}`,
+    )
+      .then((data) => {
+        if (cancelled) return
+        setBlameData(data)
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setBlameData(null)
+        setBlameError(errorMessage(error))
+      })
+      .finally(() => {
+        if (!cancelled) setBlameLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [blameActive, activeDocumentId, activeHeadVersionId, blameNonce])
+
   const pendingCount = Object.keys(pendingDrafts).length
   const pendingFormatCount = pendingFormatOps.length
   const hasPending = pendingCount > 0 || pendingFormatCount > 0
@@ -867,11 +1009,40 @@ function App() {
               Every save creates a new immutable version. Oldest first.
             </p>
           </div>
-          <span className="pg-chip">
-            {doc.versions.length}{' '}
-            {doc.versions.length === 1 ? 'version' : 'versions'}
-          </span>
+          <div className="pg-panel-badges">
+            {historyLoading ? <span className="pg-chip">Checking…</span> : null}
+            {historyData ? (
+              <ChainIntegrityBadge
+                isValid={historyData.isValid}
+                issues={historyData.issues}
+              />
+            ) : null}
+            <span className="pg-chip">
+              {doc.versions.length}{' '}
+              {doc.versions.length === 1 ? 'version' : 'versions'}
+            </span>
+          </div>
         </div>
+        {historyError ? (
+          <div className="pg-error-box" role="alert">
+            <strong>History unavailable</strong>
+            <span>{historyError}</span>
+            <button
+              type="button"
+              className="pg-small-btn"
+              disabled={busy}
+              onClick={() => setHistoryNonce((value) => value + 1)}
+            >
+              Retry
+            </button>
+          </div>
+        ) : null}
+        {historyData && historyData.issues.length > 0 ? (
+          <RefusalList
+            refusals={historyData.issues}
+            title="Chain integrity issues"
+          />
+        ) : null}
         <div className="pg-history-actions">
           <button
             type="button"
@@ -898,8 +1069,9 @@ function App() {
           />
         </label>
         <ol className="pg-timeline">
-          {doc.versions.map((version, index) => {
+          {(historyData?.versions ?? doc.versions).map((version, index) => {
             const isHead = version.versionId === doc.version.versionId
+            const versions = historyData?.versions ?? doc.versions
             return (
               <li
                 key={version.versionId}
@@ -911,6 +1083,15 @@ function App() {
                     <code className="pg-version-id">{version.versionId}</code>
                     {isHead ? (
                       <span className="pg-chip pg-chip--head">HEAD</span>
+                    ) : null}
+                    {version.restoredFromVersionId ? (
+                      <span className="pg-chip pg-chip--restored">
+                        Restored from{' '}
+                        {versionIndexLabel(
+                          versions,
+                          version.restoredFromVersionId,
+                        )}
+                      </span>
                     ) : null}
                     <span className="pg-version-index">
                       v{String(index + 1)}
@@ -950,6 +1131,23 @@ function App() {
                     <button
                       type="button"
                       className="pg-small-btn"
+                      disabled={busy || isHead}
+                      title={
+                        isHead
+                          ? 'This is already the head version'
+                          : 'Compare this version with head'
+                      }
+                      onClick={() => {
+                        setCompareLeft(version.versionId)
+                        setCompareRight(doc.version.versionId)
+                        setPanelTab('compare')
+                      }}
+                    >
+                      Compare with head
+                    </button>
+                    <button
+                      type="button"
+                      className="pg-small-btn"
                       onClick={() => downloadVersion(version.versionId)}
                     >
                       Download
@@ -965,27 +1163,43 @@ function App() {
   }
 
   function renderCompareTab(doc: DocumentPayload) {
-    const result = compareResult
+    const versions = historyData?.versions ?? doc.versions
+    const packageNote = packageCompare
+      ? packageCompare.equivalent
+        ? 'Package equivalence (OOXML): equivalent'
+        : `Package equivalence (OOXML): different${
+            packageCompare.differences.length > 0
+              ? ` — ${packageCompare.differences
+                  .map(
+                    (difference) =>
+                      `${difference.reason}${difference.partName ? ` (${difference.partName})` : ''}`,
+                  )
+                  .join('; ')}`
+              : ''
+          }`
+      : null
     return (
       <>
         <div className="pg-panel-intro">
           <div>
             <h3 className="pg-section-title">Compare versions</h3>
             <p className="pg-hint">
-              Runs compareOoxmlPackages over both .docx packages.
+              Semantic comparison with inline redlines and tracked-change
+              attribution.
             </p>
           </div>
         </div>
         <div className="pg-compare-row">
           <label className="pg-field">
-            <span>Left</span>
+            <span>From</span>
             <select
               className="pg-select"
               value={compareLeft}
               onChange={(event) => setCompareLeft(event.target.value)}
             >
-              {doc.versions.map((version) => (
+              {versions.map((version) => (
                 <option key={version.versionId} value={version.versionId}>
+                  {versionIndexLabel(versions, version.versionId)} ·{' '}
                   {version.versionId}
                   {version.versionId === doc.version.versionId ? ' (head)' : ''}
                 </option>
@@ -993,14 +1207,15 @@ function App() {
             </select>
           </label>
           <label className="pg-field">
-            <span>Right</span>
+            <span>To</span>
             <select
               className="pg-select"
               value={compareRight}
               onChange={(event) => setCompareRight(event.target.value)}
             >
-              {doc.versions.map((version) => (
+              {versions.map((version) => (
                 <option key={version.versionId} value={version.versionId}>
+                  {versionIndexLabel(versions, version.versionId)} ·{' '}
                   {version.versionId}
                   {version.versionId === doc.version.versionId ? ' (head)' : ''}
                 </option>
@@ -1011,58 +1226,60 @@ function App() {
         <button
           type="button"
           className="pg-primary-btn"
-          disabled={busy}
-          onClick={() => void compareVersions()}
+          disabled={busy || compareLoading}
+          onClick={() => setCompareNonce((value) => value + 1)}
         >
-          Compare
+          {compareLoading ? 'Comparing…' : 'Compare'}
         </button>
-        {!result ? (
-          <p className="pg-hint">
-            Choose two versions and compare their OOXML packages.
-          </p>
-        ) : (
-          <>
-            <div
-              className={
-                result.equivalent
-                  ? 'pg-compare-banner is-equal'
-                  : 'pg-compare-banner is-different'
-              }
+        {compareLoading ? <p className="pg-hint">Comparing versions…</p> : null}
+        {compareError ? (
+          <div className="pg-error-box" role="alert">
+            <strong>Comparison failed</strong>
+            <span>{compareError}</span>
+            <button
+              type="button"
+              className="pg-small-btn"
+              disabled={busy}
+              onClick={() => setCompareNonce((value) => value + 1)}
             >
-              <strong>{result.equivalent ? 'Equivalent' : 'Different'}</strong>
-              <span>
-                {result.left.versionId} ↔ {result.right.versionId}
-                {!result.equivalent && result.differences[0]
-                  ? ` · ${result.differences[0].reason}${result.differences[0].partName ? ` · ${result.differences[0].partName}` : ''}`
-                  : ''}
-              </span>
-            </div>
-            {result.differences.length > 0 ? (
-              <ul className="pg-diff-list">
-                {result.differences.map((difference, index) => (
-                  <li key={`${difference.reason}-${String(index)}`}>
-                    {difference.reason}
-                    {difference.partName ? ` — ${difference.partName}` : ''}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            <div className="pg-compare-counts">
-              <div className="pg-compare-count">
-                <h4 className="pg-section-title">
-                  {result.summary.left.versionId}
-                </h4>
-                <CountGrid counts={result.summary.left.counts} />
-              </div>
-              <div className="pg-compare-count">
-                <h4 className="pg-section-title">
-                  {result.summary.right.versionId}
-                </h4>
-                <CountGrid counts={result.summary.right.counts} />
-              </div>
-            </div>
-          </>
-        )}
+              Retry
+            </button>
+          </div>
+        ) : null}
+        {semanticCompare ? (
+          <SemanticCompareView
+            comparison={semanticCompare}
+            fromLabel={`${versionIndexLabel(versions, compareLeft)} (${compareLeft})`}
+            toLabel={`${versionIndexLabel(versions, compareRight)} (${compareRight})`}
+            packageNote={packageNote}
+          />
+        ) : !compareLoading && !compareError ? (
+          <p className="pg-hint">Choose two versions to compare.</p>
+        ) : null}
+      </>
+    )
+  }
+
+  function renderAuthorshipTab(doc: DocumentPayload) {
+    return (
+      <>
+        <div className="pg-panel-intro">
+          <div>
+            <h3 className="pg-section-title">Authorship</h3>
+            <p className="pg-hint">
+              Sentence-level attribution for head{' '}
+              {versionIndexLabel(doc.versions, doc.version.versionId)}. Click a
+              paragraph to expand its sentences.
+            </p>
+          </div>
+        </div>
+        <AuthorshipView
+          blame={blameData}
+          loading={blameLoading}
+          error={blameError}
+          busy={busy}
+          onRetry={() => setBlameNonce((value) => value + 1)}
+        />
       </>
     )
   }
@@ -1150,6 +1367,7 @@ function App() {
             [
               ['history', 'History'],
               ['compare', 'Compare'],
+              ['authorship', 'Authorship'],
               ['info', 'Info'],
             ] as const
           ).map(([tab, label]) => (
@@ -1168,6 +1386,7 @@ function App() {
         <div className="pg-panel-body">
           {panelTab === 'history' ? renderHistoryTab(activeDoc) : null}
           {panelTab === 'compare' ? renderCompareTab(activeDoc) : null}
+          {panelTab === 'authorship' ? renderAuthorshipTab(activeDoc) : null}
           {panelTab === 'info' ? renderInfoTab(activeDoc) : null}
         </div>
       </div>

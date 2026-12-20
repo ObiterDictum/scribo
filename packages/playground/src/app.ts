@@ -12,6 +12,11 @@ import {
   type DocumentVersionMeta,
 } from '@scribo/core'
 import {
+  createHistoryTracker,
+  isTrackerRefusalError,
+  type TrackerRefusalError,
+} from '@scribo/tracker'
+import {
   OoxmlError,
   applyDocumentEdits,
   compareOoxmlPackages,
@@ -113,6 +118,7 @@ export type PlaygroundApp = {
 
 export function createPlaygroundApp(): PlaygroundApp {
   const adapter = createInMemoryDocumentPersistenceAdapter()
+  const tracker = createHistoryTracker(adapter)
   const documents = new Map<string, StoredDocumentInfo>()
   let nextDocumentNumber = 1
 
@@ -150,6 +156,28 @@ export function createPlaygroundApp(): PlaygroundApp {
   function persistenceErrorResponse(error: DocumentPersistenceError) {
     const status = error.code === 'stale_base_version' ? 409 : 404
     return errorResponse(status, error.message, error.code)
+  }
+
+  function trackerRefusalStatus(error: TrackerRefusalError) {
+    switch (error.code) {
+      case 'stale_base_version':
+      case 'version_id_conflict':
+        return 409
+      case 'document_not_found':
+      case 'version_not_found':
+        return 404
+      default:
+        return 422
+    }
+  }
+
+  function trackerRefusalResponse(error: TrackerRefusalError) {
+    return errorResponse(
+      trackerRefusalStatus(error),
+      error.message,
+      error.code,
+      { refusal: error.toRefusal() },
+    )
   }
 
   function htmlResponse() {
@@ -717,28 +745,96 @@ export function createPlaygroundApp(): PlaygroundApp {
     if (!reasonResult.ok) {
       return errorResponse(400, reasonResult.error, 'invalid_restore_request')
     }
-    const restored = await adapter.restoreVersion({
+    const expectedBaseRaw = body.expectedBaseVersionId
+    let expectedBaseVersionId: string | undefined
+    if (expectedBaseRaw !== undefined && expectedBaseRaw !== null) {
+      if (typeof expectedBaseRaw !== 'string' || expectedBaseRaw.length === 0) {
+        return errorResponse(
+          400,
+          'expectedBaseVersionId must be a non-empty string.',
+          'invalid_restore_request',
+        )
+      }
+      expectedBaseVersionId = expectedBaseRaw
+    }
+    const restored = await tracker.restoreVersion({
       documentId,
       targetVersionId,
       reason: reasonResult.value,
+      ...(expectedBaseVersionId === undefined ? {} : { expectedBaseVersionId }),
     })
     const headSnapshot = await adapter.loadVersion(
       documentId,
-      restored.versionId,
+      restored.meta.versionId,
     )
     const versions = await adapter.listVersions(documentId)
     const restoredDocument = await parseDocx(headSnapshot.bytes)
     const summary = summariseDocument(restoredDocument)
-    return jsonResponse(
-      buildDocumentPayload(
+    return jsonResponse({
+      ...buildDocumentPayload(
         documentId,
         info,
-        restored,
+        restored.meta,
         versions,
         summary,
         restoredDocument.model,
       ),
-    )
+      restore: {
+        targetVersionId: restored.targetVersionId,
+        restoredFromVersionId: restored.restoredFromVersionId,
+        previousLatestVersionId: restored.previousLatestVersionId,
+        identical: restored.identical,
+        identicalContent: restored.identicalContent,
+      },
+    })
+  }
+
+  async function handleGetHistory(documentId: string) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const listing = await tracker.listHistory(documentId)
+    return jsonResponse({
+      documentId: listing.documentId,
+      latestVersionId: listing.latestVersionId,
+      rootVersionId: listing.rootVersionId,
+      isValid: listing.isValid,
+      issues: listing.issues,
+      versions: listing.versions,
+    })
+  }
+
+  async function handleSemanticCompare(documentId: string, url: URL) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const from = url.searchParams.get('from')
+    const to = url.searchParams.get('to')
+    if (!from || !to) {
+      return errorResponse(
+        400,
+        'Both from and to query parameters are required.',
+        'invalid_compare_request',
+      )
+    }
+    const comparison = await tracker.compareVersions(documentId, from, to)
+    return jsonResponse(comparison)
+  }
+
+  async function handleBlameDocument(documentId: string, url: URL) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const versionIdParam = url.searchParams.get('versionId')
+    const versionId =
+      versionIdParam === null || versionIdParam.length === 0
+        ? undefined
+        : versionIdParam
+    const blame = await tracker.blameVersion(documentId, versionId)
+    return jsonResponse(blame)
   }
 
   async function comparablePackage(bytes: Uint8Array) {
@@ -919,6 +1015,27 @@ export function createPlaygroundApp(): PlaygroundApp {
       ) {
         return handleCompareDocument(segments[2]!, url)
       }
+      if (
+        segments.length === 4 &&
+        method === 'GET' &&
+        segments[3] === 'history'
+      ) {
+        return handleGetHistory(segments[2]!)
+      }
+      if (
+        segments.length === 4 &&
+        method === 'GET' &&
+        segments[3] === 'semantic-compare'
+      ) {
+        return handleSemanticCompare(segments[2]!, url)
+      }
+      if (
+        segments.length === 4 &&
+        method === 'GET' &&
+        segments[3] === 'blame'
+      ) {
+        return handleBlameDocument(segments[2]!, url)
+      }
     }
 
     return errorResponse(404, 'Not found.', 'not_found')
@@ -929,6 +1046,9 @@ export function createPlaygroundApp(): PlaygroundApp {
       try {
         return await route(request)
       } catch (error) {
+        if (isTrackerRefusalError(error)) {
+          return trackerRefusalResponse(error)
+        }
         if (error instanceof DocumentPersistenceError) {
           return persistenceErrorResponse(error)
         }
