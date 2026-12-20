@@ -9,6 +9,7 @@ export interface DocumentVersionMeta {
   readonly createdAt: string
   readonly reason: string | null
   readonly lineage?: DocumentVersionLineage
+  readonly restoredFromVersionId?: string
 }
 
 export interface DocumentVersionSnapshot {
@@ -37,6 +38,12 @@ export interface RestoreDocumentVersionInput {
   readonly reason: string | null
   readonly authorId?: string
   readonly authorName?: string
+  /**
+   * The latest version this restore was prepared against. When provided, a
+   * restore is rejected if newer history exists so concurrent restores cannot
+   * silently overwrite each other.
+   */
+  readonly expectedBaseVersionId?: string
 }
 
 export interface DocumentPersistenceAdapter {
@@ -152,6 +159,7 @@ export function createInMemoryDocumentPersistenceAdapter(
       readonly contentHash: string
       readonly reason: string | null
       readonly lineage?: DocumentVersionLineage
+      readonly restoredFromVersionId?: string
       readonly authorId?: string
       readonly authorName?: string
     },
@@ -166,6 +174,9 @@ export function createInMemoryDocumentPersistenceAdapter(
       createdAt: now(),
       reason: input.reason,
       ...(input.lineage === undefined ? {} : { lineage: input.lineage }),
+      ...(input.restoredFromVersionId === undefined
+        ? {}
+        : { restoredFromVersionId: input.restoredFromVersionId }),
     }
     if (document.versions.has(meta.versionId)) {
       throw new Error(
@@ -253,6 +264,15 @@ export function createInMemoryDocumentPersistenceAdapter(
 
     async restoreVersion(input) {
       const document = requireDocument(input.documentId)
+      if (
+        input.expectedBaseVersionId !== undefined &&
+        input.expectedBaseVersionId !== document.headVersionId
+      ) {
+        throw new DocumentPersistenceError(
+          'stale_base_version',
+          `Restore for document ${input.documentId} expected base version ${input.expectedBaseVersionId} but the latest version is ${document.headVersionId}.`,
+        )
+      }
       const target = requireVersion(
         document,
         input.documentId,
@@ -263,6 +283,7 @@ export function createInMemoryDocumentPersistenceAdapter(
         bytes: new Uint8Array(target.bytes),
         contentHash: target.meta.contentHash,
         reason: input.reason,
+        restoredFromVersionId: input.targetVersionId,
         authorId: input.authorId,
         authorName: input.authorName,
       })

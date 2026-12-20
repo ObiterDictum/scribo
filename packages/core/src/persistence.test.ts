@@ -236,6 +236,7 @@ describe('in-memory document persistence adapter', () => {
     expect(restored.parentVersionId).toBe(second.versionId)
     expect(restored.contentHash).toBe(first.contentHash)
     expect(restored.reason).toBe('Undo edit')
+    expect(restored.restoredFromVersionId).toBe(first.versionId)
 
     const versions = await adapter.listVersions('doc_1')
     expect(versions.map((version) => version.versionId)).toEqual([
@@ -261,10 +262,74 @@ describe('in-memory document persistence adapter', () => {
     })
     expect(chained.versionId).toBe('ver_4')
     expect(chained.parentVersionId).toBe('ver_3')
+    expect(chained.restoredFromVersionId).toBe('ver_2')
     expect([...(await adapter.loadVersion('doc_1')).bytes]).toEqual([
       ...bytesOf('two'),
     ])
     expect(await adapter.listVersions('doc_1')).toHaveLength(4)
+  })
+
+  it('restores against a matching expected base version', async () => {
+    const adapter = createInMemoryDocumentPersistenceAdapter()
+    const first = await adapter.saveVersion({
+      documentId: 'doc_1',
+      baseVersionId: null,
+      bytes: bytesOf('one'),
+      reason: 'Initial',
+    })
+    const second = await adapter.saveVersion({
+      documentId: 'doc_1',
+      baseVersionId: first.versionId,
+      bytes: bytesOf('two'),
+      reason: 'Edit',
+    })
+
+    const restored = await adapter.restoreVersion({
+      documentId: 'doc_1',
+      targetVersionId: first.versionId,
+      reason: 'Undo edit',
+      expectedBaseVersionId: second.versionId,
+    })
+
+    expect(restored.versionId).toBe('ver_3')
+    expect(restored.parentVersionId).toBe(second.versionId)
+    expect([...(await adapter.loadVersion('doc_1')).bytes]).toEqual([
+      ...bytesOf('one'),
+    ])
+    expect(await adapter.listVersions('doc_1')).toHaveLength(3)
+  })
+
+  it('rejects a restore with a stale expected base version without changing history', async () => {
+    const adapter = createInMemoryDocumentPersistenceAdapter()
+    const first = await adapter.saveVersion({
+      documentId: 'doc_1',
+      baseVersionId: null,
+      bytes: bytesOf('one'),
+      reason: 'Initial',
+    })
+    const second = await adapter.saveVersion({
+      documentId: 'doc_1',
+      baseVersionId: first.versionId,
+      bytes: bytesOf('two'),
+      reason: 'Edit',
+    })
+    const beforeRestore = await adapter.listVersions('doc_1')
+
+    await expectPersistenceError(
+      adapter.restoreVersion({
+        documentId: 'doc_1',
+        targetVersionId: first.versionId,
+        reason: 'Stale restore',
+        expectedBaseVersionId: first.versionId,
+      }),
+      'stale_base_version',
+    )
+
+    expect(await adapter.listVersions('doc_1')).toEqual(beforeRestore)
+    expect(await adapter.listVersions('doc_1')).toHaveLength(2)
+    const snapshot = await adapter.loadVersion('doc_1')
+    expect(snapshot.meta.versionId).toBe(second.versionId)
+    expect([...snapshot.bytes]).toEqual([...bytesOf('two')])
   })
 
   it('reports missing documents and versions explicitly', async () => {
