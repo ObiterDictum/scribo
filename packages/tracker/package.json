@@ -1,0 +1,19 @@
+{
+  "name": "@scribo/tracker",
+  "version": "0.0.0",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "bun test --isolate --preload ../../scripts/test/vitest-compat.ts"
+  },
+  "dependencies": {
+    "@scribo/contracts": "workspace:*",
+    "@scribo/core": "workspace:*",
+    "@scribo/ooxml": "workspace:*"
+  }
+}
