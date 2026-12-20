@@ -50,7 +50,7 @@ export default defineConfig({
       },
     },
     {
-      files: ['packages/ooxml/src/**'],
+      files: ['packages/ooxml/src/**', 'packages/core/src/**'],
       rules: {
         'import/no-cycle': 'off',
       },

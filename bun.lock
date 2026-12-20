@@ -19,6 +19,15 @@
         "zod": "^4.3.6",
       },
     },
+    "packages/core": {
+      "name": "@scribo/core",
+      "version": "0.0.0",
+      "dependencies": {
+        "@scribo/contracts": "workspace:*",
+        "@scribo/ooxml": "workspace:*",
+        "zod": "^4.3.6",
+      },
+    },
     "packages/ooxml": {
       "name": "@scribo/ooxml",
       "version": "0.0.0",
@@ -71,6 +80,8 @@
     "@oxlint/binding-win32-x64-msvc": ["@oxlint/binding-win32-x64-msvc@1.73.0", "", { "os": "win32", "cpu": "x64" }, "sha512-WaNRvh4f6zY9CvUQk2YoA1O90ieWrIklI84+HXFr9Isjz9CSESrdqo/RtIYt4Dll/cAchqGDMehfaZd0vqEFZw=="],
 
     "@scribo/contracts": ["@scribo/contracts@workspace:packages/contracts"],
+
+    "@scribo/core": ["@scribo/core@workspace:packages/core"],
 
     "@scribo/ooxml": ["@scribo/ooxml@workspace:packages/ooxml"],
 

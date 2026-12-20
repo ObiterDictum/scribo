@@ -19,8 +19,9 @@ This document defines the package layout, contract ownership, runtime boundaries
 ```text
 scribo/
   packages/
-    contracts/        # @scribo/contracts — Zod schemas, wire types, pure revision/term helpers
+    contracts/        # @scribo/contracts — Zod schemas, wire types, pure revision/term/cursor helpers
     ooxml/            # @scribo/ooxml — headless OOXML parser, serialiser, equivalence & edit engine
+    core/             # @scribo/core — pure draft store, history/baseline/lineage, save plan, persistence seam
   docs/
     extraction-boundary.md
     specs/            # Normative OOXML fidelity & equivalence specifications
@@ -51,9 +52,14 @@ scribo/
 - **Runtime dependencies:** `@scribo/contracts`, `fast-xml-parser`, `jszip`. Zero DOM, React, or host-app imports.
 - **Exports:** Root barrel (`.`) exposing `parseDocx`, `serialiseDocx`, `compareXmlSemantics`, `compareOoxmlPackages`, edit/model/lineage helpers, and share-safe export utilities.
 
-### Planned Future Packages (Phase 2+)
+### `@scribo/core` (Phase 2 — extracted)
 
-- `@scribo/core` (or subpath exports) — pure client-side draft store, history grouping, baseline lineage translation, compare helpers, and selection math extracted from `document-*.ts` helpers with no React or UI imports.
+- **Purpose:** Pure TypeScript client helpers extracted from `packages/app-shell/src/` (74 modules): draft store/state/schema/recovery, history grouping & baseline lineage, save plan/partition/slots, selection/edits/page layout helpers, selection notices, reviewer identity, tracked marks, and the host-inverted `DocumentPersistenceAdapter` seam with `createInMemoryDocumentPersistenceAdapter()`.
+- **Runtime dependencies:** `@scribo/contracts`, `@scribo/ooxml`, `zod`. Zero React, `@obiter/ui`, API clients, or `node:*` imports.
+- **Note on DOM:** `document-page-table-xml.ts` uses browser `DOMParser` when parsing table XML; all other helpers and the persistence adapter are runtime-agnostic.
+
+### Planned Future Packages (Phase 3+)
+
 - `@scribo/react` — headless React hooks and workspace primitives (`useDocumentHistory`, draft/save state machines, paragraph editing primitives) with injected UI slots and no `@obiter/ui` dependency.
 
 ## 3. Contract Ownership

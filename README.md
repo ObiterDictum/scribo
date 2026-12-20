@@ -21,8 +21,17 @@ exports and API documentation will be finalised as extraction lands.
 
 ## Repository layout
 
-- `packages/ooxml` — `@scribo/ooxml`, the OOXML document model and `.docx`
-  round-trip engine.
+- `packages/contracts` — `@scribo/contracts`, Zod schemas and wire types for
+  document models, edits, lineage, comments, markings, tracked changes, and
+  cursors (`zod` only).
+- `packages/ooxml` — `@scribo/ooxml`, the headless OOXML document model,
+  `.docx` round-trip engine, share-safe export, and synthetic legal conformance
+  corpus.
+- `packages/core` — `@scribo/core`, pure TypeScript client helpers (draft
+  store, history grouping, baseline lineage, save plan, selection notices) and
+  the `DocumentPersistenceAdapter` seam (`createInMemoryDocumentPersistenceAdapter`).
+- `docs/` — extraction boundary, normative OOXML specs, and conformance corpus
+  / Word acceptance runbook.
 - `scripts/test/vitest-compat.ts` — Bun test preload with a small `vi`
   compatibility shim.
 - `scripts/check-private-paths.mjs` — public-safety check that rejects

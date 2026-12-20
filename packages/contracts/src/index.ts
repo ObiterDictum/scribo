@@ -1,5 +1,6 @@
 export * from './defined-terms'
 export * from './document-comments'
+export * from './document-cursor'
 export * from './document-edit'
 export * from './document-edit-format'
 export * from './document-edit-request'
