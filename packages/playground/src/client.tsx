@@ -1175,7 +1175,7 @@ function App() {
   }
 
   return (
-    <div className="pg-app">
+    <div className="pg-app" data-scribo-theme>
       <aside
         className={sidebarCollapsed ? 'pg-sidebar is-collapsed' : 'pg-sidebar'}
         aria-label="Documents sidebar"

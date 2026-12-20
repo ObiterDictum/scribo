@@ -11,6 +11,7 @@ body,
 }
 
 body {
+  margin: 0;
   overflow: hidden;
   background: var(--scribo-bg);
   color: var(--scribo-ink);
