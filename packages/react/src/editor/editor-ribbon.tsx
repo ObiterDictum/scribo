@@ -34,6 +34,7 @@ type EditorRibbonProps = {
   props: EditorChromeProps
   onOpenPalette: () => void
   documentTitle?: string
+  showDocumentTitle?: boolean
   versionLabel?: string
   showSidePanelToggle?: boolean
   formattingStrip?: ReactNode
@@ -46,6 +47,7 @@ export function EditorRibbon({
   props,
   onOpenPalette,
   documentTitle,
+  showDocumentTitle = true,
   versionLabel,
   showSidePanelToggle = false,
   formattingStrip,
@@ -188,12 +190,14 @@ export function EditorRibbon({
       <div className="scribo-ribbon-tabs-row flex items-center gap-2 px-3">
         {tabList}
         <div className="scribo-ribbon-actions ms-auto flex shrink-0 items-center gap-1.5">
-          <span
-            className="scribo-document-title truncate"
-            title={documentTitle ?? 'Document'}
-          >
-            {documentTitle ?? 'Document'}
-          </span>
+          {showDocumentTitle ? (
+            <span
+              className="scribo-document-title truncate"
+              title={documentTitle ?? 'Document'}
+            >
+              {documentTitle ?? 'Document'}
+            </span>
+          ) : null}
           {versionLabel ? (
             <span
               className="scribo-version-pill"

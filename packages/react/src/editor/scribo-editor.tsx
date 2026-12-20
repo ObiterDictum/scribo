@@ -196,6 +196,8 @@ export interface ScriboEditorProps {
   infoOpen?: boolean
   onToggleInfo?: () => void
   statusBarText?: string
+  /** Hide the ribbon's title when the host page already shows it. */
+  showTitle?: boolean
 }
 
 export function ScriboEditor({
@@ -225,6 +227,7 @@ export function ScriboEditor({
   infoOpen,
   onToggleInfo,
   statusBarText,
+  showTitle = true,
 }: ScriboEditorProps) {
   const [session, setSession] = useState<EditorSession>(() => ({
     model,
@@ -912,6 +915,7 @@ export function ScriboEditor({
         props={chromeProps}
         onOpenPalette={() => setPaletteOpen(true)}
         documentTitle={title}
+        showDocumentTitle={showTitle}
         versionLabel={versionLabel}
         showSidePanelToggle={
           onToggleSidePanel !== undefined || sidePanel !== undefined
