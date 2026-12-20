@@ -14,7 +14,8 @@
   "dependencies": {
     "@scribo/contracts": "workspace:*",
     "@scribo/core": "workspace:*",
-    "@scribo/ooxml": "workspace:*"
+    "@scribo/ooxml": "workspace:*",
+    "@scribo/tracker": "workspace:*"
   },
   "peerDependencies": {
     "react": "^19.0.0"

@@ -42,3 +42,4 @@ export type {
   FindMatchOptions,
   LegalChecksFocus,
 } from './editor/ribbon-types'
+export * from './use-history-tracker'

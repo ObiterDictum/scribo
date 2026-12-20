@@ -60,6 +60,7 @@
         "@scribo/contracts": "workspace:*",
         "@scribo/core": "workspace:*",
         "@scribo/ooxml": "workspace:*",
+        "@scribo/tracker": "workspace:*",
       },
       "devDependencies": {
         "@types/react": "^19.2.2",
