@@ -1,0 +1,203 @@
+import {
+  FLAG_BOUND,
+  boundAllows,
+  type ShareSafeValueBound,
+} from './share-safe-value-bounds'
+import { WML_FORMAT_ATTRIBUTE_BOUNDS } from './share-safe-word-attribute-format'
+import { WML_REFERENCE_ATTRIBUTE_BOUNDS } from './share-safe-word-attribute-refs'
+
+const WML_ONOFF_ELEMENTS = new Set([
+  'keepNext',
+  'keepLines',
+  'pageBreakBefore',
+  'widowControl',
+  'suppressLineNumbers',
+  'suppressAutoHyphens',
+  'kinsoku',
+  'wordWrap',
+  'overflowPunct',
+  'topLinePunct',
+  'autoSpaceDE',
+  'autoSpaceDN',
+  'bidi',
+  'adjustRightInd',
+  'snapToGrid',
+  'contextualSpacing',
+  'mirrorIndents',
+  'suppressOverlap',
+  'b',
+  'bCs',
+  'i',
+  'iCs',
+  'caps',
+  'smallCaps',
+  'strike',
+  'dstrike',
+  'outline',
+  'shadow',
+  'emboss',
+  'imprint',
+  'noProof',
+  'rtl',
+  'cs',
+  'vanish',
+  'webHidden',
+  'specVanish',
+  'oMath',
+  'oMathPara',
+  'cantSplit',
+  'tblHeader',
+  'noWrap',
+  'tcFitText',
+  'hideMark',
+  'bidiVisual',
+  'formProt',
+  'noEndnote',
+  'titlePg',
+  'rtlGutter',
+  'isLgl',
+  'semiHidden',
+  'unhideWhenUsed',
+  'locked',
+  'autoRedefine',
+  'personal',
+  'personalCompose',
+  'personalReply',
+  'qFormat',
+  'temporary',
+  'showingPlcHdr',
+  'default',
+  'checked',
+  'sizeAuto',
+  'enabled',
+  'calcOnExit',
+  'notTrueType',
+  'allowPNG',
+  'doNotSaveAsSingleFile',
+  'relyOnVML',
+  'optimizeForBrowser',
+  'useFELayout',
+  'doNotAutoCompressPictures',
+  'evenAndOddHeaders',
+  'bookFoldPrinting',
+  'bookFoldRevPrinting',
+  'bookFoldPrintingSheets',
+  'mirrorMargins',
+  'bordersDoNotSurroundHeader',
+  'bordersDoNotSurroundFooter',
+  'gutterAtTop',
+  'hideSpellingErrors',
+  'hideGrammaticalErrors',
+  'autoHyphenation',
+  'doNotHyphenateCaps',
+  'showEnvelope',
+  'removeDateAndTime',
+  'doNotDisplayPageBoundaries',
+  'displayBackgroundShape',
+  'printPostScriptOverText',
+  'printFractionalCharacterWidth',
+  'printFormsData',
+  'embedTrueTypeFonts',
+  'embedSystemFonts',
+  'saveSubsetFonts',
+  'saveFormsData',
+  'alignBordersAndEdges',
+  'truncateFontHeightsLikeWP6',
+  'mwSmallCaps',
+  'usePrinterMetrics',
+  'doNotWrapTextWithPunct',
+  'snapAndGridWithCell',
+  'noExtraLineSpacing',
+  'doNotLeaveBackslashAlone',
+  'doNotExpandShiftReturn',
+  'spacingInWholePoints',
+  'lineWrapLikeWord6',
+  'autoSpaceLikeWord95',
+  'wpJustification',
+  'wpSpaceWidth',
+  'noTabHangInd',
+  'doNotUseHTMLParagraphAutoSpacing',
+  'footnoteLayoutLikeWW8',
+  'shapeLayoutLikeWW8',
+  'alignTablesRowByRow',
+  'uiCompat97To2003',
+  'forgetLastTabAlignment',
+  'adjustLineHeightInTable',
+  'useWord97LineBreakRules',
+  'doNotBreakWrappedTables',
+  'doNotSnapToGridInCell',
+  'selectFieldWithFirstOrLastChar',
+  'applyBreakingRules',
+  'doNotUseEastAsianBreakRules',
+  'useWord2002TableStyleRules',
+  'growAutofit',
+  'useNormalStyleForList',
+  'doNotUseIndentAsNumberingTabStop',
+  'useAltKinsokuLineBreakRules',
+  'allowSpaceOfSameStyleInTable',
+  'doNotSuppressIndentation',
+  'doNotAutofitConstrainedTables',
+  'autofitToFirstFixedWidthCell',
+  'underlineTabInNumList',
+  'displayHangulFixedWidth',
+  'splitPgBreakAndParaMark',
+  'doNotVertAlignInTxbx',
+  'doNotVertAlignCellWithSp',
+  'doNotBreakConstrainedForcedTable',
+  'doNotIgnoreFloatingObjects',
+  'useAnsiKerningPairs',
+  'cachedColBalance',
+  'strictFirstAndLastChars',
+  'wrapTrailSpaces',
+  'noPunctuationKerning',
+  'printTwoOnOne',
+  'linkStyles',
+  'doNotIncludeSubdocsInStats',
+  'doNotShadeFormData',
+  'doNotTrackMoves',
+  'doNotTrackFormatting',
+  'autoFormatOverride',
+  'showXMLTags',
+])
+
+const WML_ATTRIBUTE_BOUNDS: ReadonlyMap<
+  string,
+  ReadonlyMap<string, ShareSafeValueBound>
+> = (() => {
+  const bounds = new Map<string, Map<string, ShareSafeValueBound>>()
+  for (const [element, attrs] of [
+    ...WML_FORMAT_ATTRIBUTE_BOUNDS,
+    ...WML_REFERENCE_ATTRIBUTE_BOUNDS,
+  ]) {
+    const existing = bounds.get(element) ?? new Map()
+    for (const [name, bound] of attrs) existing.set(name, bound)
+    bounds.set(element, existing)
+  }
+  for (const element of WML_ONOFF_ELEMENTS) {
+    const existing = bounds.get(element) ?? new Map()
+    if (!existing.has('val')) existing.set('val', FLAG_BOUND)
+    bounds.set(element, existing)
+  }
+  return bounds
+})()
+
+export const WML_ELEMENT_ATTRIBUTES: ReadonlyMap<
+  string,
+  ReadonlySet<string>
+> = new Map(
+  [...WML_ATTRIBUTE_BOUNDS].map(([element, attrs]) => [
+    element,
+    new Set(attrs.keys()),
+  ]),
+)
+
+export function wmlAttributeVerdict(
+  elementLocalName: string,
+  attributeLocalName: string,
+  value: string,
+): 'keep' | 'refuse' {
+  const bound =
+    WML_ATTRIBUTE_BOUNDS.get(elementLocalName)?.get(attributeLocalName)
+  if (bound === undefined) return 'refuse'
+  return boundAllows(bound, value) ? 'keep' : 'refuse'
+}
