@@ -1,0 +1,26 @@
+{
+  "name": "scribo",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "bun@1.4.2",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "bun run --workspaces --if-present build",
+    "check": "bun run typecheck && bun run lint && bun run format:check",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "oxlint && bun scripts/check-private-paths.mjs",
+    "test": "bun run --workspaces --if-present test",
+    "typecheck": "bun run --workspaces --if-present typecheck"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.2",
+    "@types/node": "^22.15.18",
+    "oxlint": "1.73.0",
+    "prettier": "^3.9.5",
+    "typescript": "^5.7.2"
+  }
+}
