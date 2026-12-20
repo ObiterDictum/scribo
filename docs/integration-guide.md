@@ -1,0 +1,480 @@
+# Integrating Scribo in a host application
+
+This guide shows how a TypeScript host application (such as `obiter` or any
+other app) consumes Scribo. Scribo is a headless OOXML engine plus a small set
+of pure client helpers and React hooks; it never calls HTTP APIs, reads auth
+tokens, or writes to a database. Everything product-specific stays in the host.
+
+See [`extraction-boundary.md`](extraction-boundary.md) for the full ownership
+boundary.
+
+## 1. Pinning Scribo
+
+Scribo is not published to a registry yet (pre-1.0), so a host pins a specific
+commit.
+
+### Option A — git submodule (recommended for a separate repo)
+
+```sh
+git submodule add <scribo-repo-url> vendor/scribo
+git -C vendor/scribo checkout <pinned-commit>
+```
+
+Add a CI sync check that fails when the submodule commit is not the pinned one,
+for example:
+
+```yaml
+# .github/workflows/ci.yml (host repo)
+- name: Verify Scribo pin
+  run: |
+    git submodule update --init --recursive
+    test "$(git -C vendor/scribo rev-parse HEAD)" = "$(cat .scribo-commit)"
+```
+
+Commit the pinned SHA in `.scribo-commit` so a pin bump is an explicit, reviewed
+change.
+
+### Option B — workspace package
+
+If the host is a monorepo (Bun/pnpm workspaces), add Scribo's packages as
+workspace dependencies pointing at the pinned checkout:
+
+```json
+{
+  "dependencies": {
+    "@scribo/contracts": "workspace:*",
+    "@scribo/ooxml": "workspace:*",
+    "@scribo/core": "workspace:*",
+    "@scribo/react": "workspace:*"
+  }
+}
+```
+
+Whichever option you choose, run `bun install --frozen-lockfile` (or your
+package manager's equivalent) in CI and run `bun run check && bun run test` in
+the Scribo checkout before bumping the pin.
+
+## 2. Package overview
+
+| Package             | Purpose                                                                                                 | Runtime dependencies                              | Runtime requirements                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `@scribo/contracts` | Zod schemas and wire types: document model, typed edit operations, lineage, comments, markings, changes | `zod`                                             | Any JS runtime (browser, Node, Bun, workers). Zero DOM or Node APIs.          |
+| `@scribo/ooxml`     | `.docx` parse/serialise, OOXML document model, edit engine, equivalence checker, share-safe export      | `@scribo/contracts`, `fast-xml-parser`, `jszip`   | Any JS runtime with `Uint8Array` and ZIP inflate/deflate; no DOM required.    |
+| `@scribo/core`      | Pure client helpers: draft store, history grouping, baseline lineage, save plan, persistence seam       | `@scribo/contracts`, `@scribo/ooxml`, `zod`       | Any JS runtime; one table-XML helper uses browser `DOMParser` when available. |
+| `@scribo/react`     | Headless React hooks: `useDocumentPersistence`, `useWorkspaceDraftHistory`, caret lineage, save state   | `@scribo/contracts`, `@scribo/core`, peer `react` | React 19+. No DOM assumptions beyond the host's React renderer.               |
+
+All packages are ESM (`"type": "module"`) and `sideEffects: false`. Import from
+the package root only (`@scribo/ooxml`, `@scribo/core`, …); internal file paths
+are not part of the public API.
+
+## 3. Re-exporting `@scribo/contracts`
+
+To avoid a flag day in a host that already imports document contract modules
+from its own contracts package, depend on `@scribo/contracts` and re-export it
+verbatim:
+
+```ts
+// packages/contracts/src/scribo.ts (host repo)
+export * from '@scribo/contracts'
+```
+
+```ts
+// packages/contracts/src/index.ts (host repo)
+export * from './scribo'
+export * from './matter' // product-only modules stay in the host
+export * from './auth'
+```
+
+Rules:
+
+- Scribo owns the document model, edit-operation, lineage, comment, marking,
+  tracked-change and revision-planning contracts. Do not fork or duplicate
+  those schemas in the host.
+- Product-only contracts (matters, entitlements, audit, playbooks, etc.) stay
+  in the host package and may import from `@scribo/contracts`.
+- Breaking changes to `@scribo/contracts` follow semver and ship with a
+  compatibility note when the pin is bumped.
+
+## 4. Implementing `DocumentPersistenceAdapter`
+
+Scribo operates on immutable `.docx` snapshots. History is **append-only**:
+saving or restoring never mutates or deletes an earlier version, and every
+later save names the head version it was prepared against so stale writers are
+rejected.
+
+The seam is `DocumentPersistenceAdapter` from `@scribo/core`:
+
+```ts
+export interface DocumentPersistenceAdapter {
+  loadVersion(
+    documentId: string,
+    versionId?: string,
+  ): Promise<DocumentVersionSnapshot>
+  saveVersion(input: SaveDocumentVersionInput): Promise<DocumentVersionMeta>
+  listVersions(documentId: string): Promise<readonly DocumentVersionMeta[]>
+  restoreVersion(
+    input: RestoreDocumentVersionInput,
+  ): Promise<DocumentVersionMeta>
+}
+```
+
+A host adapter maps these four calls onto its HTTP/DB layer. The skeleton below
+is illustrative; adapt the endpoints and DTO names to your backend:
+
+```ts
+import {
+  DocumentPersistenceError,
+  type DocumentPersistenceAdapter,
+  type DocumentVersionMeta,
+  type DocumentVersionSnapshot,
+  type RestoreDocumentVersionInput,
+  type SaveDocumentVersionInput,
+} from '@scribo/core'
+
+interface VersionDto {
+  versionId: string
+  parentVersionId: string | null
+  contentHash: string
+  authorId: string
+  authorName: string
+  createdAt: string
+  reason: string | null
+}
+
+function toMeta(dto: VersionDto): DocumentVersionMeta {
+  return {
+    versionId: dto.versionId,
+    parentVersionId: dto.parentVersionId,
+    contentHash: dto.contentHash,
+    authorId: dto.authorId,
+    authorName: dto.authorName,
+    createdAt: dto.createdAt,
+    reason: dto.reason,
+  }
+}
+
+async function readErrorCode(response: Response): Promise<string | null> {
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    return null
+  }
+  const body = (await response.json().catch(() => null)) as {
+    code?: unknown
+  } | null
+  return typeof body?.code === 'string' ? body.code : null
+}
+
+function toPersistenceError(response: Response, fallback: string) {
+  return readErrorCode(response).then((code) => {
+    switch (code) {
+      case 'document_not_found':
+      case 'version_not_found':
+      case 'stale_base_version':
+        return new DocumentPersistenceError(code, fallback)
+      default:
+        return new Error(fallback)
+    }
+  })
+}
+
+export function createHttpDocumentPersistenceAdapter(options: {
+  baseUrl: string
+  /** The host injects auth (cookie session, bearer token, etc.). */
+  headers?: () => Promise<Record<string, string>> | Record<string, string>
+}): DocumentPersistenceAdapter {
+  async function request(path: string, init?: RequestInit) {
+    const headers = {
+      ...(await options.headers?.()),
+      ...(init?.body ? { 'content-type': 'application/octet-stream' } : {}),
+    }
+    return fetch(`${options.baseUrl}${path}`, { ...init, headers })
+  }
+
+  return {
+    async loadVersion(documentId, versionId) {
+      const path =
+        versionId === undefined
+          ? `/documents/${encodeURIComponent(documentId)}/versions/head`
+          : `/documents/${encodeURIComponent(documentId)}/versions/${encodeURIComponent(versionId)}`
+      const response = await request(path)
+      if (!response.ok) {
+        throw await toPersistenceError(response, 'Could not load the version.')
+      }
+      const meta = toMeta((await response.json()) as VersionDto)
+      const bytesResponse = await request(`${path}/content`)
+      if (!bytesResponse.ok) {
+        throw await toPersistenceError(
+          bytesResponse,
+          'Could not load the version bytes.',
+        )
+      }
+      const snapshot: DocumentVersionSnapshot = {
+        meta,
+        bytes: new Uint8Array(await bytesResponse.arrayBuffer()),
+      }
+      return snapshot
+    },
+
+    async saveVersion(input: SaveDocumentVersionInput) {
+      // The server MUST reject the write when baseVersionId is not the
+      // current head; never overwrite or delete an existing version row.
+      const response = await request(
+        `/documents/${encodeURIComponent(input.documentId)}/versions`,
+        {
+          method: 'POST',
+          headers: {
+            'x-base-version-id': input.baseVersionId ?? '',
+            'x-save-reason': input.reason ?? '',
+            ...(input.authorId ? { 'x-author-id': input.authorId } : {}),
+          },
+          body: input.bytes,
+        },
+      )
+      if (response.status === 409) {
+        throw new DocumentPersistenceError(
+          'stale_base_version',
+          'The document changed on the server. Reload before saving.',
+        )
+      }
+      if (!response.ok) {
+        throw await toPersistenceError(response, 'Could not save the version.')
+      }
+      return toMeta((await response.json()) as VersionDto)
+    },
+
+    async listVersions(documentId) {
+      const response = await request(
+        `/documents/${encodeURIComponent(documentId)}/versions`,
+      )
+      if (!response.ok) {
+        throw await toPersistenceError(
+          response,
+          'Could not list the document history.',
+        )
+      }
+      const dtos = (await response.json()) as VersionDto[]
+      // Return oldest-first so the history list matches the adapter contract.
+      return dtos.map(toMeta)
+    },
+
+    async restoreVersion(input: RestoreDocumentVersionInput) {
+      // Restore appends a new head version that copies the target's bytes and
+      // contentHash; it never rewrites or removes history.
+      const response = await request(
+        `/documents/${encodeURIComponent(input.documentId)}/versions/${encodeURIComponent(input.targetVersionId)}/restore`,
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(input.authorId ? { 'x-author-id': input.authorId } : {}),
+          },
+          body: JSON.stringify({ reason: input.reason }),
+        },
+      )
+      if (!response.ok) {
+        throw await toPersistenceError(
+          response,
+          'Could not restore the version.',
+        )
+      }
+      return toMeta((await response.json()) as VersionDto)
+    },
+  }
+}
+```
+
+Backend requirements for this seam:
+
+- **Immutable, append-only rows.** Each save inserts a new version row with
+  `parent_version_id = head`; restore inserts a new row with
+  `parent_version_id = head` and the target's bytes and `content_hash`.
+- **Optimistic concurrency.** Reject a save whose `baseVersionId` is not the
+  current head with HTTP 409 and `{ "code": "stale_base_version" }`, mapped to
+  `DocumentPersistenceError('stale_base_version')`. Map missing documents and
+  versions to `document_not_found` / `version_not_found`.
+- **Server-side hashing.** Compute `content_hash` (SHA-256 hex of the bytes)
+  on write; clients may also use `createInMemoryDocumentPersistenceAdapter()`
+  for local tests and offline work.
+- **Author identity from auth.** Derive `authorId` / `authorName` from the
+  session server-side; treat client-supplied headers as advisory only.
+
+## 5. Wiring the React hooks
+
+`@scribo/react` exposes headless state; the host renders the UI. The example
+below shows the three pieces working together: `useDocumentPersistence` for
+server history, `useWorkspaceDraftHistory` for local undo/redo, and
+`tabSaveState` for the tab's save chrome.
+
+```tsx
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  collectEditOperations,
+  emptyDraftState,
+  type DraftState,
+} from '@scribo/core'
+import {
+  applyDocumentEdits,
+  parseDocx,
+  serialiseDocx,
+  type OoxmlDocument,
+} from '@scribo/ooxml'
+import {
+  tabSaveState,
+  useDocumentPersistence,
+  useWorkspaceDraftHistory,
+  type SaveStatus,
+} from '@scribo/react'
+import { createHttpDocumentPersistenceAdapter } from './persistence-adapter'
+
+export function useScriboWorkspace(documentId: string) {
+  const adapter = useMemo(
+    () => createHttpDocumentPersistenceAdapter({ baseUrl: '/api' }),
+    [],
+  )
+  const persistence = useDocumentPersistence({ adapter, documentId })
+  const history = useWorkspaceDraftHistory()
+  const [document, setDocument] = useState<OoxmlDocument | null>(null)
+  const [draft, setDraft] = useState<DraftState>(() => emptyDraftState())
+  const [status, setStatus] = useState<SaveStatus>('saved')
+
+  // Load the head version when the tab opens and parse it with @scribo/ooxml.
+  useEffect(() => {
+    let cancelled = false
+    void persistence.reload().then(async (snapshot) => {
+      if (cancelled || !snapshot) return
+      setDocument(await parseDocx(snapshot.bytes))
+      setDraft(emptyDraftState())
+      history.clear()
+      setStatus('saved')
+    })
+    return () => {
+      cancelled = true
+    }
+    // `reload` and `clear` are stable for a given adapter + documentId.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [documentId, adapter])
+
+  // Record the previous draft on local undo history before replacing it.
+  const applyDraft = useCallback(
+    (next: DraftState, typing?: { paragraphId: string; inserted: string }) => {
+      history.record(
+        draft,
+        typing ? { kind: 'typing', ...typing } : { kind: 'structural' },
+      )
+      setDraft(next)
+      setStatus('unsaved')
+    },
+    [draft, history],
+  )
+
+  const undo = useCallback(() => {
+    const previous = history.stepBack(draft)
+    if (!previous) return
+    setDraft(previous)
+    setStatus('unsaved')
+  }, [draft, history])
+
+  const redo = useCallback(() => {
+    const next = history.stepForward(draft)
+    if (!next) return
+    setDraft(next)
+    setStatus('unsaved')
+  }, [draft, history])
+
+  const save = useCallback(
+    async (reason: string | null) => {
+      const head = persistence.current
+      if (!document || !head) return
+      setStatus('saving')
+      // Rebuild the .docx from the saved head bytes plus the pending draft.
+      const working = await parseDocx(head.bytes)
+      applyDocumentEdits(
+        working,
+        collectEditOperations(
+          working.model,
+          draft.drafts,
+          draft.inserts,
+          draft.deletedParagraphIds,
+          draft.extraRuns,
+          draft.format,
+          draft.breaks,
+          draft.structures,
+        ),
+      )
+      const bytes = await serialiseDocx(working)
+      const meta = await persistence.save({
+        baseVersionId: head.meta.versionId,
+        bytes,
+        reason,
+      })
+      if (!meta) {
+        // `persistence.error.code` becomes 'stale_base_version' when someone
+        // else saved first; the host decides whether to reload or retry.
+        setStatus('failed')
+        return
+      }
+      setDocument(await parseDocx(bytes))
+      setDraft(emptyDraftState())
+      history.clear()
+      setStatus('saved')
+    },
+    [document, draft, history, persistence],
+  )
+
+  const saveState = tabSaveState({
+    status,
+    versionLabel: persistence.current?.meta.versionId ?? 'the saved version',
+    offline: typeof navigator !== 'undefined' && !navigator.onLine,
+    remoteChange: persistence.error?.code === 'stale_base_version',
+  })
+
+  return {
+    persistence, // { status, versions, current, error, load, reload, save, restore }
+    history, // { record, clear, translate, discardRedo, stepBack, stepForward, canUndo, canRedo }
+    document,
+    draft,
+    applyDraft,
+    undo,
+    redo,
+    save,
+    saveState, // { label, detail, indicator, status } for the tab UI
+  }
+}
+```
+
+Notes:
+
+- `useDocumentPersistence` wraps `DocumentPersistenceAdapter` with
+  sequence-guarded loads/saves and normalises failures into
+  `persistence.error.code` (`document_not_found`, `version_not_found`,
+  `stale_base_version`, or `unknown`). It exposes `save`, `restore`, `load`
+  and `reload`; `restore` appends a new head version on the server.
+- `useWorkspaceDraftHistory` is a client-side undo/redo stack of `DraftState`
+  snapshots grouped by typing cadence (`record`, `stepBack`, `stepForward`,
+  `translate`, `discardRedo`, `clear`). It never persists anything.
+- `tabSaveState` is a pure formatter for tab save chrome; the host owns the
+  save state machine and passes `status`, `versionLabel`, `offline` and
+  `remoteChange`.
+- Use `createInMemoryDocumentPersistenceAdapter()` from `@scribo/core` in
+  tests and offline prototypes; it implements the same contract with
+  append-only history, SHA-256 content hashes and optimistic concurrency.
+
+## 6. What stays in the host application
+
+Scribo deliberately excludes the following; the host owns and implements them:
+
+- **Authentication and sessions** — including bearer tokens, cookies, SSO and
+  user identity resolution.
+- **Access control** — matters, permissions, ethical walls, entitlements,
+  tenant isolation and audit logging.
+- **Routing and app shell** — web/desktop routing, IPC, window chrome and
+  document tab management.
+- **Storage and network** — database schemas, blob storage, version storage,
+  API clients, query/mutation caches, retries and conflict resolution UX.
+- **Product domain** — matters, folders, playbooks, review panels, AI features
+  and anything else specific to the product.
+- **UI components and design system** — toolbars, ribbons, dialogs, icons,
+  tokens, fonts and styling. `@scribo/react` is headless: it returns state and
+  callbacks, not markup.
+
+If a capability needs auth, network, persistence or product state, it belongs
+behind a host-provided adapter or in the host itself, not in Scribo.
