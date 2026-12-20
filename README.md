@@ -1,8 +1,8 @@
-# Nib
+# Pauca
 
-**Nib** is Obiter's open-source document editor: a model-driven OOXML (`.docx`) editing and round-trip engine extracted from the Obiter product monorepo (originally the editor formerly known as "Obiter Editor").
+**Pauca** is Obiter's open-source document editor: a model-driven OOXML (`.docx`) editing and round-trip engine extracted from the Obiter product monorepo.
 
-The name is the writer's nib — a short, writing-neutral name for a general-purpose editor, not only a legal tool.
+The name comes from Latin *pauca* ("few things"), as in *multa paucis* — "much in few words" — and *pauca sed matura*, "few but ripe." Short, literary, writing-neutral, and equally at home in legal drafting and general writing.
 
 ## Status
 
