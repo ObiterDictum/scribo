@@ -175,7 +175,8 @@ button:disabled {
   flex: 1 1 0%;
   min-width: 0;
   min-height: 0;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: auto;
   scrollbar-gutter: stable;
   color: var(--scribo-ink);
   font-family: var(--scribo-font-sans);

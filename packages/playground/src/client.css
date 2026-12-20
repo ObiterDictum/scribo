@@ -359,6 +359,11 @@ body {
   min-width: 0;
 }
 
+.pg-editor-wrap [data-document-desk] {
+  min-width: 0;
+  overflow-x: auto;
+}
+
 .pg-empty {
   display: grid;
   flex: 1;

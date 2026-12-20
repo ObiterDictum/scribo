@@ -1,3 +1,22 @@
+import { createElement, type ComponentType } from 'react'
+
+import type { IconProps } from '../ui/icons'
+import {
+  ClipboardText,
+  Command,
+  Copy,
+  DownloadSimple,
+  Eraser,
+  FileDoc,
+  FileText,
+  Info,
+  MagnifyingGlass,
+  Plus,
+  Printer,
+  Scissors,
+  Swap,
+  Trash,
+} from '../ui/icons'
 import {
   ALL_COMMANDS_SHORTCUT,
   EDITING_HINT,
@@ -6,6 +25,10 @@ import {
   type EditorMenu,
   type EditorMenuGroup,
 } from './editor-command-types'
+
+function icon(Component: ComponentType<IconProps>) {
+  return createElement(Component, { size: 16, 'aria-hidden': true })
+}
 
 export function buildFileMenu(props: EditorChromeProps): EditorMenu {
   const groups: EditorMenuGroup[] = [
@@ -24,6 +47,7 @@ export function buildFileMenu(props: EditorChromeProps): EditorMenu {
         {
           id: 'info',
           label: 'Document information',
+          icon: icon(Info),
           pressed: props.infoOpen,
           disabled: props.onToggleInfo === undefined,
           disabledReason: 'The document detail is not loaded.',
@@ -33,6 +57,7 @@ export function buildFileMenu(props: EditorChromeProps): EditorMenu {
         {
           id: 'download',
           label: 'Download .docx',
+          icon: icon(DownloadSimple),
           shortcut: ['primary', 'alt', 'S'],
           disabled: props.onDownload === undefined,
           disabledReason: 'Download is not available here.',
@@ -41,6 +66,7 @@ export function buildFileMenu(props: EditorChromeProps): EditorMenu {
         {
           id: 'export',
           label: 'Export plain text',
+          icon: icon(FileText),
           disabled: props.onExportText === undefined,
           disabledReason: 'Plain text export is not available here.',
           run: props.onExportText,
@@ -51,6 +77,7 @@ export function buildFileMenu(props: EditorChromeProps): EditorMenu {
               {
                 id: 'export-share-safe',
                 label: 'Share-safe export',
+                icon: icon(FileDoc),
                 hint: 'Removes metadata and comments, and unlinks external hyperlinks',
                 run: props.onExportShareSafe,
               },
@@ -58,6 +85,7 @@ export function buildFileMenu(props: EditorChromeProps): EditorMenu {
         {
           id: 'print',
           label: 'Print',
+          icon: icon(Printer),
           shortcut: ['primary', 'P'],
           run: props.onPrint,
         },
@@ -71,6 +99,7 @@ export function buildFileMenu(props: EditorChromeProps): EditorMenu {
         {
           id: 'compare',
           label: 'Compare versions',
+          icon: icon(Swap),
           opensSurface: true,
           run: props.onOpenCompare,
         },
@@ -84,6 +113,7 @@ export function buildFileMenu(props: EditorChromeProps): EditorMenu {
         {
           id: 'redact',
           label: 'Redact this document',
+          icon: icon(Eraser),
           run: props.onRedact,
         },
       ],
@@ -142,6 +172,7 @@ export function buildEditMenu(
           {
             id: 'cut',
             label: 'Cut',
+            icon: icon(Scissors),
             shortcut: ['primary', 'X'],
             disabled: !clipboard?.canCut,
             disabledReason:
@@ -151,6 +182,7 @@ export function buildEditMenu(
           {
             id: 'copy',
             label: 'Copy',
+            icon: icon(Copy),
             shortcut: ['primary', 'C'],
             disabled: !clipboard?.canCopy,
             disabledReason:
@@ -160,6 +192,7 @@ export function buildEditMenu(
           {
             id: 'paste',
             label: 'Paste',
+            icon: icon(ClipboardText),
             shortcut: ['primary', 'V'],
             disabled: !clipboard?.canPaste,
             disabledReason:
@@ -174,6 +207,7 @@ export function buildEditMenu(
           {
             id: 'insert-paragraph',
             label: 'Insert paragraph',
+            icon: icon(Plus),
             disabled: !props.canEdit || !props.onInsertParagraph,
             disabledReason: !props.canEdit
               ? EDITING_HINT
@@ -183,6 +217,7 @@ export function buildEditMenu(
           {
             id: 'delete-paragraph',
             label: 'Delete paragraph',
+            icon: icon(Trash),
             disabled:
               !props.canEdit ||
               !props.onDeleteParagraph ||
@@ -202,6 +237,7 @@ export function buildEditMenu(
           {
             id: 'find',
             label: 'Find and replace',
+            icon: icon(MagnifyingGlass),
             shortcut: ['primary', 'F'],
             hint: find ? undefined : EDITING_HINT,
             disabled: !find,
@@ -212,6 +248,7 @@ export function buildEditMenu(
           {
             id: 'commands',
             label: 'All commands',
+            icon: icon(Command),
             shortcut: ALL_COMMANDS_SHORTCUT,
             opensSurface: true,
             run: actions.openPalette,

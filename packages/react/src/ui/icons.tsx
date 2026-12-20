@@ -201,11 +201,29 @@ export function CheckCircle(props: IconProps) {
   )
 }
 
+export function ClipboardText(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="5" y="5" width="14" height="16" rx="2" />
+      <path d="M9 5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1M9 11h6M9 15h4" />
+    </IconBase>
+  )
+}
+
 export function Command(props: IconProps) {
   return (
     <IconBase {...props}>
       <path d="M9 9h6v6H9z" />
       <path d="M9 9V7a2 2 0 1 0-2 2h2M15 9V7a2 2 0 1 1 2 2h-2M9 15v2a2 2 0 1 1-2-2h2M15 15v2a2 2 0 1 0 2-2h-2" />
+    </IconBase>
+  )
+}
+
+export function Copy(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15V6a2 2 0 0 1 2-2h9" />
     </IconBase>
   )
 }
@@ -252,6 +270,15 @@ export function FileDoc(props: IconProps) {
     <IconBase {...props}>
       <path d="M6 3h8l4 4v14H6z" />
       <path d="M14 3v4h4M9 12h6M9 16h6" />
+    </IconBase>
+  )
+}
+
+export function FileText(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M6 3h8l4 4v14H6z" />
+      <path d="M14 3v4h4M9 11h6M9 15h4" />
     </IconBase>
   )
 }
@@ -392,6 +419,14 @@ export function PencilSimple(props: IconProps) {
   )
 }
 
+export function Plus(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 5v14M5 12h14" />
+    </IconBase>
+  )
+}
+
 export function Printer(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -423,6 +458,16 @@ export function Scales(props: IconProps) {
   return (
     <IconBase {...props}>
       <path d="M12 4v16M7 20h10M5 8h14M6.5 8L3.5 14h6zM17.5 8l-3 6h6z" />
+    </IconBase>
+  )
+}
+
+export function Scissors(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="6" cy="6" r="2.5" />
+      <circle cx="6" cy="18" r="2.5" />
+      <path d="M8 8l12 12M8 16L20 4" />
     </IconBase>
   )
 }
@@ -583,6 +628,14 @@ export function TextUnderline(props: IconProps) {
   return (
     <IconBase {...props}>
       <path d="M4 5h16M12 5v9M5 20h14" />
+    </IconBase>
+  )
+}
+
+export function Trash(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6" />
     </IconBase>
   )
 }

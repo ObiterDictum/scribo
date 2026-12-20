@@ -5,6 +5,7 @@ export const PLAYGROUND_HTML = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Scribo Playground</title>
 <meta name="description" content="Scribo Playground — a local Word-style document editor for synthetic .docx files with replace_run_text edits, immutable version history and Simulate stale edit conflict checks.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f5f86'/%3E%3Ctext x='16' y='23' font-family='Georgia,serif' font-size='18' font-weight='700' text-anchor='middle' fill='white'%3ES%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="/assets/editor.css">
 </head>
 <body>

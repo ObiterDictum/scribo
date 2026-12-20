@@ -867,7 +867,10 @@ function App() {
               Every save creates a new immutable version. Oldest first.
             </p>
           </div>
-          <span className="pg-chip">{doc.versions.length} versions</span>
+          <span className="pg-chip">
+            {doc.versions.length}{' '}
+            {doc.versions.length === 1 ? 'version' : 'versions'}
+          </span>
         </div>
         <div className="pg-history-actions">
           <button
