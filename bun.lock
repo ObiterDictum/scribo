@@ -37,6 +37,15 @@
         "jszip": "^3.10.1",
       },
     },
+    "packages/playground": {
+      "name": "@scribo/playground",
+      "version": "0.0.0",
+      "dependencies": {
+        "@scribo/contracts": "workspace:*",
+        "@scribo/core": "workspace:*",
+        "@scribo/ooxml": "workspace:*",
+      },
+    },
     "packages/react": {
       "name": "@scribo/react",
       "version": "0.0.0",
@@ -99,6 +108,8 @@
     "@scribo/core": ["@scribo/core@workspace:packages/core"],
 
     "@scribo/ooxml": ["@scribo/ooxml@workspace:packages/ooxml"],
+
+    "@scribo/playground": ["@scribo/playground@workspace:packages/playground"],
 
     "@scribo/react": ["@scribo/react@workspace:packages/react"],
 
