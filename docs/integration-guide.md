@@ -301,7 +301,7 @@ Backend requirements for this seam:
 
 ### Stylesheet
 
-Load `packages/react/src/ui/editor.css` once. It is safe inside a host page:
+Load the stylesheet once (`import '@scribo/react/editor.css'`). It is safe inside a host page:
 every rule sits in `@scope ([data-scribo-editor], [data-scribo-theme])`, so
 it styles only the `ScriboEditor` subtree. Outside that scope it defines only
 the namespaced `--scribo-*` custom properties, the `scribo-*` keyframes and
