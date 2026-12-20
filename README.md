@@ -6,4 +6,4 @@ The name is Latin **scribo — “I write.”** Short, writing-native, and neutr
 
 ## Status
 
-Placeholder repository. Source extraction has not started. This repository starts with fresh history so it can be populated and prepared for open-source release under Apache-2.0 without carrying product-repo history.
+Placeholder repository. Source extraction has not started. This repository starts with fresh history so it can be populated and prepared for open-source release under the MIT licence (`LICENSE`) without carrying product-repo history.
