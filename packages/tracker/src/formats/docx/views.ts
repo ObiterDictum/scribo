@@ -50,27 +50,6 @@ function applyDecisions(
 }
 
 /**
- * Finds deleted paragraph marks whose paragraph still has live text. Applying
- * one should join two paragraphs, but the Word package drops the paragraph, so
- * the text it holds would silently go missing from the current view.
- */
-function unsafeParagraphJoins(document: OoxmlDocument): TrackedRevision[] {
-  const unsafe: TrackedRevision[] = []
-  for (const node of document.trackedChanges.values()) {
-    const range = node.paragraphMarkRange
-    if (range === undefined) continue
-    const source = document.sourceParts.get(node.partName)?.overlay?.source
-    const live = source
-      ?.slice(range.start, range.end)
-      .replace(/<w:(del|moveFrom)\b[^>]*(?<!\/)>.*?<\/w:\1>/gsu, '')
-    if (live === undefined || /<w:t[\s>]/u.test(live)) {
-      unsafe.push(toTrackedRevision(node.wire))
-    }
-  }
-  return unsafe
-}
-
-/**
  * Applies every text-level revision mark and returns the resulting document.
  * Each pass works on a fresh parse because applying an outer mark can expose
  * nested ones and renumbers ids. One bad mark refuses a whole batch, so a
@@ -197,11 +176,7 @@ export async function readDocxViews(
   const original = await readView(bytes, 'reject')
   const current = await readView(bytes, 'accept')
   const unresolved = new Map(
-    [
-      ...original.unresolved,
-      ...current.unresolved,
-      ...unsafeParagraphJoins(document),
-    ].map((revision) => [
+    [...original.unresolved, ...current.unresolved].map((revision) => [
       JSON.stringify([
         revision.kind,
         revision.sourceId,

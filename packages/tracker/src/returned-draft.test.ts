@@ -269,17 +269,18 @@ describe('returned draft: tracked and untracked changes', () => {
     expect(review.unresolved).toHaveLength(1)
   })
 
-  it('is not complete when a tracked join would lose text', async () => {
-    const review = await reviewOf(
-      await docx(TITLE, FEE, TERM),
-      await docx(
-        TITLE,
-        para(mark('del'), run('The fee is ten pounds per month.')),
-        TERM,
-      ),
-    )
-    expect(untracked(review)).toEqual([])
-    expect(review.complete).toBe(false)
+  it('checks the text of paragraphs a tracked change joins', async () => {
+    const joined = async (fee: string) =>
+      reviewOf(
+        await docx(TITLE, FEE, TERM),
+        await docx(TITLE, para(mark('del'), run(fee)), TERM),
+      )
+    const honest = await joined('The fee is ten pounds per month.')
+    expect(untracked(honest)).toEqual([])
+    expect(honest.complete).toBe(true)
+    const altered = await joined('The fee is two pounds per month.')
+    expect(untracked(altered)).not.toEqual([])
+    expect(altered.complete).toBe(true)
   })
 })
 
