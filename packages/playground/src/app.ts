@@ -11,9 +11,11 @@ import {
   createInMemoryDocumentPersistenceAdapter,
 } from '@scribo/core'
 import {
+  TrackerRefusalError,
   createHistoryTracker,
+  createInMemoryMilestoneStore,
   isTrackerRefusalError,
-  type TrackerRefusalError,
+  type HistoryReceipt,
   type VersionMeta as DocumentVersionMeta,
 } from '@scribo/tracker'
 import {
@@ -128,7 +130,9 @@ export type PlaygroundApp = {
 
 export function createPlaygroundApp(): PlaygroundApp {
   const adapter = createInMemoryDocumentPersistenceAdapter()
-  const tracker = createHistoryTracker(adapter)
+  const tracker = createHistoryTracker(adapter, {
+    milestones: createInMemoryMilestoneStore(),
+  })
   const documents = new Map<string, StoredDocumentInfo>()
   let nextDocumentNumber = 1
 
@@ -172,10 +176,15 @@ export function createPlaygroundApp(): PlaygroundApp {
     switch (error.code) {
       case 'stale_base_version':
       case 'version_id_conflict':
+      case 'document_final':
+      case 'milestone_conflict':
         return 409
       case 'document_not_found':
       case 'version_not_found':
         return 404
+      case 'invalid_milestone':
+      case 'invalid_receipt':
+        return 400
       default:
         return 422
     }
@@ -726,6 +735,10 @@ export function createPlaygroundApp(): PlaygroundApp {
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
+    const milestones = await tracker.listMilestones(documentId)
+    if (milestones.some((milestone) => milestone.final)) {
+      throw new TrackerRefusalError('document_final')
+    }
     const bodyResult = await readJsonObject(request)
     if (!bodyResult.ok) return bodyResult.response
     const body = bodyResult.value
@@ -903,7 +916,99 @@ export function createPlaygroundApp(): PlaygroundApp {
       isValid: listing.isValid,
       issues: listing.issues,
       versions: listing.versions,
+      milestones: listing.milestones,
     })
+  }
+
+  async function handleAddMilestone(documentId: string, request: Request) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const bodyResult = await readJsonObject(request)
+    if (!bodyResult.ok) return bodyResult.response
+    const body = bodyResult.value
+    if (typeof body.label !== 'string') {
+      return errorResponse(400, 'label must be a string.', 'invalid_milestone')
+    }
+    let note: string | null | undefined
+    if (body.note === undefined) note = undefined
+    else if (body.note === null || typeof body.note === 'string') {
+      note = body.note
+    } else {
+      return errorResponse(400, 'note must be a string.', 'invalid_milestone')
+    }
+    let final: boolean | undefined
+    if (body.final === undefined) final = undefined
+    else if (typeof body.final === 'boolean') final = body.final
+    else {
+      return errorResponse(400, 'final must be a boolean.', 'invalid_milestone')
+    }
+    let versionId: string | undefined
+    if (body.versionId === undefined || body.versionId === null) {
+      versionId = undefined
+    } else if (
+      typeof body.versionId === 'string' &&
+      body.versionId.length > 0
+    ) {
+      versionId = body.versionId
+    } else {
+      return errorResponse(
+        400,
+        'versionId must be a non-empty string.',
+        'invalid_milestone',
+      )
+    }
+    const authorResult = parseOptionalAuthor(body.author)
+    if (!authorResult.ok) {
+      return errorResponse(400, authorResult.error, 'invalid_author')
+    }
+    const author = authorResult.value
+    const milestone = await tracker.addMilestone({
+      documentId,
+      label: body.label,
+      ...(versionId === undefined ? {} : { versionId }),
+      ...(note === undefined ? {} : { note }),
+      ...(final === undefined ? {} : { final }),
+      ...authorFields(author),
+    })
+    const milestones = await tracker.listMilestones(documentId)
+    return jsonResponse({ milestone, milestones })
+  }
+
+  async function handleGetReceipt(documentId: string, url: URL) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const versionIdParam = url.searchParams.get('versionId')
+    const versionId =
+      versionIdParam === null || versionIdParam.length === 0
+        ? undefined
+        : versionIdParam
+    const receipt = await tracker.getHistoryReceipt(documentId, versionId)
+    return jsonResponse({ receipt })
+  }
+
+  async function handleVerifyReceipt(documentId: string, request: Request) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const bodyResult = await readJsonObject(request)
+    if (!bodyResult.ok) return bodyResult.response
+    const receipt = bodyResult.value.receipt as HistoryReceipt
+    const result = await tracker.verifyHistoryReceipt(receipt)
+    if (result.valid && receipt.documentId !== documentId) {
+      return jsonResponse({
+        valid: false,
+        refusal: {
+          code: 'document_not_found',
+          message: 'The receipt was issued for a different document.',
+        },
+      })
+    }
+    return jsonResponse(result)
   }
 
   async function handleSemanticCompare(documentId: string, url: URL) {
@@ -1122,6 +1227,28 @@ export function createPlaygroundApp(): PlaygroundApp {
         segments[3] === 'history'
       ) {
         return handleGetHistory(segments[2]!)
+      }
+      if (
+        segments.length === 4 &&
+        method === 'POST' &&
+        segments[3] === 'milestones'
+      ) {
+        return handleAddMilestone(segments[2]!, request)
+      }
+      if (
+        segments.length === 4 &&
+        method === 'GET' &&
+        segments[3] === 'receipt'
+      ) {
+        return handleGetReceipt(segments[2]!, url)
+      }
+      if (
+        segments.length === 5 &&
+        method === 'POST' &&
+        segments[3] === 'receipt' &&
+        segments[4] === 'verify'
+      ) {
+        return handleVerifyReceipt(segments[2]!, request)
       }
       if (
         segments.length === 4 &&

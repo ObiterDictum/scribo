@@ -822,6 +822,64 @@ body {
   line-height: 1.4;
 }
 
+.pg-version-milestones {
+  display: grid;
+  gap: 3px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pg-milestone-line {
+  color: var(--scribo-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.pg-milestone-line::before {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 6px;
+  background: var(--scribo-accent);
+  content: '';
+  transform: rotate(45deg) translateY(-1px);
+}
+
+.pg-milestone-form {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--scribo-line);
+  border-radius: var(--scribo-radius-sm);
+  background: var(--scribo-raised);
+}
+
+.pg-milestone-form .pg-field {
+  gap: 3px;
+}
+
+.pg-milestone-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--scribo-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.pg-milestone-check input {
+  margin: 0;
+  accent-color: var(--scribo-accent);
+}
+
+.pg-milestone-buttons {
+  display: flex;
+  gap: 12px;
+}
+
 .pg-version-row-actions {
   display: flex;
   flex-wrap: wrap;
@@ -978,6 +1036,30 @@ body {
 
 .pg-info-technical .pg-details-body {
   gap: 10px;
+}
+
+.pg-receipt-group {
+  display: grid;
+  gap: 6px;
+}
+
+.pg-receipt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.pg-receipt-check {
+  display: grid;
+  gap: 6px;
+}
+
+.pg-receipt-input {
+  font-family: var(--scribo-font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  resize: vertical;
 }
 
 /* ── Version preview modal ──────────────────────────────────────────── */
