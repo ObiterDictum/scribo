@@ -231,3 +231,117 @@ for (const profile of conformanceCorpusManifest) {
     })
   })
 }
+
+describe('conformance corpus numbered-clauses-defined-terms similarity alignment', () => {
+  it('aligns an edited title without paragraph ids by similarity and attributes it to the editing version', async () => {
+    const fixtureBytes = await buildConformanceCorpusFixture(
+      'numbered-clauses-defined-terms',
+    )
+    const document = await parseDocx(fixtureBytes)
+    const originalTitle = 'Northbridge Holdings Ltd — Master Services Agreement'
+    const editedTitle =
+      'Northbridge Holdings LTD (amended) — Master Services Agreement'
+    const titleRun = mainStory(document)
+      ?.paragraphs.flatMap((paragraph) => paragraph.runs)
+      .find((candidate) => candidate.text === originalTitle)
+    expect(titleRun).toBeDefined()
+    if (!titleRun) return
+
+    applyDocumentEdits(document, [
+      { type: 'replace_run_text', runId: titleRun.id, text: editedTitle },
+    ])
+    const v2Bytes = await serialiseDocx(document)
+    const adapter = createInMemoryDocumentPersistenceAdapter({
+      now: sequentialNow(),
+    })
+    const tracker = createHistoryTracker(adapter)
+    const documentId = 'doc-corpus-similarity'
+    const v1 = await tracker.saveVersion({
+      documentId,
+      baseVersionId: null,
+      bytes: fixtureBytes,
+      reason: 'Corpus v1',
+      authorId: 'author-v1',
+      authorName: 'A. Smith',
+    })
+    const v2 = await tracker.saveVersion({
+      documentId,
+      baseVersionId: v1.versionId,
+      bytes: v2Bytes,
+      reason: 'Corpus v2 title edit',
+      authorId: 'author-v2',
+      authorName: 'B. Jones',
+    })
+
+    const comparison = await tracker.compareVersions(
+      documentId,
+      v1.versionId,
+      v2.versionId,
+    )
+    expect(comparison.refusals).toEqual([])
+    expect(comparison.equal).toBe(false)
+    expect(comparison.summary).toMatchObject({
+      totalParagraphs: 8,
+      unchanged: 7,
+      modified: 1,
+      added: 0,
+      removed: 0,
+      reformatted: 0,
+    })
+    const modified = comparison.paragraphs.filter(
+      (paragraph) => paragraph.kind === 'modified',
+    )
+    expect(modified).toHaveLength(1)
+    expect(modified[0]).toMatchObject({
+      storyPartName: 'word/document.xml',
+      alignment: 'similarity',
+      fromText: originalTitle,
+      toText: editedTitle,
+      formatChanged: false,
+    })
+    expect(modified[0]?.sourceParaId).toBeUndefined()
+    expect(modified[0]?.deltas).toEqual([
+      { kind: 'unchanged', text: 'Northbridge Holdings ' },
+      { kind: 'removed', text: 'Ltd' },
+      { kind: 'added', text: 'LTD (amended)' },
+      { kind: 'unchanged', text: ' — Master Services Agreement' },
+    ])
+    expect(
+      comparison.paragraphs
+        .filter((paragraph) => paragraph.kind === 'unchanged')
+        .every((paragraph) => paragraph.alignment === 'text'),
+    ).toBe(true)
+
+    const blame = await tracker.blameVersion(documentId, v2.versionId)
+    expect(blame.refusals).toEqual([])
+    expect(blame.paragraphs).toHaveLength(8)
+    const editedBlame = blame.paragraphs.find(
+      (paragraph) => paragraph.text === editedTitle,
+    )
+    expect(editedBlame).toBeDefined()
+    expect(editedBlame).toMatchObject({
+      resolved: true,
+      changeSource: 'version_save',
+      versionId: v2.versionId,
+      author: 'B. Jones',
+      authorId: 'author-v2',
+      date: v2.createdAt,
+    })
+    expect(editedBlame?.refusal).toBeUndefined()
+    const unchangedBlame = blame.paragraphs.filter(
+      (paragraph) => paragraph.text !== editedTitle,
+    )
+    expect(unchangedBlame).toHaveLength(7)
+    for (const paragraph of unchangedBlame) {
+      expect(paragraph).toMatchObject({
+        resolved: true,
+        changeSource: 'initial_version',
+        versionId: v1.versionId,
+        author: 'A. Smith',
+        authorId: 'author-v1',
+        date: v1.createdAt,
+      })
+      expect(paragraph.refusal).toBeUndefined()
+    }
+  })
+})

@@ -10,6 +10,7 @@ import { OoxmlError, parseDocx, type OoxmlDocument } from '@scribo/ooxml'
 
 import { verifySnapshotIntegrity, verifyVersionChain } from './chain'
 import { TrackerRefusalError } from './errors'
+import { alignSimilarityMatches } from './similarity'
 
 export type SentenceSpan = {
   readonly index: number
@@ -207,7 +208,7 @@ type ParagraphState = {
 type ParagraphMatch = {
   readonly previousIndex: number
   readonly currentIndex: number
-  readonly alignment: 'source_para_id' | 'text'
+  readonly alignment: 'source_para_id' | 'text' | 'similarity'
 }
 
 type AlignmentResult = {
@@ -463,6 +464,39 @@ function alignParagraphsForBlame(
     matchedCurrent.add(currentIndex)
   }
 
+  const similarity = alignSimilarityMatches({
+    fromParagraphs: previousParagraphs.map((paragraph, index) => ({
+      text: previousTexts[index] ?? paragraphText(paragraph),
+      ...(paragraph.styleId === undefined
+        ? {}
+        : { styleId: paragraph.styleId }),
+    })),
+    toParagraphs: currentParagraphs.map((paragraph, index) => ({
+      text: currentTexts[index] ?? paragraphText(paragraph),
+      ...(paragraph.styleId === undefined
+        ? {}
+        : { styleId: paragraph.styleId }),
+    })),
+    matches: matches.map((match) => ({
+      fromIndex: match.previousIndex,
+      toIndex: match.currentIndex,
+    })),
+    matchedFrom: matchedPrevious,
+    matchedTo: matchedCurrent,
+    excludedFrom: ambiguousPrevious,
+    excludedTo: ambiguousCurrent,
+  })
+  const ambiguousSimilarityCurrent = similarity.ambiguousTo
+  for (const match of similarity.matches) {
+    matches.push({
+      previousIndex: match.fromIndex,
+      currentIndex: match.toIndex,
+      alignment: 'similarity',
+    })
+    matchedPrevious.add(match.fromIndex)
+    matchedCurrent.add(match.toIndex)
+  }
+
   const matchByCurrent = new Map<number, ParagraphMatch>()
   for (const match of matches) matchByCurrent.set(match.currentIndex, match)
 
@@ -477,7 +511,7 @@ function alignParagraphsForBlame(
   >()
   for (let index = 0; index < currentParagraphs.length; index += 1) {
     if (matchedCurrent.has(index)) continue
-    if (ambiguousCurrent.has(index)) {
+    if (ambiguousCurrent.has(index) || ambiguousSimilarityCurrent.has(index)) {
       ambiguityByCurrent.set(index, 'ambiguous_identity')
       continue
     }

@@ -9,6 +9,7 @@ import { OoxmlError, parseDocx, type OoxmlDocument } from '@scribo/ooxml'
 
 import { verifySnapshotIntegrity } from './chain'
 import { TrackerRefusalError } from './errors'
+import { alignSimilarityMatches } from './similarity'
 
 export type ComparisonChangeKind =
   'unchanged' | 'added' | 'removed' | 'modified' | 'reformatted'
@@ -18,7 +19,10 @@ export type TextDeltaSegment = {
   readonly text: string
 }
 
-export type ParagraphAlignment = 'source_para_id' | 'text' | 'none'
+export type ParagraphAlignment =
+  'source_para_id' | 'text' | 'similarity' | 'none'
+
+type MatchedAlignment = Exclude<ParagraphAlignment, 'none'>
 
 export type ParagraphComparison = {
   readonly kind: ComparisonChangeKind
@@ -119,7 +123,7 @@ type StoryPair = {
 type ParagraphMatch = {
   readonly fromIndex: number
   readonly toIndex: number
-  readonly alignment: 'source_para_id' | 'text'
+  readonly alignment: MatchedAlignment
 }
 
 type MatchResult = {
@@ -278,6 +282,38 @@ function alignParagraphs(
     matches.push({ fromIndex, toIndex, alignment: 'text' })
     matchedFrom.add(fromIndex)
     matchedTo.add(toIndex)
+  }
+
+  const similarity = alignSimilarityMatches({
+    fromParagraphs: fromParagraphs.map((paragraph) => ({
+      text: paragraphText(paragraph),
+      ...(paragraph.styleId === undefined
+        ? {}
+        : { styleId: paragraph.styleId }),
+    })),
+    toParagraphs: toParagraphs.map((paragraph) => ({
+      text: paragraphText(paragraph),
+      ...(paragraph.styleId === undefined
+        ? {}
+        : { styleId: paragraph.styleId }),
+    })),
+    matches: matches.map((match) => ({
+      fromIndex: match.fromIndex,
+      toIndex: match.toIndex,
+    })),
+    matchedFrom,
+    matchedTo,
+    excludedFrom: ambiguousFrom,
+    excludedTo: ambiguousTo,
+  })
+  for (const match of similarity.matches) {
+    matches.push({
+      fromIndex: match.fromIndex,
+      toIndex: match.toIndex,
+      alignment: 'similarity',
+    })
+    matchedFrom.add(match.fromIndex)
+    matchedTo.add(match.toIndex)
   }
 
   return { matches, matchedFrom, matchedTo }
@@ -443,7 +479,7 @@ function makeMatchedParagraph(
   storyPartName: string,
   fromParagraph: DocumentParagraphWire,
   toParagraph: DocumentParagraphWire,
-  alignment: 'source_para_id' | 'text',
+  alignment: MatchedAlignment,
 ): ParagraphComparison {
   const fromText = paragraphText(fromParagraph)
   const toText = paragraphText(toParagraph)

@@ -392,12 +392,22 @@ mutates snapshots or persistence.
 `modified`, or `reformatted`), `storyPartName`, `paragraphId`,
 `fromParagraphId`, `toParagraphId`, optional `sourceParaId`, `text`, `fromText`,
 `toText`, optional `fromStyleId`/`toStyleId`, `formatChanged`, `deltas`, and
-`alignment` (`source_para_id`, `text`, or `none`).
+`alignment` (`source_para_id`, `text`, `similarity`, or `none`).
 
 - `deltas` are ordered token-level segments with `kind` `unchanged`, `added`,
   or `removed`.
 - Paragraphs align by unique `sourceParaId` first, then by unique text.
   Ambiguous duplicates are not matched and are reported as added and removed.
+- Paragraphs still unmatched are then compared conservatively within each
+  order-preserving gap between existing anchors, so similarity matches never
+  cross an anchor. Similarity is the multiset Dice coefficient over normalized
+  word tokens. Multi-paragraph gaps require similarity of at least `0.5`; a
+  gap with exactly one unmatched paragraph on each side accepts similarity of
+  at least `0.3`, or at the same position with the same paragraph style when
+  the paragraphs are non-empty and share at least one token. Equally good
+  candidate matches are left unmatched rather than guessed. Similarity-paired
+  paragraphs use `alignment: 'similarity'`; changed text is `modified` with
+  the same word deltas, and formatting rules are unchanged.
 - Formatting changes compare paragraph style, paragraph preserved XML, and run
   style, hyperlink, and preserved XML signatures. A node with only formatting
   changes is `reformatted`; a node with text and formatting changes is
@@ -511,19 +521,25 @@ and optional `restoredFromVersionId`.
   metadata and records `restoredFromVersionId`. Restore provenance is driven by
   `restoredFromVersionId`, not by matching content hashes.
 
-Paragraph alignment uses unique `sourceParaId` first, then unique text.
-Ambiguous paragraph or sentence matches produce `ambiguous_identity`; changed
-paragraphs with no resolvable identity produce `unresolvable_identity`. In
-non-strict mode entries are marked `resolved: false` with a `refusal` and
-`attribution: null`; in `strict` mode the first refusal throws a
-`TrackerRefusalError`. Undecidable tracked changes with missing property
-snapshots produce `missing_property_snapshot`.
+Paragraph alignment uses unique `sourceParaId` first, then unique text, then
+the same conservative, order-preserving similarity tier as comparison. A
+similarity-paired paragraph whose text changed is attributed to the version
+that changed it, and unchanged sentences carry forward their prior attribution
+where sentence identity allows. Equally good similarity candidates are left
+unmatched and produce `ambiguous_identity`; other ambiguous paragraph or
+sentence matches produce `ambiguous_identity`, and changed paragraphs with no
+resolvable identity produce `unresolvable_identity`. In non-strict mode entries
+are marked `resolved: false` with a `refusal` and `attribution: null`; in
+`strict` mode the first refusal throws a `TrackerRefusalError`. Undecidable
+tracked changes with missing property snapshots produce
+`missing_property_snapshot`.
 
-Identity attribution uses only explicit inputs: version metadata authors and
-tracked-change author/date strings. There is no fuzzy matching or display-name
-heuristic, and host-supplied identity resolvers are not implemented yet; mapping
-recorded author names to known identities remains a host/future extension. The
-tracker never reassigns missing tracked-change metadata to the version author.
+Author identity attribution uses only explicit inputs: version metadata authors
+and tracked-change author/date strings. There is no fuzzy author-name matching
+or display-name heuristic, and host-supplied identity resolvers are not
+implemented yet; mapping recorded author names to known identities remains a
+host/future extension. The tracker never reassigns missing tracked-change
+metadata to the version author.
 
 ## 7. Version Anchors and Evidence Links
 

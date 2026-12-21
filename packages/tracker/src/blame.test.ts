@@ -476,7 +476,10 @@ describe('blameVersionChain', () => {
     const v2 = await tracker.saveVersion({
       documentId,
       baseVersionId: v1.versionId,
-      bytes: await createSyntheticDocx(['Alpha changed.', 'Beta changed.']),
+      bytes: await createSyntheticDocx([
+        'Completely rewritten first paragraph text.',
+        'Another wholly unrelated second paragraph.',
+      ]),
       reason: 'v2',
     })
 
@@ -496,6 +499,123 @@ describe('blameVersionChain', () => {
       tracker.blameVersion(documentId, v2.versionId, { strict: true }),
       'unresolvable_identity',
       v2.versionId,
+    )
+  })
+
+  it('attributes similarity-matched edits to the editing version and carries unchanged sentences forward', async () => {
+    const adapter = createInMemoryDocumentPersistenceAdapter({
+      now: sequentialNow([INITIAL_TIME, COLLEAGUE_TIME]),
+    })
+    const tracker = createHistoryTracker(adapter)
+    const documentId = 'doc-similarity'
+    const bytes1 = await createSyntheticDocx([
+      'First sentence. Second sentence.',
+      'Unchanged paragraph.',
+    ])
+    const v1 = await tracker.saveVersion({
+      documentId,
+      baseVersionId: null,
+      bytes: bytes1,
+      reason: 'v1',
+      authorId: 'user-a',
+      authorName: 'A. Smith',
+    })
+    const next = await parseDocx(bytes1)
+    const run = paragraphsOf(next)[0]?.runs[0]
+    if (!run) throw new Error('Source run is missing.')
+    applyDocumentEdits(next, [
+      {
+        type: 'replace_run_text',
+        runId: run.id,
+        text: 'First sentence. Third sentence.',
+      },
+    ])
+    const v2 = await tracker.saveVersion({
+      documentId,
+      baseVersionId: v1.versionId,
+      bytes: await serialiseDocx(next),
+      reason: 'v2',
+      authorId: 'user-b',
+      authorName: 'B. Jones',
+    })
+
+    const blame = await tracker.blameVersion(documentId, v2.versionId)
+    expect(blame.refusals).toEqual([])
+    expect(blame.paragraphs).toHaveLength(2)
+
+    const edited = blame.paragraphs[0]
+    expect(edited).toMatchObject({
+      resolved: true,
+      changeSource: 'version_save',
+      versionId: v2.versionId,
+      author: 'B. Jones',
+      authorId: 'user-b',
+      date: COLLEAGUE_TIME,
+      text: 'First sentence. Third sentence.',
+    })
+    expect(edited?.refusal).toBeUndefined()
+    expect(edited?.sentences).toHaveLength(2)
+    expect(edited?.sentences[0]).toMatchObject({
+      text: 'First sentence.',
+      resolved: true,
+      changeSource: 'initial_version',
+      versionId: v1.versionId,
+      author: 'A. Smith',
+      date: INITIAL_TIME,
+    })
+    expect(edited?.sentences[1]).toMatchObject({
+      text: 'Third sentence.',
+      resolved: true,
+      changeSource: 'version_save',
+      versionId: v2.versionId,
+      author: 'B. Jones',
+      date: COLLEAGUE_TIME,
+    })
+
+    const unchanged = blame.paragraphs[1]
+    expect(unchanged).toMatchObject({
+      resolved: true,
+      changeSource: 'initial_version',
+      versionId: v1.versionId,
+      author: 'A. Smith',
+      date: INITIAL_TIME,
+      text: 'Unchanged paragraph.',
+    })
+    expect(unchanged?.refusal).toBeUndefined()
+  })
+
+  it('keeps equally similar candidate paragraphs ambiguous and refuses in strict mode', async () => {
+    const adapter = createInMemoryDocumentPersistenceAdapter({
+      now: sequentialNow([INITIAL_TIME, COLLEAGUE_TIME]),
+    })
+    const tracker = createHistoryTracker(adapter)
+    const documentId = 'doc-similarity-ambiguous'
+    const v1 = await tracker.saveVersion({
+      documentId,
+      baseVersionId: null,
+      bytes: await createSyntheticDocx(['Alpha beta.', 'Alpha gamma.']),
+      reason: 'v1',
+    })
+    const v2 = await tracker.saveVersion({
+      documentId,
+      baseVersionId: v1.versionId,
+      bytes: await createSyntheticDocx(['Alpha beta gamma.']),
+      reason: 'v2',
+    })
+
+    const blame = await tracker.blameVersion(documentId, v2.versionId)
+    expect(blame.paragraphs).toHaveLength(1)
+    expect(blame.paragraphs[0]).toMatchObject({
+      resolved: false,
+      changeSource: null,
+      refusal: { code: 'ambiguous_identity' },
+    })
+    expect(
+      blame.refusals.some((refusal) => refusal.code === 'ambiguous_identity'),
+    ).toBe(true)
+    await expectRefusal(
+      tracker.blameVersion(documentId, v2.versionId, { strict: true }),
+      'ambiguous_identity',
     )
   })
 

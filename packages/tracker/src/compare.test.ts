@@ -336,6 +336,246 @@ describe('compareOoxmlDocuments', () => {
     expect(removed.summary.tables.removed).toBe(1)
   })
 
+  it('pairs a single edited paragraph by similarity with word deltas', async () => {
+    const from = await parseDocx(
+      await createSyntheticDocx(['Alpha beta gamma.', 'Stable paragraph.']),
+    )
+    const to = await parseDocx(
+      await createSyntheticDocx(['Alpha beta delta.', 'Stable paragraph.']),
+    )
+    const comparison = compareOoxmlDocuments(from, to)
+
+    expect(comparison.paragraphs).toHaveLength(2)
+    expect(comparison.paragraphs[0]).toMatchObject({
+      kind: 'modified',
+      alignment: 'similarity',
+      fromText: 'Alpha beta gamma.',
+      toText: 'Alpha beta delta.',
+      formatChanged: false,
+    })
+    expect(comparison.paragraphs[0]?.deltas).toEqual([
+      { kind: 'unchanged', text: 'Alpha beta ' },
+      { kind: 'removed', text: 'gamma' },
+      { kind: 'added', text: 'delta' },
+      { kind: 'unchanged', text: '.' },
+    ])
+    expect(comparison.paragraphs[1]).toMatchObject({
+      kind: 'unchanged',
+      alignment: 'text',
+    })
+    expect(comparison.summary).toMatchObject({
+      totalParagraphs: 2,
+      unchanged: 1,
+      modified: 1,
+      added: 0,
+      removed: 0,
+    })
+  })
+
+  it('pairs a lone edited paragraph using the lower single-gap similarity threshold', async () => {
+    const from = await parseDocx(
+      await createSyntheticDocx(['Alpha beta gamma.']),
+    )
+    const to = await parseDocx(
+      await createSyntheticDocx(['Alpha beta delta epsilon zeta eta.']),
+    )
+    const comparison = compareOoxmlDocuments(from, to)
+
+    expect(comparison.paragraphs).toHaveLength(1)
+    expect(comparison.paragraphs[0]).toMatchObject({
+      kind: 'modified',
+      alignment: 'similarity',
+      fromText: 'Alpha beta gamma.',
+      toText: 'Alpha beta delta epsilon zeta eta.',
+    })
+    expect(comparison.summary).toMatchObject({
+      unchanged: 0,
+      modified: 1,
+      added: 0,
+      removed: 0,
+    })
+  })
+
+  it('pairs a lone same-position paragraph with weak positive token overlap', async () => {
+    const from = await parseDocx(
+      await createSyntheticDocx(['Alpha beta gamma delta.']),
+    )
+    const to = await parseDocx(
+      await createSyntheticDocx(['Alpha epsilon zeta eta.']),
+    )
+    const comparison = compareOoxmlDocuments(from, to)
+
+    expect(comparison.paragraphs).toHaveLength(1)
+    expect(comparison.paragraphs[0]).toMatchObject({
+      kind: 'modified',
+      alignment: 'similarity',
+    })
+    expect(comparison.summary).toMatchObject({
+      modified: 1,
+      added: 0,
+      removed: 0,
+    })
+  })
+
+  it('pairs two edited paragraphs in one similarity gap', async () => {
+    const from = await parseDocx(
+      await createSyntheticDocx(['Alpha beta gamma.', 'Delta epsilon zeta.']),
+    )
+    const to = await parseDocx(
+      await createSyntheticDocx(['Alpha beta delta.', 'Delta epsilon eta.']),
+    )
+    const comparison = compareOoxmlDocuments(from, to)
+
+    expect(comparison.paragraphs).toHaveLength(2)
+    expect(
+      comparison.paragraphs.map((item) => ({
+        kind: item.kind,
+        alignment: item.alignment,
+        fromText: item.fromText,
+        toText: item.toText,
+      })),
+    ).toEqual([
+      {
+        kind: 'modified',
+        alignment: 'similarity',
+        fromText: 'Alpha beta gamma.',
+        toText: 'Alpha beta delta.',
+      },
+      {
+        kind: 'modified',
+        alignment: 'similarity',
+        fromText: 'Delta epsilon zeta.',
+        toText: 'Delta epsilon eta.',
+      },
+    ])
+    expect(comparison.summary).toMatchObject({
+      unchanged: 0,
+      modified: 2,
+      added: 0,
+      removed: 0,
+    })
+  })
+
+  it('matches an edited neighbour across an insertion without crossing anchors', async () => {
+    const from = await parseDocx(
+      await createSyntheticDocx([
+        'Opening clause alpha beta.',
+        'Middle clause gamma delta.',
+        'Closing clause epsilon zeta.',
+      ]),
+    )
+    const to = await parseDocx(
+      await createSyntheticDocx([
+        'Opening clause alpha beta.',
+        'Inserted unrelated paragraph.',
+        'Middle clause gamma altered.',
+        'Closing clause epsilon zeta.',
+      ]),
+    )
+    const comparison = compareOoxmlDocuments(from, to)
+
+    expect(
+      comparison.paragraphs.map((item) => ({
+        kind: item.kind,
+        alignment: item.alignment,
+        fromText: item.fromText,
+        toText: item.toText,
+      })),
+    ).toEqual([
+      {
+        kind: 'unchanged',
+        alignment: 'text',
+        fromText: 'Opening clause alpha beta.',
+        toText: 'Opening clause alpha beta.',
+      },
+      {
+        kind: 'added',
+        alignment: 'none',
+        fromText: '',
+        toText: 'Inserted unrelated paragraph.',
+      },
+      {
+        kind: 'modified',
+        alignment: 'similarity',
+        fromText: 'Middle clause gamma delta.',
+        toText: 'Middle clause gamma altered.',
+      },
+      {
+        kind: 'unchanged',
+        alignment: 'text',
+        fromText: 'Closing clause epsilon zeta.',
+        toText: 'Closing clause epsilon zeta.',
+      },
+    ])
+    expect(comparison.summary).toMatchObject({
+      unchanged: 2,
+      added: 1,
+      removed: 0,
+      modified: 1,
+    })
+  })
+
+  it('leaves a completely rewritten paragraph removed and added', async () => {
+    const from = await parseDocx(
+      await createSyntheticDocx([
+        'Original alpha beta gamma.',
+        'Stable paragraph.',
+      ]),
+    )
+    const to = await parseDocx(
+      await createSyntheticDocx([
+        'Completely unrelated replacement text.',
+        'Stable paragraph.',
+      ]),
+    )
+    const comparison = compareOoxmlDocuments(from, to)
+
+    expect(comparison.paragraphs.some((item) => item.kind === 'modified')).toBe(
+      false,
+    )
+    expect(
+      comparison.paragraphs
+        .filter((item) => item.kind === 'added')
+        .map((item) => ({ text: item.text, alignment: item.alignment })),
+    ).toEqual([
+      { text: 'Completely unrelated replacement text.', alignment: 'none' },
+    ])
+    expect(
+      comparison.paragraphs
+        .filter((item) => item.kind === 'removed')
+        .map((item) => ({ text: item.text, alignment: item.alignment })),
+    ).toEqual([{ text: 'Original alpha beta gamma.', alignment: 'none' }])
+    expect(comparison.summary).toMatchObject({
+      unchanged: 1,
+      added: 1,
+      removed: 1,
+      modified: 0,
+    })
+  })
+
+  it('leaves equally similar candidates unmatched instead of guessing', async () => {
+    const from = await parseDocx(
+      await createSyntheticDocx(['Alpha beta.', 'Alpha gamma.']),
+    )
+    const to = await parseDocx(await createSyntheticDocx(['Alpha beta gamma.']))
+    const comparison = compareOoxmlDocuments(from, to)
+
+    expect(comparison.paragraphs.some((item) => item.kind === 'modified')).toBe(
+      false,
+    )
+    expect(
+      comparison.paragraphs.filter((item) => item.kind === 'removed'),
+    ).toHaveLength(2)
+    expect(
+      comparison.paragraphs.filter((item) => item.kind === 'added'),
+    ).toHaveLength(1)
+    expect(comparison.summary).toMatchObject({
+      added: 1,
+      removed: 2,
+      modified: 0,
+    })
+  })
+
   it('never silently matches ambiguous duplicate paragraphs', async () => {
     const from = await parseDocx(await createSyntheticDocx(['Same.', 'Same.']))
     const to = await parseDocx(await createSyntheticDocx(['Same.', 'Changed.']))
