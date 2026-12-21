@@ -318,6 +318,8 @@ export function ribbonOverflowCount(
 ) {
   const count = itemWidths.length
   if (count === 0) return 0
+  if (!(availableWidth > 0)) return count
+  if (itemWidths.some((width) => !(width > 0))) return count
   const total =
     itemWidths.reduce((sum, width) => sum + width, 0) +
     gap * Math.max(0, count - 1)

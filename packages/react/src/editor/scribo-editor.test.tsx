@@ -1,4 +1,6 @@
+import { createRequire } from 'node:module'
 import { describe, expect, it } from 'bun:test'
+import type { DocumentModelWire } from '@scribo/contracts'
 import {
   DocumentDesk,
   DocumentModelPage,
@@ -8,6 +10,52 @@ import {
   ScriboEditor,
 } from '../index'
 import { RibbonDocumentIdentity } from './editor-ribbon'
+
+const require = createRequire(
+  new URL('../../../playground/package.json', import.meta.url),
+)
+const { renderToStaticMarkup } = require('react-dom/server') as {
+  renderToStaticMarkup: (element: unknown) => string
+}
+
+const syntheticModel: DocumentModelWire = {
+  version: 1,
+  stories: [
+    {
+      partName: 'word/document.xml',
+      kind: 'document',
+      paragraphs: [
+        {
+          id: 'p1',
+          runs: [
+            {
+              id: 'r1',
+              text: 'Synthetic clause text.',
+              preservedXmlFragments: [],
+            },
+          ],
+          preservedXmlFragments: [],
+        },
+      ],
+      preservedXmlFragments: [],
+      fields: [],
+      unanchoredFieldParagraphIds: [],
+    },
+  ],
+  styles: [],
+  numbering: [],
+  relationships: [],
+  preservedXmlFragments: [],
+  changes: [],
+  comments: [],
+  trackRevisions: false,
+  markings: {
+    documentKind: null,
+    draft: false,
+    privileged: false,
+    withoutPrejudice: false,
+  },
+}
 
 function classNamesIn(node: unknown, found = new Set<string>()): Set<string> {
   if (node === null || node === undefined || typeof node === 'boolean') {
@@ -38,6 +86,15 @@ describe('Scribo editor surface', () => {
     expect(typeof DocumentDesk).toBe('function')
     expect(typeof DocumentPrintStyle).toBe('function')
     expect(typeof DocumentRuler).toBe('function')
+  })
+})
+
+describe('Scribo editor ribbon', () => {
+  it('renders the Format ribbon buttons without layout measurements', () => {
+    const html = renderToStaticMarkup(<ScriboEditor model={syntheticModel} />)
+    expect(html).toContain('aria-label="Bold"')
+    expect(html).toContain('aria-label="Italic"')
+    expect(html).not.toContain('aria-label="More commands"')
   })
 })
 

@@ -470,6 +470,54 @@
     color: var(--scribo-muted);
     font-size: 11px;
     line-height: 1.4;
+    white-space: nowrap;
+    container-type: inline-size;
+    container-name: scribo-status;
+  }
+
+  .scribo-status-bar > *,
+  [data-document-status-bar] > * {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .scribo-status-bar > .scribo-status-text,
+  [data-document-status-bar] > .scribo-status-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-align: right;
+    text-overflow: ellipsis;
+  }
+
+  @container scribo-status (max-width: 700px) {
+    .scribo-status-item--footnotes {
+      display: none;
+    }
+  }
+
+  @container scribo-status (max-width: 620px) {
+    .scribo-status-item--comments {
+      display: none;
+    }
+  }
+
+  @container scribo-status (max-width: 540px) {
+    .scribo-status-item--changes {
+      display: none;
+    }
+  }
+
+  @container scribo-status (max-width: 460px) {
+    .scribo-status-item--words {
+      display: none;
+    }
+  }
+
+  @container scribo-status (max-width: 380px) {
+    .scribo-status-item--paragraphs {
+      display: none;
+    }
   }
 
   .scribo-ribbon-group {

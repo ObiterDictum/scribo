@@ -1085,23 +1085,23 @@ function ScriboEditorSurface({
         data-document-status-bar
         aria-label="Document status"
       >
-        <span>
+        <span className="scribo-status-item scribo-status-item--pages">
           {counts.pages} {counts.pages === 1 ? 'page' : 'pages'}
         </span>
-        <span>
+        <span className="scribo-status-item scribo-status-item--paragraphs">
           {counts.paragraphs}{' '}
           {counts.paragraphs === 1 ? 'paragraph' : 'paragraphs'}
         </span>
-        <span>
+        <span className="scribo-status-item scribo-status-item--words">
           {counts.words} {counts.words === 1 ? 'word' : 'words'}
         </span>
-        <span>
+        <span className="scribo-status-item scribo-status-item--changes">
           {counts.changes} tracked {counts.changes === 1 ? 'change' : 'changes'}
         </span>
-        <span>
+        <span className="scribo-status-item scribo-status-item--comments">
           {counts.comments} {counts.comments === 1 ? 'comment' : 'comments'}
         </span>
-        <span>
+        <span className="scribo-status-item scribo-status-item--footnotes">
           {counts.footnotes} {counts.footnotes === 1 ? 'footnote' : 'footnotes'}
         </span>
         {trackChanges ? (
@@ -1111,12 +1111,19 @@ function ScriboEditorSurface({
           <span className="scribo-status-flag">Web layout</span>
         ) : null}
         {statusBarText ? (
-          <span className="ms-auto truncate" title={statusBarText}>
+          <span
+            className="scribo-status-text ms-auto truncate"
+            title={statusBarText}
+          >
             {statusBarText}
           </span>
         ) : null}
         <span
-          className={statusBarText ? 'tabular-nums' : 'ms-auto tabular-nums'}
+          className={
+            statusBarText
+              ? 'scribo-status-zoom tabular-nums'
+              : 'scribo-status-zoom ms-auto tabular-nums'
+          }
         >
           {effectiveZoom}%
         </span>
