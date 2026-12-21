@@ -6,6 +6,8 @@ import type { DocumentVersionMeta } from '@scribo/core'
 import { createSyntheticDocx } from '@scribo/ooxml'
 import type {
   DocumentBlame,
+  HistoryReceipt,
+  Milestone,
   TrackerRefusal,
   VersionComparison,
 } from '@scribo/tracker'
@@ -50,7 +52,20 @@ type HistoryPayload = {
   isValid: boolean
   issues: TrackerRefusal[]
   versions: DocumentVersionMeta[]
+  milestones: Milestone[]
 }
+
+type MilestonePayload = {
+  milestone: Milestone
+  milestones: Milestone[]
+}
+
+type ReceiptPayload = {
+  receipt: HistoryReceipt
+}
+
+type ReceiptVerifyPayload =
+  { valid: true } | { valid: false; refusal: TrackerRefusal }
 
 type RestorePayload = DocumentPayload & {
   restore: {
@@ -1055,6 +1070,263 @@ describe('Scribo playground HTTP app', () => {
     expect(invalidUpload.status).toBe(400)
     const invalidUploadBody = (await invalidUpload.json()) as ErrorPayload
     expect(invalidUploadBody.code).toBe('invalid_author')
+  })
+
+  it('records milestones, refuses conflicts and invalid input, and locks the document on a final milestone', async () => {
+    const app = createPlaygroundApp()
+    const created = await postJson<DocumentPayload>(
+      app,
+      '/api/documents/from-profile',
+      { profileId: 'numbered-clauses-defined-terms' },
+    )
+    expect(created.response.status).toBe(200)
+    const documentId = created.body.documentId
+    const v1 = created.body.version
+    const run = firstNonEmptyRun(created.body.summary)
+
+    const elena = { id: 'u-elena', name: 'Elena Vance' }
+    const added = await postJson<MilestonePayload>(
+      app,
+      `/api/documents/${documentId}/milestones`,
+      { label: 'Sent to counterparty', author: elena },
+    )
+    expect(added.response.status).toBe(200)
+    expect(added.body.milestone.versionId).toBe(v1.versionId)
+    expect(added.body.milestone.label).toBe('Sent to counterparty')
+    expect(added.body.milestone.final).toBe(false)
+    expect(added.body.milestone.authorId).toBe(elena.id)
+    expect(added.body.milestone.authorName).toBe(elena.name)
+    expect(added.body.milestone.receipt.versionId).toBe(v1.versionId)
+    expect(added.body.milestones).toHaveLength(1)
+
+    const edited = await postJson<DocumentPayload>(
+      app,
+      `/api/documents/${documentId}/edits`,
+      editBody(v1.versionId, run.id, 'Amended text before milestones'),
+    )
+    expect(edited.response.status).toBe(200)
+    const v2 = edited.body.version
+
+    const explicit = await postJson<MilestonePayload>(
+      app,
+      `/api/documents/${documentId}/milestones`,
+      {
+        versionId: v1.versionId,
+        label: 'Baseline snapshot',
+        note: 'Saved for reference',
+      },
+    )
+    expect(explicit.response.status).toBe(200)
+    expect(explicit.body.milestone.versionId).toBe(v1.versionId)
+    expect(explicit.body.milestone.note).toBe('Saved for reference')
+    expect(explicit.body.milestone.authorId).toBe('local-user')
+    expect(explicit.body.milestone.authorName).toBe('Local user')
+    expect(explicit.body.milestones).toHaveLength(2)
+
+    const conflict = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/milestones`,
+      { label: '  sent to counterparty ' },
+    )
+    expect(conflict.response.status).toBe(409)
+    expect(conflict.body.code).toBe('milestone_conflict')
+    expect(conflict.body.refusal).toMatchObject({ code: 'milestone_conflict' })
+
+    const invalidLabel = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/milestones`,
+      { label: '   ' },
+    )
+    expect(invalidLabel.response.status).toBe(400)
+    expect(invalidLabel.body.code).toBe('invalid_milestone')
+    expect(invalidLabel.body.refusal).toMatchObject({
+      code: 'invalid_milestone',
+    })
+
+    const invalidFinalTarget = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/milestones`,
+      { versionId: v1.versionId, label: 'Too early final', final: true },
+    )
+    expect(invalidFinalTarget.response.status).toBe(400)
+    expect(invalidFinalTarget.body.code).toBe('invalid_milestone')
+
+    const finalAdded = await postJson<MilestonePayload>(
+      app,
+      `/api/documents/${documentId}/milestones`,
+      { label: 'Executed copy', final: true },
+    )
+    expect(finalAdded.response.status).toBe(200)
+    expect(finalAdded.body.milestone.versionId).toBe(v2.versionId)
+    expect(finalAdded.body.milestone.final).toBe(true)
+    expect(finalAdded.body.milestones).toHaveLength(3)
+
+    const secondFinal = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/milestones`,
+      { label: 'Second final', final: true },
+    )
+    expect(secondFinal.response.status).toBe(409)
+    expect(secondFinal.body.code).toBe('document_final')
+
+    const refusedEdit = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/edits`,
+      editBody(v2.versionId, run.id, 'Must not be saved after final'),
+    )
+    expect(refusedEdit.response.status).toBe(409)
+    expect(refusedEdit.body.code).toBe('document_final')
+    expect(refusedEdit.body.refusal).toMatchObject({ code: 'document_final' })
+
+    const refusedRestore = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/restore`,
+      {
+        targetVersionId: v1.versionId,
+        expectedBaseVersionId: v2.versionId,
+        reason: 'Restore after final',
+      },
+    )
+    expect(refusedRestore.response.status).toBe(409)
+    expect(refusedRestore.body.code).toBe('document_final')
+    expect(refusedRestore.body.refusal).toMatchObject({
+      code: 'document_final',
+    })
+
+    const history = await fetchJson<HistoryPayload>(
+      app,
+      `/api/documents/${documentId}/history`,
+    )
+    expect(history.response.status).toBe(200)
+    expect(history.body.latestVersionId).toBe(v2.versionId)
+    expect(history.body.versions).toHaveLength(2)
+    expect(history.body.isValid).toBe(true)
+    expect(history.body.milestones.map((milestone) => milestone.label)).toEqual(
+      ['Sent to counterparty', 'Baseline snapshot', 'Executed copy'],
+    )
+    expect(
+      history.body.milestones.map((milestone) => milestone.versionId),
+    ).toEqual([v1.versionId, v1.versionId, v2.versionId])
+    expect(history.body.milestones[2]?.final).toBe(true)
+  })
+
+  it('issues history receipts and verifies them before and after later saves', async () => {
+    const app = createPlaygroundApp()
+    const created = await postJson<DocumentPayload>(
+      app,
+      '/api/documents/from-profile',
+      { profileId: 'numbered-clauses-defined-terms' },
+    )
+    expect(created.response.status).toBe(200)
+    const documentId = created.body.documentId
+    const v1 = created.body.version
+    const run = firstNonEmptyRun(created.body.summary)
+
+    const issued = await fetchJson<ReceiptPayload>(
+      app,
+      `/api/documents/${documentId}/receipt`,
+    )
+    expect(issued.response.status).toBe(200)
+    const receipt = issued.body.receipt
+    expect(receipt.version).toBe(1)
+    expect(receipt.documentId).toBe(documentId)
+    expect(receipt.versionId).toBe(v1.versionId)
+    expect(receipt.versionCount).toBe(1)
+    expect(receipt.contentHash).toBe(v1.contentHash)
+    expect(receipt.historyDigest).toMatch(/^[0-9a-f]{64}$/u)
+    expect(Number.isNaN(Date.parse(receipt.issuedAt))).toBe(false)
+
+    const verified = await postJson<ReceiptVerifyPayload>(
+      app,
+      `/api/documents/${documentId}/receipt/verify`,
+      { receipt },
+    )
+    expect(verified.response.status).toBe(200)
+    expect(verified.body).toEqual({ valid: true })
+
+    const edited = await postJson<DocumentPayload>(
+      app,
+      `/api/documents/${documentId}/edits`,
+      editBody(v1.versionId, run.id, 'Later version after receipt'),
+    )
+    expect(edited.response.status).toBe(200)
+    const v2 = edited.body.version
+
+    const verifiedAfterSave = await postJson<ReceiptVerifyPayload>(
+      app,
+      `/api/documents/${documentId}/receipt/verify`,
+      { receipt },
+    )
+    expect(verifiedAfterSave.response.status).toBe(200)
+    expect(verifiedAfterSave.body).toEqual({ valid: true })
+
+    const latest = await fetchJson<ReceiptPayload>(
+      app,
+      `/api/documents/${documentId}/receipt`,
+    )
+    expect(latest.response.status).toBe(200)
+    expect(latest.body.receipt.versionId).toBe(v2.versionId)
+    expect(latest.body.receipt.versionCount).toBe(2)
+    const verifiedLatest = await postJson<ReceiptVerifyPayload>(
+      app,
+      `/api/documents/${documentId}/receipt/verify`,
+      { receipt: latest.body.receipt },
+    )
+    expect(verifiedLatest.response.status).toBe(200)
+    expect(verifiedLatest.body).toEqual({ valid: true })
+
+    const earlier = await fetchJson<ReceiptPayload>(
+      app,
+      `/api/documents/${documentId}/receipt?versionId=${v1.versionId}`,
+    )
+    expect(earlier.response.status).toBe(200)
+    expect(earlier.body.receipt.versionId).toBe(v1.versionId)
+    expect(earlier.body.receipt.historyDigest).toBe(receipt.historyDigest)
+
+    const otherDocument = await postJson<DocumentPayload>(
+      app,
+      '/api/documents/from-profile',
+      { profileId: 'numbered-clauses-defined-terms' },
+    )
+    const wrongDocument = await postJson<ReceiptVerifyPayload>(
+      app,
+      `/api/documents/${otherDocument.body.documentId}/receipt/verify`,
+      { receipt },
+    )
+    expect(wrongDocument.response.status).toBe(200)
+    expect(wrongDocument.body.valid).toBe(false)
+    if (!wrongDocument.body.valid) {
+      expect(wrongDocument.body.refusal.code).toBe('document_not_found')
+    }
+
+    const malformed = await postJson<ReceiptVerifyPayload>(
+      app,
+      `/api/documents/${documentId}/receipt/verify`,
+      { receipt: { version: 1, documentId } },
+    )
+    expect(malformed.response.status).toBe(200)
+    expect(malformed.body.valid).toBe(false)
+    if (!malformed.body.valid) {
+      expect(malformed.body.refusal.code).toBe('invalid_receipt')
+    }
+
+    const missingVersion = await fetchJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/receipt?versionId=ver_missing`,
+    )
+    expect(missingVersion.response.status).toBe(404)
+    expect(missingVersion.body.code).toBe('version_not_found')
+
+    const malformedBodyResponse = await app.fetch(
+      new Request(localUrl(`/api/documents/${documentId}/receipt/verify`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{',
+      }),
+    )
+    expect(malformedBodyResponse.status).toBe(400)
+    const malformedBody = (await malformedBodyResponse.json()) as ErrorPayload
+    expect(malformedBody.code).toBe('invalid_json')
   })
 
   it('serves the playground over a live ephemeral Bun HTTP server', async () => {

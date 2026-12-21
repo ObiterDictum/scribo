@@ -28,6 +28,8 @@ import {
 } from '@scribo/react'
 import type {
   DocumentBlame,
+  HistoryReceipt,
+  Milestone,
   TrackerRefusal,
   VersionComparison,
 } from '@scribo/tracker'
@@ -77,7 +79,19 @@ type HistoryPayload = {
   readonly isValid: boolean
   readonly issues: readonly TrackerRefusal[]
   readonly versions: readonly DocumentVersionMeta[]
+  readonly milestones: readonly Milestone[]
 }
+
+type MilestonePayload = {
+  readonly milestone: Milestone
+  readonly milestones: readonly Milestone[]
+}
+
+type ReceiptPayload = { readonly receipt: HistoryReceipt }
+
+type ReceiptVerifyPayload =
+  | { readonly valid: true }
+  | { readonly valid: false; readonly refusal: TrackerRefusal }
 
 type RestorePayload = DocumentPayload & {
   readonly restore: {
@@ -406,6 +420,54 @@ function errorMessage(error: unknown) {
   return apiError.message || String(error)
 }
 
+function milestoneRefusalMessage(error: unknown) {
+  const apiError = error as ApiError
+  switch (apiError.code) {
+    case 'milestone_conflict':
+      return 'That name is already used in this document.'
+    case 'invalid_milestone':
+      return 'That milestone is not valid. Use a name of up to 120 characters.'
+    case 'document_final':
+      return 'This document is final. No further milestones can be added.'
+    case 'version_not_found':
+      return 'That version is no longer available.'
+    case 'invalid_author':
+      return 'The selected author is not valid.'
+    case 'milestones_unavailable':
+      return 'Milestones are not available for this document.'
+    default:
+      return 'The milestone could not be saved.'
+  }
+}
+
+function describeReceiptCheck(result: ReceiptVerifyPayload) {
+  if (result.valid) {
+    return { ok: true, text: 'This receipt matches the current history.' }
+  }
+  switch (result.refusal.code) {
+    case 'history_rewritten':
+      return {
+        ok: false,
+        text: 'The history has changed since this receipt was issued.',
+      }
+    case 'integrity_mismatch':
+      return {
+        ok: false,
+        text: 'A stored version no longer matches its recorded content.',
+      }
+    case 'invalid_receipt':
+      return { ok: false, text: "That doesn't look like a receipt." }
+    case 'document_not_found':
+    case 'version_not_found':
+      return {
+        ok: false,
+        text: 'This receipt is for a different document or version.',
+      }
+    default:
+      return { ok: false, text: 'This receipt could not be checked.' }
+  }
+}
+
 function PgIcon({
   size = 16,
   children,
@@ -612,6 +674,24 @@ function App() {
     null,
   )
   const [authorId, setAuthorId] = useState<string>(() => readStoredAuthorId())
+  const [milestoneVersionId, setMilestoneVersionId] = useState<string | null>(
+    null,
+  )
+  const [milestoneLabel, setMilestoneLabel] = useState('')
+  const [milestoneNote, setMilestoneNote] = useState('')
+  const [milestoneFinal, setMilestoneFinal] = useState(false)
+  const [milestoneError, setMilestoneError] = useState<string | null>(null)
+  const [milestoneSaving, setMilestoneSaving] = useState(false)
+  const [receipt, setReceipt] = useState<HistoryReceipt | null>(null)
+  const [receiptError, setReceiptError] = useState<string | null>(null)
+  const [receiptNonce, setReceiptNonce] = useState(0)
+  const [receiptCheckOpen, setReceiptCheckOpen] = useState(false)
+  const [receiptInput, setReceiptInput] = useState('')
+  const [receiptCheckResult, setReceiptCheckResult] = useState<{
+    readonly ok: boolean
+    readonly text: string
+  } | null>(null)
+  const [receiptChecking, setReceiptChecking] = useState(false)
 
   const activeDocRef = useRef<DocumentPayload | null>(null)
   const editorModelRef = useRef<DocumentModelWire | null>(null)
@@ -683,6 +763,23 @@ function App() {
   function showConflict() {
     setConflictBanner('Someone saved a newer version — reload to continue')
     setNotice(conflictNotice())
+  }
+
+  async function reloadAfterFinalRefusal() {
+    const doc = activeDocRef.current
+    if (doc) {
+      try {
+        const fresh = await api<DocumentPayload>(documentPath(doc.documentId))
+        applyDocumentResponse(fresh)
+        setHistoryNonce((value) => value + 1)
+      } catch {
+        // Keep the current document state when reloading fails.
+      }
+    }
+    setNotice({
+      kind: 'warn',
+      title: "This document is final. Changes can't be saved.",
+    })
   }
 
   async function reloadLatest() {
@@ -763,6 +860,16 @@ function App() {
     setBlameData(null)
     setBlameError(null)
     setViewedVersion(null)
+    setMilestoneVersionId(null)
+    setMilestoneLabel('')
+    setMilestoneNote('')
+    setMilestoneFinal(false)
+    setMilestoneError(null)
+    setReceipt(null)
+    setReceiptError(null)
+    setReceiptCheckOpen(false)
+    setReceiptInput('')
+    setReceiptCheckResult(null)
     void refreshDocumentsList()
   }
 
@@ -980,7 +1087,12 @@ function App() {
       })
     } catch (error) {
       const apiError = error as ApiError
-      if (apiError.status === 409 && apiError.code === 'stale_base_version') {
+      if (apiError.status === 409 && apiError.code === 'document_final') {
+        await reloadAfterFinalRefusal()
+      } else if (
+        apiError.status === 409 &&
+        apiError.code === 'stale_base_version'
+      ) {
         showConflict()
       } else {
         showError(error, 'Save failed')
@@ -1034,7 +1146,9 @@ function App() {
       })
     } catch (error) {
       const apiError = error as ApiError
-      if (apiError.status === 409) {
+      if (apiError.status === 409 && apiError.code === 'document_final') {
+        await reloadAfterFinalRefusal()
+      } else if (apiError.status === 409) {
         showConflict()
         setHistoryNonce((value) => value + 1)
         if (Object.keys(pendingRef.current).length === 0) {
@@ -1070,6 +1184,112 @@ function App() {
       setViewedVersion(data)
     } catch (error) {
       showError(error, 'Could not load version')
+    }
+  }
+
+  function openMilestoneForm(versionId: string) {
+    setSelectedVersionId(versionId)
+    setMilestoneVersionId(versionId)
+    setMilestoneLabel('')
+    setMilestoneNote('')
+    setMilestoneFinal(false)
+    setMilestoneError(null)
+  }
+
+  function closeMilestoneForm() {
+    setMilestoneVersionId(null)
+    setMilestoneError(null)
+  }
+
+  async function submitMilestone(versionId: string) {
+    const doc = activeDocRef.current
+    if (!doc || milestoneSaving) return
+    const label = milestoneLabel.trim()
+    if (label.length === 0) {
+      setMilestoneError('Enter a name for this milestone.')
+      return
+    }
+    if (milestoneFinal && hasPending) {
+      setMilestoneError(
+        'Save or undo your changes before marking this version final.',
+      )
+      return
+    }
+    setMilestoneSaving(true)
+    setMilestoneError(null)
+    try {
+      const note = milestoneNote.trim()
+      const data = await api<MilestonePayload>(
+        documentPath(doc.documentId, '/milestones'),
+        jsonOptions({
+          versionId,
+          label,
+          ...(note.length > 0 ? { note } : {}),
+          ...(milestoneFinal ? { final: true } : {}),
+          ...authorFields(),
+        }),
+      )
+      setMilestoneVersionId(null)
+      setMilestoneLabel('')
+      setMilestoneNote('')
+      setMilestoneFinal(false)
+      setHistoryData((current) =>
+        current === null
+          ? current
+          : { ...current, milestones: data.milestones },
+      )
+    } catch (error) {
+      setMilestoneError(milestoneRefusalMessage(error))
+    } finally {
+      setMilestoneSaving(false)
+    }
+  }
+
+  async function copyReceipt() {
+    if (!receipt) return
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(receipt))
+      setNotice({ kind: 'ok', title: 'Receipt copied' })
+    } catch {
+      setNotice({ kind: 'error', title: 'Could not copy receipt' })
+    }
+  }
+
+  async function checkReceipt() {
+    const doc = activeDocRef.current
+    if (!doc || receiptChecking) return
+    const trimmed = receiptInput.trim()
+    if (trimmed.length === 0) {
+      setReceiptCheckResult({
+        ok: false,
+        text: "That doesn't look like a receipt.",
+      })
+      return
+    }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(trimmed)
+    } catch {
+      setReceiptCheckResult({
+        ok: false,
+        text: "That doesn't look like a receipt.",
+      })
+      return
+    }
+    setReceiptChecking(true)
+    try {
+      const result = await api<ReceiptVerifyPayload>(
+        documentPath(doc.documentId, '/receipt/verify'),
+        jsonOptions({ receipt: parsed }),
+      )
+      setReceiptCheckResult(describeReceiptCheck(result))
+    } catch {
+      setReceiptCheckResult({
+        ok: false,
+        text: 'This receipt could not be checked.',
+      })
+    } finally {
+      setReceiptChecking(false)
     }
   }
 
@@ -1246,6 +1466,30 @@ function App() {
     }
   }, [activeDocumentId, activeHeadVersionId, historyNonce])
 
+  useEffect(() => {
+    if (!technicalOpen || !activeDocumentId || !activeHeadVersionId) {
+      setReceipt(null)
+      setReceiptError(null)
+      return
+    }
+    let cancelled = false
+    setReceiptError(null)
+    api<ReceiptPayload>(
+      `${documentPath(activeDocumentId, '/receipt')}?versionId=${encodeURIComponent(activeHeadVersionId)}`,
+    )
+      .then((data) => {
+        if (!cancelled) setReceipt(data.receipt)
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setReceipt(null)
+        setReceiptError(errorMessage(error))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [technicalOpen, activeDocumentId, activeHeadVersionId, receiptNonce])
+
   const compareActive = panelTab === 'compare' && activeDocumentId !== null
 
   useEffect(() => {
@@ -1307,7 +1551,10 @@ function App() {
   const pendingCount = Object.keys(pendingDrafts).length
   const pendingFormatCount = pendingFormatOps.length
   const hasPending = pendingCount > 0 || pendingFormatCount > 0
-  const canSave = activeDoc !== null && hasPending && !saving && !busy
+  const milestones = historyData?.milestones ?? []
+  const documentFinal = milestones.some((milestone) => milestone.final)
+  const canSave =
+    activeDoc !== null && hasPending && !saving && !busy && !documentFinal
   const statusBarText =
     busy && !saving
       ? 'Working…'
@@ -1325,19 +1572,26 @@ function App() {
     const authorPalette = createAuthorPalette(
       versions.map((version) => version.authorName),
     )
+    const formOpenVersionId = milestoneVersionId
     return (
       <>
-        <label className="pg-field">
-          <span>Note for next save</span>
-          <input
-            className="pg-input"
-            type="text"
-            value={reason}
-            maxLength={500}
-            placeholder="Optional"
-            onChange={(event) => setReason(event.target.value)}
-          />
-        </label>
+        {documentFinal ? (
+          <p className="pg-muted-line">
+            Final version · no further changes can be saved.
+          </p>
+        ) : (
+          <label className="pg-field">
+            <span>Note for next save</span>
+            <input
+              className="pg-input"
+              type="text"
+              value={reason}
+              maxLength={500}
+              placeholder="Optional"
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </label>
+        )}
         {historyError ? (
           <p className="pg-error-line" role="alert" title={historyError}>
             <span>Couldn&apos;t load history.</span>
@@ -1364,6 +1618,9 @@ function App() {
                 )
               : -1
             const detailsTitle = `Version ID: ${version.versionId}\nParent: ${version.parentVersionId ?? 'none'}\nHash: ${version.contentHash}`
+            const versionMilestones = milestones.filter(
+              (milestone) => milestone.versionId === version.versionId,
+            )
             return (
               <li
                 key={version.versionId}
@@ -1379,7 +1636,15 @@ function App() {
                   type="button"
                   className="pg-version-row"
                   aria-pressed={isSelected}
-                  onClick={() => setSelectedVersionId(version.versionId)}
+                  onClick={() => {
+                    setSelectedVersionId(version.versionId)
+                    if (
+                      milestoneVersionId !== null &&
+                      milestoneVersionId !== version.versionId
+                    ) {
+                      closeMilestoneForm()
+                    }
+                  }}
                 >
                   <span className="pg-version-row-top">
                     <span className="pg-version-name" title={detailsTitle}>
@@ -1414,6 +1679,20 @@ function App() {
                     <span className="pg-version-note">{version.reason}</span>
                   ) : null}
                 </button>
+                {versionMilestones.length > 0 ? (
+                  <ul className="pg-version-milestones">
+                    {versionMilestones.map((milestone) => (
+                      <li
+                        key={milestone.id}
+                        className="pg-milestone-line"
+                        title={milestone.note ?? undefined}
+                      >
+                        {milestone.final ? 'Final · ' : ''}
+                        {milestone.label}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
                 <div className="pg-version-row-actions">
                   <button
                     type="button"
@@ -1422,7 +1701,17 @@ function App() {
                   >
                     Preview
                   </button>
-                  {!isHead ? (
+                  {!documentFinal ? (
+                    <button
+                      type="button"
+                      className="pg-text-btn"
+                      disabled={busy}
+                      onClick={() => openMilestoneForm(version.versionId)}
+                    >
+                      Mark milestone
+                    </button>
+                  ) : null}
+                  {!isHead && !documentFinal ? (
                     <button
                       type="button"
                       className="pg-text-btn"
@@ -1454,6 +1743,83 @@ function App() {
                     Download
                   </button>
                 </div>
+                {isSelected && formOpenVersionId === version.versionId ? (
+                  <form
+                    className="pg-milestone-form"
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      void submitMilestone(version.versionId)
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        event.preventDefault()
+                        closeMilestoneForm()
+                      }
+                    }}
+                  >
+                    <label className="pg-field">
+                      <span>Label</span>
+                      <input
+                        className="pg-input"
+                        type="text"
+                        value={milestoneLabel}
+                        maxLength={120}
+                        required
+                        autoFocus
+                        onChange={(event) =>
+                          setMilestoneLabel(event.target.value)
+                        }
+                      />
+                    </label>
+                    <label className="pg-field">
+                      <span>Note</span>
+                      <input
+                        className="pg-input"
+                        type="text"
+                        value={milestoneNote}
+                        maxLength={2000}
+                        placeholder="Optional"
+                        onChange={(event) =>
+                          setMilestoneNote(event.target.value)
+                        }
+                      />
+                    </label>
+                    {isHead ? (
+                      <label className="pg-milestone-check">
+                        <input
+                          type="checkbox"
+                          checked={milestoneFinal}
+                          onChange={(event) =>
+                            setMilestoneFinal(event.target.checked)
+                          }
+                        />
+                        <span>Final version, no further changes</span>
+                      </label>
+                    ) : null}
+                    {milestoneError ? (
+                      <p className="pg-warning-line" role="alert">
+                        {milestoneError}
+                      </p>
+                    ) : null}
+                    <div className="pg-milestone-buttons">
+                      <button
+                        type="submit"
+                        className="pg-text-btn"
+                        disabled={milestoneSaving || busy}
+                      >
+                        Save milestone
+                      </button>
+                      <button
+                        type="button"
+                        className="pg-text-btn"
+                        disabled={milestoneSaving}
+                        onClick={closeMilestoneForm}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : null}
               </li>
             )
           })}
@@ -1573,6 +1939,9 @@ function App() {
       : null
     const contents = describeCounts(summary.counts)
     const parts = describeStories(summary.stories)
+    const versionMilestones = milestones.filter(
+      (milestone) => milestone.versionId === version.versionId,
+    )
     return (
       <>
         <section className="pg-info-block">
@@ -1588,6 +1957,18 @@ function App() {
           </p>
           {restoredFrom ? (
             <p className="pg-info-line">Restored from {restoredFrom}</p>
+          ) : null}
+          {versionMilestones.length > 0 ? (
+            <p className="pg-info-line">
+              {versionMilestones.length === 1 ? 'Milestone' : 'Milestones'}:{' '}
+              {versionMilestones
+                .map((milestone) =>
+                  milestone.final
+                    ? `Final · ${milestone.label}`
+                    : milestone.label,
+                )
+                .join(', ')}
+            </p>
           ) : null}
           {version.reason ? (
             <p className="pg-info-note">{version.reason}</p>
@@ -1652,6 +2033,100 @@ function App() {
                   </div>
                 ))}
               </dl>
+              <div className="pg-receipt-group">
+                <h4 className="pg-subhead">History receipt</h4>
+                {receiptError ? (
+                  <p
+                    className="pg-error-line"
+                    role="alert"
+                    title={receiptError}
+                  >
+                    <span>Couldn&apos;t load the receipt.</span>
+                    <button
+                      type="button"
+                      className="pg-text-btn"
+                      disabled={busy}
+                      onClick={() => setReceiptNonce((value) => value + 1)}
+                    >
+                      Retry
+                    </button>
+                  </p>
+                ) : receipt ? (
+                  <>
+                    <dl className="pg-info-list">
+                      <div className="pg-info-row">
+                        <dt>History digest</dt>
+                        <dd title={receipt.historyDigest}>
+                          {shortHash(receipt.historyDigest)}
+                        </dd>
+                      </div>
+                    </dl>
+                    <div className="pg-receipt-actions">
+                      <button
+                        type="button"
+                        className="pg-text-btn"
+                        onClick={() => void copyReceipt()}
+                      >
+                        Copy receipt
+                      </button>
+                      <button
+                        type="button"
+                        className="pg-text-btn"
+                        aria-expanded={receiptCheckOpen}
+                        onClick={() => {
+                          setReceiptCheckOpen((value) => !value)
+                          setReceiptCheckResult(null)
+                        }}
+                      >
+                        Check a receipt…
+                      </button>
+                    </div>
+                    {receiptCheckOpen ? (
+                      <div className="pg-receipt-check">
+                        <textarea
+                          className="pg-input pg-receipt-input"
+                          rows={3}
+                          value={receiptInput}
+                          aria-label="Receipt to check"
+                          placeholder="Paste a receipt"
+                          onChange={(event) => {
+                            setReceiptInput(event.target.value)
+                            setReceiptCheckResult(null)
+                          }}
+                        />
+                        <div className="pg-receipt-actions">
+                          <button
+                            type="button"
+                            className="pg-text-btn"
+                            disabled={
+                              receiptChecking ||
+                              busy ||
+                              receiptInput.trim().length === 0
+                            }
+                            onClick={() => void checkReceipt()}
+                          >
+                            Check
+                          </button>
+                        </div>
+                        {receiptCheckResult ? (
+                          <p
+                            className={
+                              receiptCheckResult.ok
+                                ? 'pg-footnote'
+                                : 'pg-warning-line'
+                            }
+                            role="status"
+                          >
+                            {receiptCheckResult.text}
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <p className="pg-footnote">Loading receipt…</p>
+                )}
+              </div>
               <button
                 type="button"
                 className="pg-text-btn"
@@ -1951,6 +2426,7 @@ function App() {
               onToggleSidePanel={toggleSidePanel}
               sidePanelWidth={sidePanelWidth}
               onSidePanelWidthChange={handleSidePanelWidthChange}
+              readOnly={documentFinal}
               infoOpen={sidePanelOpen && panelTab === 'info'}
               onToggleInfo={() => {
                 setSidePanelOpen(true)
