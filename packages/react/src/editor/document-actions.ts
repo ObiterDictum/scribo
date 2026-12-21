@@ -40,7 +40,10 @@ export function withCaretRefocus(step: () => void): () => void {
   }
 }
 
-export function revealParagraph(paragraphId: string): void {
+export function revealParagraph(
+  paragraphId: string,
+  options: { keepFocus?: boolean } = {},
+): void {
   if (typeof document === 'undefined') return
   requestAnimationFrame(() => {
     const region = document.querySelector<HTMLElement>(
@@ -49,6 +52,6 @@ export function revealParagraph(paragraphId: string): void {
     if (region && typeof region.scrollIntoView === 'function') {
       region.scrollIntoView({ block: 'center' })
     }
-    refocusCaret()
+    if (!options.keepFocus) refocusCaret()
   })
 }

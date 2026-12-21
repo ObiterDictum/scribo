@@ -236,7 +236,7 @@ export function buildEditMenu(
         commands: [
           {
             id: 'find',
-            label: 'Find and replace',
+            label: 'Find',
             icon: icon(MagnifyingGlass),
             shortcut: ['primary', 'F'],
             hint: find ? undefined : EDITING_HINT,

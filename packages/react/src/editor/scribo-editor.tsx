@@ -37,6 +37,7 @@ import {
   joinIntoPrevious,
   layoutDocument,
   modelPlainText,
+  modelWithPendingParagraphs,
   pageReferenceMap,
   paragraphPlainText,
   rulerContextFor,
@@ -99,14 +100,14 @@ import {
   type EditorChromeProps,
 } from './editor-commands'
 import type { DocumentFindToolbar, DocumentFormatToolbar } from './ribbon-types'
-import { EditorFindBar } from './editor-find-bar'
+import { EditorFindBar, focusFindField } from './editor-find-bar'
 import { EditorCommandPalette } from './editor-command-palette'
 import {
   EditorSelectionToolbar,
   type SelectionToolbarPosition,
 } from './editor-selection-toolbar'
 import { EditorIconButton, EditorSelect } from './editor-controls'
-import { revealParagraph } from './document-actions'
+import { refocusCaret, revealParagraph } from './document-actions'
 import { useToolbarLayout } from './toolbar-layout'
 
 type EditingKind = 'document' | 'header' | 'footer' | 'footnotes'
@@ -386,7 +387,7 @@ export function ScriboEditor({
     matchCase: false,
     wholeWord: false,
   })
-  const [findIndex, setFindIndex] = useState(0)
+  const [findIndex, setFindIndex] = useState<number | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [formattingOpen, setFormattingOpen] = useState(false)
   const [formattingAnchor, setFormattingAnchor] = useState<HTMLElement | null>(
@@ -976,46 +977,68 @@ export function ScriboEditor({
 
   const findMatches = useMemo(() => {
     if (findQuery.length === 0) return []
-    const story = documentStory(painted)
+    const story = documentStory(
+      modelWithPendingParagraphs(
+        model,
+        editorState.inserts,
+        editorState.deletedParagraphIds,
+      ),
+    )
     if (!story) return []
-    const deleted = new Set(editorState.deletedParagraphIds)
     const matches: FindMatch[] = []
     for (const paragraph of story.paragraphs) {
-      if (deleted.has(paragraph.id)) continue
-      const text = paragraphPlainText(paragraph, editorState.drafts)
+      const text = blockText(model, editorState, paragraph.id)
       matches.push(
         ...findMatchesInText(paragraph.id, text, findQuery, findOptions),
       )
     }
     return matches
-  }, [
-    painted,
-    editorState.drafts,
-    editorState.deletedParagraphIds,
-    findQuery,
-    findOptions,
-  ])
+  }, [model, editorState, findQuery, findOptions])
 
-  const currentFindIndex =
-    findMatches.length > 0 ? Math.min(findIndex, findMatches.length - 1) : 0
+  const currentMatch =
+    findIndex === null
+      ? undefined
+      : findMatches[Math.min(findIndex, findMatches.length - 1)]
+  const matchSegments = useMemo(
+    () =>
+      new Map(
+        findOpen && currentMatch
+          ? [[currentMatch.paragraphId, currentMatch] as const]
+          : [],
+      ),
+    [findOpen, currentMatch],
+  )
   const matchLabel =
     findQuery.length === 0
       ? ''
       : findMatches.length === 0
         ? 'No matches'
-        : `${String(currentFindIndex + 1)} of ${String(findMatches.length)}`
+        : currentMatch
+          ? `${String(findMatches.indexOf(currentMatch) + 1)} of ${String(findMatches.length)}`
+          : `${String(findMatches.length)} found`
 
   const goToMatch = useLatestCallback((delta: number) => {
     if (findMatches.length === 0) return
-    const current = Math.min(findIndex, findMatches.length - 1)
+    const current = findIndex ?? (delta > 0 ? -1 : findMatches.length)
     const next = (current + delta + findMatches.length) % findMatches.length
     setFindIndex(next)
     const match = findMatches[next]
-    if (!match) return
-    setSelectedParagraphId(match.paragraphId)
-    setRestoreCaret({ paragraphId: match.paragraphId, offset: match.from })
-    setSelection(null)
-    revealParagraph(match.paragraphId)
+    if (match) revealParagraph(match.paragraphId, { keepFocus: true })
+  })
+
+  const openFind = useLatestCallback(() => {
+    if (findOpen) {
+      const field = document.getElementById('document-find')
+      if (field instanceof HTMLInputElement) focusFindField(field)
+    }
+    setFindOpen(true)
+  })
+
+  const closeFind = useLatestCallback(() => {
+    setFindOpen(false)
+    if (currentMatch) moveCaret(currentMatch.paragraphId, currentMatch.to)
+    // Hand the keyboard back to the page.
+    requestAnimationFrame(refocusCaret)
   })
 
   const findToolbar: DocumentFindToolbar = {
@@ -1024,11 +1047,11 @@ export function ScriboEditor({
     options: findOptions,
     onQuery: (query) => {
       setFindQuery(query)
-      setFindIndex(0)
+      setFindIndex(null)
     },
     onToggleOption: (key) => {
       setFindOptions((current) => ({ ...current, [key]: !current[key] }))
-      setFindIndex(0)
+      setFindIndex(null)
     },
     onNext: () => goToMatch(1),
     onPrevious: () => goToMatch(-1),
@@ -1102,7 +1125,7 @@ export function ScriboEditor({
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.key === 'Escape' && findOpen) {
       event.preventDefault()
-      setFindOpen(false)
+      closeFind()
       return
     }
     if (!isPrimaryModifier(event)) return
@@ -1114,12 +1137,13 @@ export function ScriboEditor({
     }
     if (key === 'f') {
       event.preventDefault()
-      setFindOpen(true)
+      openFind()
       return
     }
     if (key === 's') {
       event.preventDefault()
-      if (onSave && canSave && !saving) onSave()
+      if (event.altKey) onDownload?.()
+      else if (onSave && canSave && !saving) onSave()
       return
     }
     if (key === 'p') {
@@ -1155,7 +1179,7 @@ export function ScriboEditor({
     toolbarLayout,
     onToolbarLayout: setToolbarLayout,
     openFormatting: openFormattingPanel,
-    openFind: () => setFindOpen(true),
+    openFind,
     openPalette: () => setPaletteOpen(true),
     openTable: () => undefined,
     openLink: () => undefined,
@@ -1273,7 +1297,7 @@ export function ScriboEditor({
       />
 
       {findOpen ? (
-        <EditorFindBar find={findToolbar} onClose={() => setFindOpen(false)} />
+        <EditorFindBar find={findToolbar} onClose={closeFind} />
       ) : null}
 
       <div className="flex min-h-0 flex-1 items-stretch overflow-hidden">
@@ -1347,6 +1371,7 @@ export function ScriboEditor({
                       pageLayout={laid}
                       selectedParagraphId={selectedParagraphId}
                       onSelectParagraph={selectParagraph}
+                      selectionSegments={matchSegments}
                       onTextSelection={handleTextSelection}
                       drafts={editorState.drafts}
                       onRunTextChange={handleRunTextChange}

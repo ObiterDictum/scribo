@@ -3,6 +3,12 @@ import { CaretDown, CaretUp, X } from '../ui/icons'
 import { EditorIconButton, EditorTextButton } from './editor-controls'
 import type { DocumentFindToolbar } from './ribbon-types'
 
+/** Takes the keyboard, so a search is never typed into the document. */
+export function focusFindField(field: HTMLInputElement | null) {
+  field?.focus()
+  field?.select()
+}
+
 export function EditorFindBar({
   find,
   onClose,
@@ -15,11 +21,18 @@ export function EditorFindBar({
     <div
       className="scribo-find-bar flex flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-1.5"
       role="search"
-      aria-label="Find and replace"
+      aria-label={canReplace ? 'Find and replace' : 'Find'}
     >
       <input
+        ref={focusFindField}
         id="document-find"
         type="text"
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+          event.preventDefault()
+          if (event.shiftKey) find.onPrevious()
+          else find.onNext()
+        }}
         value={find.query}
         onChange={(event) => find.onQuery(event.target.value)}
         placeholder="Find"
