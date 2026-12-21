@@ -94,6 +94,11 @@ export function ReturnedDraftView({
   const baseLabel = versionLabel(versions, base.versionId)
   const unchanged = base.match === 'exact'
   const closest = base.candidates[0]
+  // Candidates that tie are ordered newest first, so an older best match is real.
+  const couldUndoLaterWork =
+    base.versionId === review.latestVersionId &&
+    closest !== undefined &&
+    closest.versionId !== base.versionId
   const blocked = documentFinal
     ? 'This document is final, so this draft can’t be saved to it.'
     : base.versionId !== review.latestVersionId
@@ -139,10 +144,11 @@ export function ReturnedDraftView({
           <p className="pg-muted-line">
             More than one version fits. Check this is the one you sent.
           </p>
-        ) : closest && closest.score > base.score ? (
+        ) : couldUndoLaterWork ? (
           <p className="pg-warning-line">
-            This file is closer to {versionLabel(versions, closest.versionId)}.
-            Saving it here could undo later changes.
+            This file looks like a draft of{' '}
+            {versionLabel(versions, closest?.versionId)}. Saving it here could
+            undo later changes.
           </p>
         ) : null}
       </div>
