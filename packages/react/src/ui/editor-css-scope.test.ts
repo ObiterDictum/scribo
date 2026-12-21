@@ -53,4 +53,19 @@ describe('editor stylesheet scope', () => {
       }
     }
   })
+
+  it('styles the editor root explicitly because @scope skips the scope root', () => {
+    const scope = topLevelRules(css).find((rule) =>
+      rule.prelude.startsWith('@scope '),
+    )
+    expect(scope).toBeDefined()
+    const rootRule = topLevelRules(scope?.body ?? '').find(
+      (rule) => rule.prelude === ':scope[data-scribo-editor]',
+    )
+    expect(rootRule?.body).toContain('display: flex;')
+    expect(rootRule?.body).toContain('flex-direction: column;')
+    expect(rootRule?.body).toContain('height: 100%;')
+    expect(rootRule?.body).toContain('min-height: 0;')
+    expect(rootRule?.body).toContain('overflow: hidden;')
+  })
 })

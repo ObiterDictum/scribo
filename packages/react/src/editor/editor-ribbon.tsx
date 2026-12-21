@@ -190,22 +190,11 @@ export function EditorRibbon({
       <div className="scribo-ribbon-tabs-row flex items-center gap-2 px-3">
         {tabList}
         <div className="scribo-ribbon-actions ms-auto flex shrink-0 items-center gap-1.5">
-          {showDocumentTitle ? (
-            <span
-              className="scribo-document-title truncate"
-              title={documentTitle ?? 'Document'}
-            >
-              {documentTitle ?? 'Document'}
-            </span>
-          ) : null}
-          {versionLabel ? (
-            <span
-              className="scribo-version-pill"
-              title={`Version ${versionLabel}`}
-            >
-              {versionLabel}
-            </span>
-          ) : null}
+          <RibbonDocumentIdentity
+            documentTitle={documentTitle}
+            showDocumentTitle={showDocumentTitle}
+            versionLabel={versionLabel}
+          />
           <ToolbarDivider />
           <EditorIconButton
             label="Save"
@@ -264,6 +253,34 @@ export function EditorRibbon({
         {panel}
       </div>
     </div>
+  )
+}
+
+export function RibbonDocumentIdentity({
+  documentTitle,
+  showDocumentTitle = true,
+  versionLabel,
+}: {
+  documentTitle?: string
+  showDocumentTitle?: boolean
+  versionLabel?: string
+}) {
+  return (
+    <>
+      {showDocumentTitle ? (
+        <span
+          className="scribo-document-title truncate"
+          title={documentTitle ?? 'Document'}
+        >
+          {documentTitle ?? 'Document'}
+        </span>
+      ) : null}
+      {versionLabel ? (
+        <span className="scribo-version-pill" title={`Version ${versionLabel}`}>
+          {versionLabel}
+        </span>
+      ) : null}
+    </>
   )
 }
 
