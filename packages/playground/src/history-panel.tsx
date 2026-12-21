@@ -1,9 +1,8 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 
 import type { TrackerRefusal } from '@scribo/contracts'
 import type {
   AttributedChange,
-  BlameChangeSource,
   DocumentBlame,
   ParagraphComparison,
   ParagraphBlame,
@@ -22,6 +21,12 @@ export function formatTimestamp(value: string) {
     hour: '2-digit',
     minute: '2-digit',
   })
+}
+
+export function formatShortDate(value: string) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 }
 
 export function relativeTime(value: string) {
@@ -43,111 +48,152 @@ export function relativeTime(value: string) {
   return formatter.format(Math.round(diffSeconds / 31_536_000), 'year')
 }
 
-export function authorColor(name: string | null | undefined) {
-  const label = name && name.trim().length > 0 ? name : 'Unattributed'
+type AuthorColorStyle = {
+  readonly ink: string
+  readonly surface: string
+}
+
+/* Muted palette chosen to sit calmly on the warm neutral Scribo surfaces. */
+const AUTHOR_PALETTE: readonly AuthorColorStyle[] = [
+  { ink: '#4f6d8a', surface: 'rgba(79, 109, 138, 0.12)' }, // slate blue
+  { ink: '#5f7d5a', surface: 'rgba(95, 125, 90, 0.12)' }, // sage
+  { ink: '#a0624a', surface: 'rgba(160, 98, 74, 0.12)' }, // terracotta
+  { ink: '#7a5878', surface: 'rgba(122, 88, 120, 0.12)' }, // plum
+  { ink: '#9a7a3a', surface: 'rgba(154, 122, 58, 0.12)' }, // ochre
+  { ink: '#3f7b7d', surface: 'rgba(63, 123, 125, 0.12)' }, // teal
+]
+
+const FIXED_AUTHOR_INDEX: Readonly<Record<string, number>> = {
+  'Elena Vance': 0,
+  'Marcus Reid': 2,
+  'A. Smith': 3,
+  'Priya Nair': 5,
+  'Local user': 1,
+}
+
+function normaliseAuthorName(name: string | null | undefined) {
+  if (!name) return null
+  const trimmed = name.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
+function nameHash(label: string) {
   let hash = 0
   for (let index = 0; index < label.length; index += 1) {
     hash = (hash * 31 + label.charCodeAt(index)) | 0
   }
-  return `hsl(${String(Math.abs(hash) % 360)} 55% 42%)`
+  return Math.abs(hash)
 }
 
-function versionLabelInBlame(blame: DocumentBlame, versionId: string | null) {
+export type AuthorPalette = {
+  readonly ink: (name: string | null | undefined) => string
+  readonly surface: (name: string | null | undefined) => string
+}
+
+/*
+ * Known personas keep fixed colours; everyone else is assigned the next
+ * palette slot in first-appearance order so a document's colours stay stable.
+ */
+export function createAuthorPalette(
+  names: readonly (string | null | undefined)[],
+): AuthorPalette {
+  const assigned = new Map<string, number>()
+  const used = new Set<number>()
+  let cursor = 0
+
+  for (const raw of names) {
+    const name = normaliseAuthorName(raw)
+    if (!name || assigned.has(name)) continue
+    const fixed = FIXED_AUTHOR_INDEX[name]
+    if (fixed !== undefined) {
+      assigned.set(name, fixed)
+      used.add(fixed)
+      continue
+    }
+    while (cursor < AUTHOR_PALETTE.length && used.has(cursor)) cursor += 1
+    const index =
+      cursor < AUTHOR_PALETTE.length
+        ? cursor
+        : assigned.size % AUTHOR_PALETTE.length
+    assigned.set(name, index)
+    if (index < AUTHOR_PALETTE.length) used.add(index)
+  }
+
+  function entry(name: string | null | undefined) {
+    const key = normaliseAuthorName(name)
+    if (!key) return null
+    const fixed = FIXED_AUTHOR_INDEX[key]
+    const index =
+      assigned.get(key) ?? fixed ?? nameHash(key) % AUTHOR_PALETTE.length
+    return AUTHOR_PALETTE[index] ?? AUTHOR_PALETTE[0] ?? null
+  }
+
+  return {
+    ink(name) {
+      return entry(name)?.ink ?? 'var(--scribo-line-strong)'
+    },
+    surface(name) {
+      return entry(name)?.surface ?? 'rgba(120, 115, 106, 0.12)'
+    },
+  }
+}
+
+export function authorColor(name: string | null | undefined) {
+  const key = normaliseAuthorName(name)
+  if (!key) return 'var(--scribo-line-strong)'
+  const fixed = FIXED_AUTHOR_INDEX[key]
+  const index = fixed ?? nameHash(key) % AUTHOR_PALETTE.length
+  return (AUTHOR_PALETTE[index] ?? AUTHOR_PALETTE[0])?.ink ?? '#4f6d8a'
+}
+
+export function versionLabel(
+  versions: readonly { readonly versionId: string }[],
+  versionId: string | null | undefined,
+) {
   if (!versionId) return '—'
-  const index = blame.versions.findIndex(
-    (version) => version.versionId === versionId,
-  )
-  return index >= 0 ? `v${String(index + 1)}` : versionId
+  const index = versions.findIndex((version) => version.versionId === versionId)
+  return index >= 0 ? `Version ${String(index + 1)}` : 'Version'
 }
 
 function changeKindLabel(kind: AttributedChange['kind']) {
   switch (kind) {
     case 'insert':
-      return 'Insert'
+      return 'Inserted'
     case 'delete':
-      return 'Delete'
+      return 'Deleted'
     case 'move':
-      return 'Move'
+      return 'Moved'
     case 'property':
-      return 'Formatting'
+      return 'Formatted'
     default:
-      return String(kind)
+      return 'Changed'
   }
 }
 
-function changeSourceLabel(source: BlameChangeSource | null) {
-  switch (source) {
-    case 'initial_version':
-      return 'initial version'
-    case 'version_save':
-      return 'version save'
-    case 'tracked_change':
-      return 'tracked change'
-    case 'restored_version':
-      return 'restored version'
+function plainRefusal(
+  refusal: TrackerRefusal | undefined,
+  fallback = 'No author could be determined for this paragraph.',
+) {
+  if (!refusal) return fallback
+  switch (refusal.code) {
+    case 'unresolvable_identity':
+      return 'This paragraph changed in a way that cannot be traced to one author.'
+    case 'ambiguous_identity':
+      return 'This paragraph matches more than one earlier version, so its author is unclear.'
+    case 'missing_property_snapshot':
+      return 'Formatting changed without enough history to identify the author.'
+    case 'anchor_mismatch':
+      return 'The paragraph anchor no longer matches the original text.'
+    case 'unsupported_construct':
+      return 'This paragraph uses a structure authorship tracking does not support.'
     default:
-      return 'no source'
+      return refusal.message
   }
 }
 
-export function ChainIntegrityBadge({
-  isValid,
-  issues,
-}: {
-  readonly isValid: boolean
-  readonly issues: readonly TrackerRefusal[]
-}) {
-  if (isValid) {
-    return (
-      <span className="pg-chip pg-chip--ok" title="Version chain verified">
-        Verified ✓
-      </span>
-    )
-  }
-  return (
-    <span
-      className="pg-chip pg-chip--danger"
-      title="The version chain has integrity issues"
-    >
-      Issues: {issues.length}
-    </span>
-  )
-}
-
-export function RefusalList({
-  refusals,
-  title = 'Refusals',
-}: {
-  readonly refusals: readonly TrackerRefusal[]
-  readonly title?: string
-}) {
-  if (refusals.length === 0) return null
-  return (
-    <div className="pg-refusals" role="alert">
-      <h4 className="pg-section-title">
-        {title} ({refusals.length})
-      </h4>
-      <ul className="pg-warning-list">
-        {refusals.map((refusal, index) => (
-          <li
-            key={`${refusal.code}-${refusal.versionId ?? ''}-${refusal.paragraphId ?? ''}-${String(index)}`}
-          >
-            <strong>{refusal.code}</strong> — {refusal.message}
-            {refusal.partName || refusal.paragraphId ? (
-              <span className="pg-refusal-loc">
-                {' '}
-                (
-                {[refusal.partName, refusal.paragraphId]
-                  .filter((part): part is string => Boolean(part))
-                  .join(' · ')}
-                )
-              </span>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
+function refusalTooltip(refusal: TrackerRefusal | undefined) {
+  const explanation = plainRefusal(refusal)
+  return refusal ? `${explanation} (${refusal.code})` : explanation
 }
 
 function Redline({ deltas }: { readonly deltas: readonly TextDeltaSegment[] }) {
@@ -181,344 +227,219 @@ function paragraphKey(paragraph: ParagraphComparison, index: number) {
   return `${paragraph.storyPartName}::${paragraph.paragraphId}::${String(index)}`
 }
 
-function CompareParagraph({
-  paragraph,
-}: {
-  readonly paragraph: ParagraphComparison
-}) {
-  return (
-    <li className="pg-compare-paragraph">
-      <div className="pg-compare-paragraph-head">
-        <span className={`pg-kind-chip pg-kind-chip--${paragraph.kind}`}>
-          {paragraph.kind}
-        </span>
-        <span className="pg-compare-part">{paragraph.storyPartName}</span>
-      </div>
-      <Redline deltas={paragraph.deltas} />
-      {paragraph.formatChanged &&
-      paragraph.kind === 'reformatted' &&
-      paragraph.deltas.length > 0 ? (
-        <span className="pg-compare-note">Formatting changed</span>
-      ) : null}
-    </li>
-  )
+function compareSummarySentence(comparison: VersionComparison) {
+  if (comparison.equal) return 'No differences'
+  const { summary } = comparison
+  const parts: string[] = []
+  if (summary.modified > 0) parts.push(`${String(summary.modified)} changed`)
+  if (summary.added > 0) parts.push(`${String(summary.added)} added`)
+  if (summary.removed > 0) parts.push(`${String(summary.removed)} removed`)
+  if (summary.reformatted > 0)
+    parts.push(`${String(summary.reformatted)} reformatted`)
+  const tableChanges =
+    summary.tables.added + summary.tables.removed + summary.tables.modified
+  if (tableChanges > 0) {
+    parts.push(
+      `${String(tableChanges)} table${tableChanges === 1 ? '' : 's'} changed`,
+    )
+  }
+  return parts.length > 0 ? parts.join(', ') : 'No differences'
 }
 
-function TrackedChangeRow({ change }: { readonly change: AttributedChange }) {
-  return (
-    <li className="pg-tracked-row">
-      <div className="pg-tracked-head">
-        <span className={`pg-kind-chip pg-kind-chip--${change.kind}`}>
-          {changeKindLabel(change.kind)}
-        </span>
-        <span className="pg-tracked-author">
-          {change.author ?? 'Unknown author'}
-        </span>
-        <span className="pg-tracked-date">
-          {change.date ? formatTimestamp(change.date) : 'no date'}
-        </span>
-      </div>
-      <p className="pg-tracked-text">
-        {change.text.length > 0 ? change.text : '(empty text)'}
-      </p>
-      <div className="pg-tracked-meta">
-        <span
-          className={
-            change.introducedInTarget ? 'pg-tag is-new' : 'pg-tag is-source'
-          }
-        >
-          {change.introducedInTarget
-            ? 'Introduced in target'
-            : 'Present in source'}
-        </span>
-        {change.removedFromTarget ? (
-          <span className="pg-tag is-removed">Removed from target</span>
-        ) : null}
-        {change.undecidable ? (
-          <span className="pg-tag is-warn">
-            Undecidable: {change.undecidable}
-          </span>
-        ) : null}
-        <span className="pg-tracked-loc">{change.storyPartName}</span>
-      </div>
-    </li>
-  )
+function trackedChangeTooltip(change: AttributedChange) {
+  const parts = [change.storyPartName]
+  if (change.introducedInTarget) parts.push('Introduced in target')
+  else parts.push('Present in source')
+  if (change.removedFromTarget) parts.push('Removed from target')
+  if (change.undecidable) parts.push(`Undecidable: ${change.undecidable}`)
+  return parts.join(' · ')
 }
 
 export function SemanticCompareView({
   comparison,
-  fromLabel,
-  toLabel,
   packageNote,
 }: {
   readonly comparison: VersionComparison
-  readonly fromLabel: string
-  readonly toLabel: string
   readonly packageNote: string | null
 }) {
-  const summary = comparison.summary
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const changedParagraphs = comparison.paragraphs.filter(
     (paragraph) => paragraph.kind !== 'unchanged',
   )
   const changedTables = comparison.tables.filter(
     (table) => table.kind !== 'unchanged',
   )
-  const tableChanges =
-    summary.tables.added + summary.tables.removed + summary.tables.modified
+  const hasDetails =
+    Boolean(packageNote) || comparison.nonStoryChanges.length > 0
 
   return (
     <>
-      <div
-        className={
-          comparison.equal
-            ? 'pg-compare-banner is-equal'
-            : 'pg-compare-banner is-different'
-        }
-      >
-        <strong>
-          {comparison.equal ? 'Versions are identical' : 'Versions differ'}
-        </strong>
-        <span>
-          {fromLabel} → {toLabel}
-          {comparison.equal
-            ? ' · no semantic changes'
-            : ` · ${String(changedParagraphs.length)} paragraph${changedParagraphs.length === 1 ? '' : 's'} changed`}
-        </span>
-      </div>
-      <RefusalList refusals={comparison.refusals} title="Compare refusals" />
-      {comparison.nonStoryChanges.length > 0 ? (
-        <div className="pg-note-box" role="status">
-          <strong>Non-story parts changed:</strong>{' '}
-          {comparison.nonStoryChanges.join(', ')}
-        </div>
-      ) : null}
-      <div className="pg-chip-row" aria-label="Comparison summary">
-        <span className="pg-chip pg-chip--modified">
-          Modified ¶ {summary.modified}
-        </span>
-        <span className="pg-chip pg-chip--added">Added ¶ {summary.added}</span>
-        <span className="pg-chip pg-chip--removed">
-          Removed ¶ {summary.removed}
-        </span>
-        <span className="pg-chip pg-chip--reformatted">
-          Reformatted ¶ {summary.reformatted}
-        </span>
-        <span
-          className={tableChanges > 0 ? 'pg-chip pg-chip--modified' : 'pg-chip'}
+      <p className="pg-compare-summary">{compareSummarySentence(comparison)}</p>
+      {comparison.refusals.length > 0 ? (
+        <p
+          className="pg-warning-line"
+          role="alert"
+          title={comparison.refusals
+            .map((refusal) => `${refusal.code}: ${refusal.message}`)
+            .join('\n')}
         >
-          Tables {summary.tables.total}
-          {tableChanges > 0
-            ? ` · +${String(summary.tables.added)} −${String(summary.tables.removed)} ~${String(summary.tables.modified)}`
-            : ' unchanged'}
-        </span>
-        <span className="pg-chip">
-          Tracked changes {summary.trackedChanges}
-        </span>
-      </div>
+          {String(comparison.refusals.length)}{' '}
+          {comparison.refusals.length === 1 ? 'part' : 'parts'} could not be
+          compared.
+        </p>
+      ) : null}
       {changedParagraphs.length > 0 ? (
-        <div className="pg-compare-section">
-          <h4 className="pg-section-title">
-            Changed paragraphs ({changedParagraphs.length})
-          </h4>
-          <ul className="pg-compare-paragraphs">
-            {changedParagraphs.map((paragraph, index) => (
-              <CompareParagraph
-                key={paragraphKey(paragraph, index)}
-                paragraph={paragraph}
-              />
-            ))}
-          </ul>
-        </div>
-      ) : (
-        <p className="pg-hint">No paragraph changes between these versions.</p>
-      )}
+        <ul className="pg-diff-paragraphs">
+          {changedParagraphs.map((paragraph, index) => (
+            <li
+              key={paragraphKey(paragraph, index)}
+              className={`pg-diff-paragraph is-${paragraph.kind}`}
+              title={paragraph.storyPartName}
+            >
+              <Redline deltas={paragraph.deltas} />
+              {paragraph.formatChanged &&
+              paragraph.kind === 'reformatted' &&
+              paragraph.deltas.length > 0 ? (
+                <span className="pg-diff-note">Formatting changed</span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {changedTables.length > 0 ? (
-        <div className="pg-compare-section">
-          <h4 className="pg-section-title">
-            Changed tables ({changedTables.length})
-          </h4>
-          <ul className="pg-diff-list">
+        <div className="pg-section">
+          <h4 className="pg-subhead">Tables</h4>
+          <ul className="pg-plain-list">
             {changedTables.map((table, index) => (
               <li
                 key={`${table.storyPartName}-${String(table.fromTableIndex ?? 'x')}-${String(table.toTableIndex ?? 'x')}-${String(index)}`}
+                title={table.storyPartName}
               >
-                <strong>{table.kind}</strong> · {table.storyPartName} ·{' '}
-                {table.fromRowCount}→{table.toRowCount} rows ·{' '}
-                {table.fromCellCount}→{table.toCellCount} cells
+                {table.kind === 'added'
+                  ? 'Added'
+                  : table.kind === 'removed'
+                    ? 'Removed'
+                    : 'Changed'}{' '}
+                · {String(table.fromRowCount)}→{String(table.toRowCount)} rows ·{' '}
+                {String(table.fromCellCount)}→{String(table.toCellCount)} cells
               </li>
             ))}
           </ul>
         </div>
       ) : null}
       {comparison.attributedChanges.length > 0 ? (
-        <div className="pg-compare-section">
-          <h4 className="pg-section-title">
-            Tracked changes ({comparison.attributedChanges.length})
-          </h4>
+        <div className="pg-section">
+          <h4 className="pg-subhead">Tracked changes</h4>
           <ul className="pg-tracked-list">
             {comparison.attributedChanges.map((change, index) => (
-              <TrackedChangeRow
+              <li
                 key={`${change.id}-${String(index)}`}
-                change={change}
-              />
+                className="pg-tracked-item"
+                title={trackedChangeTooltip(change)}
+              >
+                <div className="pg-tracked-meta">
+                  {changeKindLabel(change.kind)} by{' '}
+                  {change.author ?? 'Unknown author'}
+                  {change.date ? ` · ${formatShortDate(change.date)}` : ''}
+                </div>
+                <p className="pg-tracked-text">
+                  {change.text.length > 0 ? change.text : '(empty text)'}
+                </p>
+              </li>
             ))}
           </ul>
         </div>
-      ) : (
-        <p className="pg-hint">No tracked changes in either version.</p>
-      )}
-      {packageNote ? <p className="pg-package-note">{packageNote}</p> : null}
+      ) : null}
+      {hasDetails ? (
+        <div className="pg-details">
+          <button
+            type="button"
+            className="pg-disclosure"
+            aria-expanded={detailsOpen}
+            aria-controls="pg-compare-details"
+            onClick={() => setDetailsOpen((value) => !value)}
+          >
+            Details
+          </button>
+          {detailsOpen ? (
+            <div id="pg-compare-details" className="pg-details-body">
+              {packageNote ? <p>{packageNote}</p> : null}
+              {comparison.nonStoryChanges.length > 0 ? (
+                <p>
+                  Non-story parts changed:{' '}
+                  {comparison.nonStoryChanges.join(', ')}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </>
   )
 }
 
-function blameAuthorKey(entry: ParagraphBlame | SentenceBlame) {
-  if (!entry.resolved) return 'Unattributed'
-  return entry.authorName ?? entry.author ?? 'Unattributed'
-}
-
-function SentenceRow({
-  sentence,
-  blame,
-}: {
-  readonly sentence: SentenceBlame
-  readonly blame: DocumentBlame
-}) {
-  const authorKey = blameAuthorKey(sentence)
-  const attribution = sentence.attribution
+function blameAuthor(entry: ParagraphBlame | SentenceBlame) {
+  if (!entry.resolved) return null
   return (
-    <li
-      className="pg-sentence"
-      style={{
-        borderLeftColor: authorColor(sentence.resolved ? authorKey : null),
-      }}
-    >
-      <div className="pg-sentence-meta">
-        <span
-          className={
-            sentence.resolved
-              ? 'pg-blame-author'
-              : 'pg-blame-author pg-blame-unattributed'
-          }
-          title={attribution?.reason ?? undefined}
-        >
-          {sentence.resolved ? authorKey : 'Unattributed'}
-        </span>
-        <span className="pg-blame-version">
-          {versionLabelInBlame(blame, sentence.versionId)}
-        </span>
-        {sentence.date ? (
-          <span className="pg-blame-date" title={sentence.date}>
-            {relativeTime(sentence.date)}
-          </span>
-        ) : null}
-        <span className="pg-blame-source">
-          {changeSourceLabel(sentence.changeSource)}
-        </span>
-      </div>
-      {!sentence.resolved && sentence.refusal ? (
-        <p className="pg-blame-refusal">
-          {sentence.refusal.code}: {sentence.refusal.message}
-        </p>
-      ) : null}
-      <p className="pg-sentence-text">{sentence.text}</p>
-    </li>
+    normaliseAuthorName(entry.authorName) ?? normaliseAuthorName(entry.author)
   )
 }
 
-function ParagraphBlameCard({
-  paragraph,
-  blame,
-  expanded,
-  onToggle,
-}: {
-  readonly paragraph: ParagraphBlame
-  readonly blame: DocumentBlame
-  readonly expanded: boolean
-  readonly onToggle: () => void
-}) {
-  const authorKey = blameAuthorKey(paragraph)
-  const attribution = paragraph.attribution
-  const sentencesId = `pg-sentences-${paragraph.storyPartName}-${paragraph.paragraphId}`
-  return (
-    <li
-      className={
-        paragraph.resolved
-          ? 'pg-blame-card'
-          : 'pg-blame-card pg-blame-card--unresolved'
-      }
-      style={{
-        borderLeftColor: paragraph.resolved
-          ? authorColor(authorKey)
-          : 'var(--scribo-subtle)',
-      }}
-    >
-      <div className="pg-blame-head">
+function sentenceTooltip(sentence: SentenceBlame, blame: DocumentBlame) {
+  const name = blameAuthor(sentence)
+  const when = [
+    versionLabel(blame.versions, sentence.versionId),
+    sentence.date ? relativeTime(sentence.date) : null,
+  ]
+    .filter((part): part is string => Boolean(part))
+    .join(' · ')
+  const reason = sentence.resolved
+    ? sentence.attribution?.reason
+    : refusalTooltip(sentence.refusal)
+  return [name ?? 'Author unknown', when, reason]
+    .filter((part): part is string => Boolean(part))
+    .join('\n')
+}
+
+function renderSentenceText(
+  paragraph: ParagraphBlame,
+  blame: DocumentBlame,
+  palette: AuthorPalette,
+  active: boolean,
+) {
+  const text = paragraph.text
+  const nodes: ReactNode[] = []
+  let cursor = 0
+  paragraph.sentences.forEach((sentence, index) => {
+    const start = Math.min(Math.max(sentence.startOffset, cursor), text.length)
+    const end = Math.min(Math.max(sentence.endOffset, start), text.length)
+    if (start > cursor) nodes.push(text.slice(cursor, start))
+    const segment = text.slice(start, end)
+    if (segment.length > 0) {
+      const name = blameAuthor(sentence)
+      nodes.push(
         <span
-          className={
-            paragraph.resolved
-              ? 'pg-blame-author'
-              : 'pg-blame-author pg-blame-unattributed'
+          key={`${paragraph.paragraphId}-${String(index)}`}
+          className={active ? 'pg-sentence-span is-active' : 'pg-sentence-span'}
+          style={
+            active
+              ? {
+                  backgroundColor: name
+                    ? palette.surface(name)
+                    : 'rgba(120, 115, 106, 0.12)',
+                }
+              : undefined
           }
-          title={attribution?.reason ?? undefined}
+          title={sentenceTooltip(sentence, blame)}
         >
-          {paragraph.resolved ? authorKey : 'Unattributed'}
-        </span>
-        <span className="pg-blame-version">
-          {versionLabelInBlame(blame, paragraph.versionId)}
-        </span>
-        {paragraph.date ? (
-          <span className="pg-blame-date" title={paragraph.date}>
-            {relativeTime(paragraph.date)}
-          </span>
-        ) : null}
-        <span className="pg-blame-source">
-          {changeSourceLabel(paragraph.changeSource)}
-        </span>
-      </div>
-      {attribution?.reason ? (
-        <p className="pg-blame-reason" title={attribution.reason}>
-          {attribution.reason}
-        </p>
-      ) : null}
-      {!paragraph.resolved ? (
-        <p className="pg-blame-refusal">
-          {paragraph.refusal
-            ? `${paragraph.refusal.code}: ${paragraph.refusal.message}`
-            : 'No attribution could be resolved for this paragraph.'}
-        </p>
-      ) : null}
-      <p className="pg-blame-text">
-        {paragraph.text.length > 0 ? paragraph.text : '(empty paragraph)'}
-      </p>
-      {paragraph.sentences.length > 0 ? (
-        <div className="pg-blame-actions">
-          <button
-            type="button"
-            className="pg-small-btn"
-            aria-expanded={expanded}
-            aria-controls={sentencesId}
-            onClick={onToggle}
-          >
-            {expanded
-              ? 'Hide sentences'
-              : `Sentences (${String(paragraph.sentences.length)})`}
-          </button>
-        </div>
-      ) : null}
-      {expanded ? (
-        <ul id={sentencesId} className="pg-sentence-list">
-          {paragraph.sentences.map((sentence) => (
-            <SentenceRow
-              key={`${sentence.paragraphId}-${String(sentence.sentenceIndex)}`}
-              sentence={sentence}
-              blame={blame}
-            />
-          ))}
-        </ul>
-      ) : null}
-    </li>
-  )
+          {segment}
+        </span>,
+      )
+    }
+    cursor = end
+  })
+  if (cursor < text.length) nodes.push(text.slice(cursor))
+  return nodes
 }
 
 export function AuthorshipView({
@@ -534,87 +455,199 @@ export function AuthorshipView({
   readonly busy: boolean
   readonly onRetry: () => void
 }) {
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
-
-  function toggle(key: string) {
-    setExpanded((previous) => {
-      const next = new Set(previous)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  }
+  const [hovered, setHovered] = useState<string | null>(null)
+  const [pinned, setPinned] = useState<string | null>(null)
 
   if (error) {
     return (
-      <div className="pg-error-box" role="alert">
-        <strong>Could not load authorship</strong>
-        <span>{error}</span>
+      <p className="pg-error-line" role="alert" title={error}>
+        <span>Couldn&apos;t load authorship.</span>
         <button
           type="button"
-          className="pg-small-btn"
+          className="pg-text-btn"
           disabled={busy}
           onClick={onRetry}
         >
           Retry
         </button>
-      </div>
+      </p>
     )
   }
 
   if (loading && !blame) {
-    return <p className="pg-hint">Loading attribution…</p>
+    return <p className="pg-footnote">Loading attribution…</p>
   }
 
   if (!blame) {
-    return <p className="pg-hint">No attribution available yet.</p>
+    return <p className="pg-footnote">No attribution available yet.</p>
   }
 
-  const counts = new Map<string, number>()
+  const palette = createAuthorPalette(
+    blame.paragraphs.map((paragraph) => blameAuthor(paragraph)),
+  )
+  const counts = new Map<
+    string,
+    { readonly name: string | null; count: number }
+  >()
   for (const paragraph of blame.paragraphs) {
-    const key = blameAuthorKey(paragraph)
-    counts.set(key, (counts.get(key) ?? 0) + 1)
+    const name = blameAuthor(paragraph)
+    const key = name ?? 'Unknown author'
+    const current = counts.get(key)
+    if (current) current.count += 1
+    else counts.set(key, { name, count: 1 })
   }
   const legend = [...counts.entries()].sort(
-    (left, right) => right[1] - left[1] || left[0].localeCompare(right[0]),
+    (left, right) =>
+      right[1].count - left[1].count ||
+      (left[1].name ?? '').localeCompare(right[1].name ?? ''),
   )
+  const unresolvedCount = blame.paragraphs.filter(
+    (paragraph) => !paragraph.resolved,
+  ).length
 
   return (
     <>
-      {loading ? <p className="pg-hint">Refreshing attribution…</p> : null}
-      <RefusalList refusals={blame.refusals} title="Attribution refusals" />
+      {loading ? <p className="pg-footnote">Refreshing…</p> : null}
+      {unresolvedCount > 0 ? (
+        <p className="pg-muted-line">
+          {String(unresolvedCount)} paragraph
+          {unresolvedCount === 1 ? '' : 's'} could not be attributed
+        </p>
+      ) : null}
       {legend.length > 0 ? (
         <div
           className="pg-author-legend"
           aria-label="Authors and paragraph counts"
         >
-          {legend.map(([author, count]) => (
-            <span key={author} className="pg-legend-item">
+          {legend.map(([key, entry]) => (
+            <span key={key} className="pg-legend-item">
               <span
                 className="pg-legend-dot"
                 aria-hidden="true"
-                style={{ background: authorColor(author) }}
+                style={{
+                  background: entry.name
+                    ? palette.ink(entry.name)
+                    : 'var(--scribo-line-strong)',
+                }}
               />
-              <span className="pg-legend-name">{author}</span>
-              <span className="pg-legend-count">{count}</span>
+              <span>{entry.name ?? 'Author unknown'}</span>
+              <span className="pg-legend-count">{entry.count}</span>
             </span>
           ))}
         </div>
       ) : null}
       {blame.paragraphs.length === 0 ? (
-        <p className="pg-hint">This version has no paragraphs to attribute.</p>
+        <p className="pg-footnote">
+          This version has no paragraphs to attribute.
+        </p>
       ) : (
         <ul className="pg-blame-list">
-          {blame.paragraphs.map((paragraph) => {
+          {blame.paragraphs.map((paragraph, index) => {
+            const name = blameAuthor(paragraph)
             const key = `${paragraph.storyPartName}::${paragraph.paragraphId}`
+            const previous = index > 0 ? blame.paragraphs[index - 1] : undefined
+            const showMeta =
+              !previous ||
+              blameAuthor(previous) !== name ||
+              previous.versionId !== paragraph.versionId ||
+              previous.resolved !== paragraph.resolved
+            const hasSentences =
+              paragraph.sentences.length > 1 && paragraph.text.length > 0
+            const active = hovered === key || pinned === key
+            const paragraphTitle =
+              name !== null
+                ? (paragraph.attribution?.reason ?? undefined)
+                : refusalTooltip(paragraph.refusal)
+            const paragraphClass = [
+              'pg-blame-paragraph',
+              name === null ? 'is-unresolved' : '',
+              hasSentences ? 'is-expandable' : '',
+              hasSentences && active ? 'is-sentence-active' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')
+
             return (
-              <ParagraphBlameCard
-                key={key}
-                paragraph={paragraph}
-                blame={blame}
-                expanded={expanded.has(key)}
-                onToggle={() => toggle(key)}
-              />
+              <li key={key} className="pg-blame-item">
+                {showMeta ? (
+                  <div
+                    className="pg-blame-meta"
+                    title={
+                      name !== null
+                        ? (paragraph.attribution?.reason ?? undefined)
+                        : refusalTooltip(paragraph.refusal)
+                    }
+                  >
+                    <span
+                      className={
+                        name !== null
+                          ? 'pg-blame-author'
+                          : 'pg-blame-author is-unknown'
+                      }
+                    >
+                      {name ?? 'Author unknown'}
+                    </span>
+                    <span
+                      className="pg-blame-when"
+                      title={paragraph.date ?? undefined}
+                    >
+                      {versionLabel(blame.versions, paragraph.versionId)}
+                      {paragraph.date
+                        ? ` · ${relativeTime(paragraph.date)}`
+                        : ''}
+                    </span>
+                  </div>
+                ) : null}
+                <p
+                  className={paragraphClass}
+                  style={
+                    name !== null
+                      ? { borderLeftColor: palette.ink(name) }
+                      : undefined
+                  }
+                  title={
+                    hasSentences || name !== null ? undefined : paragraphTitle
+                  }
+                  tabIndex={hasSentences ? 0 : undefined}
+                  onMouseEnter={
+                    hasSentences ? () => setHovered(key) : undefined
+                  }
+                  onMouseLeave={
+                    hasSentences
+                      ? () =>
+                          setHovered((value) => (value === key ? null : value))
+                      : undefined
+                  }
+                  onFocus={hasSentences ? () => setHovered(key) : undefined}
+                  onBlur={
+                    hasSentences
+                      ? () =>
+                          setHovered((value) => (value === key ? null : value))
+                      : undefined
+                  }
+                  onClick={
+                    hasSentences
+                      ? () => setPinned((value) => (value === key ? null : key))
+                      : undefined
+                  }
+                  onKeyDown={
+                    hasSentences
+                      ? (event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault()
+                            setPinned((value) => (value === key ? null : key))
+                          }
+                        }
+                      : undefined
+                  }
+                >
+                  {hasSentences
+                    ? renderSentenceText(paragraph, blame, palette, active)
+                    : paragraph.text.length > 0
+                      ? paragraph.text
+                      : '(empty paragraph)'}
+                </p>
+              </li>
             )
           })}
         </ul>

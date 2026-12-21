@@ -19,11 +19,11 @@ import type { DocumentBlame, VersionComparison } from '@scribo/tracker'
 
 import {
   AuthorshipView,
-  ChainIntegrityBadge,
-  RefusalList,
   SemanticCompareView,
   authorColor,
+  createAuthorPalette,
   formatTimestamp,
+  relativeTime,
 } from './history-panel'
 import type { DocumentSummary } from './model-summary'
 
@@ -168,10 +168,6 @@ const AUTHOR_PERSONAS: readonly AuthorPersona[] = [
 
 function personaFor(id: string) {
   return AUTHOR_PERSONAS.find((persona) => persona.id === id) ?? LOCAL_AUTHOR
-}
-
-function personaLabel(persona: AuthorPersona) {
-  return persona.role ? `${persona.name} — ${persona.role}` : persona.name
 }
 
 function readStoredAuthorId() {
@@ -333,7 +329,7 @@ function versionIndexLabel(
 ) {
   if (!versionId) return '—'
   const index = versions.findIndex((version) => version.versionId === versionId)
-  return index >= 0 ? `v${String(index + 1)}` : versionId
+  return index >= 0 ? `Version ${String(index + 1)}` : 'Version'
 }
 
 function errorMessage(error: unknown) {
@@ -389,6 +385,9 @@ function App() {
   const [sidePanelOpen, setSidePanelOpen] = useState(true)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [panelTab, setPanelTab] = useState<PanelTab>('history')
+  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(
+    null,
+  )
   const [reason, setReason] = useState('')
   const [compareLeft, setCompareLeft] = useState('')
   const [compareRight, setCompareRight] = useState('')
@@ -508,6 +507,7 @@ function App() {
     setHistoryFuture([])
     setConflictBanner(null)
     setReason('')
+    setSelectedVersionId(data.version.versionId)
     const headIndex = data.versions.findIndex(
       (version) => version.versionId === data.version.versionId,
     )
@@ -1062,175 +1062,167 @@ function App() {
         : hasPending
           ? `Unsaved changes · ${String(pendingCount)} run edit${pendingCount === 1 ? '' : 's'} · ${String(pendingFormatCount)} format edit${pendingFormatCount === 1 ? '' : 's'}`
           : activeDoc
-            ? `Base ${activeDoc.version.versionId} · ${String(activeDoc.versions.length)} immutable version${activeDoc.versions.length === 1 ? '' : 's'}`
+            ? `On ${versionIndexLabel(activeDoc.versions, activeDoc.version.versionId)} · ${String(activeDoc.versions.length)} version${activeDoc.versions.length === 1 ? '' : 's'}`
             : ''
 
   function renderHistoryTab(doc: DocumentPayload) {
+    const versions = historyData?.versions ?? doc.versions
+    const newestFirst = [...versions].reverse()
+    const authorPalette = createAuthorPalette(
+      versions.map((version) => version.authorName),
+    )
     return (
       <>
-        <div className="pg-panel-intro">
-          <div>
-            <h3 className="pg-section-title">Append-only history</h3>
-            <p className="pg-hint">
-              Every save creates a new immutable version. Oldest first.
-            </p>
-          </div>
-          <div className="pg-panel-badges">
-            {historyLoading ? <span className="pg-chip">Checking…</span> : null}
-            {historyData ? (
-              <ChainIntegrityBadge
-                isValid={historyData.isValid}
-                issues={historyData.issues}
-              />
-            ) : null}
-            <span className="pg-chip">
-              {doc.versions.length}{' '}
-              {doc.versions.length === 1 ? 'version' : 'versions'}
-            </span>
-          </div>
-        </div>
-        {historyError ? (
-          <div className="pg-error-box" role="alert">
-            <strong>History unavailable</strong>
-            <span>{historyError}</span>
-            <button
-              type="button"
-              className="pg-small-btn"
-              disabled={busy}
-              onClick={() => setHistoryNonce((value) => value + 1)}
-            >
-              Retry
-            </button>
-          </div>
-        ) : null}
-        {historyData && historyData.issues.length > 0 ? (
-          <RefusalList
-            refusals={historyData.issues}
-            title="Chain integrity issues"
-          />
-        ) : null}
-        <div className="pg-history-actions">
-          <button
-            type="button"
-            className="pg-small-btn"
-            disabled={busy}
-            onClick={() => void simulateStaleEdit()}
-          >
-            Simulate stale edit
-          </button>
-          <span className="pg-hint">
-            Sends an edit from the oldest version to verify stale writers are
-            refused with HTTP 409.
-          </span>
-        </div>
         <label className="pg-field">
-          <span>Edit reason (optional)</span>
+          <span>Note for next save</span>
           <input
             className="pg-input"
             type="text"
             value={reason}
             maxLength={500}
-            placeholder="e.g. Tighten clause 2.1"
+            placeholder="Optional"
             onChange={(event) => setReason(event.target.value)}
           />
         </label>
-        <ol className="pg-timeline">
-          {(historyData?.versions ?? doc.versions).map((version, index) => {
+        {historyError ? (
+          <p className="pg-error-line" role="alert" title={historyError}>
+            <span>Couldn&apos;t load history.</span>
+            <button
+              type="button"
+              className="pg-text-btn"
+              disabled={busy}
+              onClick={() => setHistoryNonce((value) => value + 1)}
+            >
+              Retry
+            </button>
+          </p>
+        ) : null}
+        <ol className="pg-version-list" aria-label="Version history">
+          {newestFirst.map((version) => {
+            const chronologicalIndex = versions.findIndex(
+              (entry) => entry.versionId === version.versionId,
+            )
             const isHead = version.versionId === doc.version.versionId
-            const versions = historyData?.versions ?? doc.versions
+            const isSelected = selectedVersionId === version.versionId
+            const restoredIndex = version.restoredFromVersionId
+              ? versions.findIndex(
+                  (entry) => entry.versionId === version.restoredFromVersionId,
+                )
+              : -1
+            const detailsTitle = `Version ID: ${version.versionId}\nParent: ${version.parentVersionId ?? 'none'}\nHash: ${version.contentHash}`
             return (
               <li
                 key={version.versionId}
-                className={isHead ? 'pg-version is-head' : 'pg-version'}
+                className={[
+                  'pg-version-item',
+                  isHead ? 'is-head' : '',
+                  isSelected ? 'is-selected' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
               >
-                <span className="pg-version-dot" aria-hidden="true" />
-                <div className="pg-version-card">
-                  <div className="pg-version-head">
-                    <code className="pg-version-id">{version.versionId}</code>
+                <button
+                  type="button"
+                  className="pg-version-row"
+                  aria-pressed={isSelected}
+                  onClick={() => setSelectedVersionId(version.versionId)}
+                >
+                  <span className="pg-version-row-top">
+                    <span className="pg-version-name" title={detailsTitle}>
+                      Version {String(chronologicalIndex + 1)}
+                    </span>
                     {isHead ? (
-                      <span className="pg-chip pg-chip--head">HEAD</span>
+                      <span className="pg-version-current">Current</span>
                     ) : null}
-                    {version.restoredFromVersionId ? (
-                      <span className="pg-chip pg-chip--restored">
-                        Restored from{' '}
-                        {versionIndexLabel(
-                          versions,
-                          version.restoredFromVersionId,
-                        )}
-                      </span>
-                    ) : null}
-                    <span className="pg-version-index">
-                      v{String(index + 1)}
-                    </span>
-                  </div>
-                  <div className="pg-version-meta">
-                    <span title={version.contentHash}>
-                      hash {shortHash(version.contentHash)}
-                    </span>
-                    <span className="pg-author-tag">
-                      <span
-                        className="pg-legend-dot"
-                        aria-hidden="true"
-                        style={{ background: authorColor(version.authorName) }}
-                      />
-                      {version.authorName}
-                    </span>
-                    <span title={version.createdAt}>
-                      {formatTimestamp(version.createdAt)}
-                    </span>
-                  </div>
-                  <div className="pg-version-parent">
-                    parent {version.parentVersionId ?? '—'}
-                  </div>
-                  <p className="pg-version-reason">
-                    {version.reason ?? 'No reason recorded'}
-                  </p>
-                  <div className="pg-version-actions">
-                    <button
-                      type="button"
-                      className="pg-small-btn"
-                      onClick={() => void viewVersion(version.versionId)}
+                    <span
+                      className="pg-version-time"
+                      title={formatTimestamp(version.createdAt)}
                     >
-                      View
-                    </button>
+                      {relativeTime(version.createdAt)}
+                    </span>
+                  </span>
+                  <span className="pg-version-author">
+                    <span
+                      className="pg-author-dot"
+                      aria-hidden="true"
+                      style={{
+                        background: authorPalette.ink(version.authorName),
+                      }}
+                    />
+                    {version.authorName}
+                  </span>
+                  {restoredIndex >= 0 ? (
+                    <span className="pg-version-note">
+                      Restored from version {String(restoredIndex + 1)}
+                    </span>
+                  ) : null}
+                  {version.reason ? (
+                    <span className="pg-version-note">{version.reason}</span>
+                  ) : null}
+                </button>
+                <div className="pg-version-row-actions">
+                  <button
+                    type="button"
+                    className="pg-text-btn"
+                    onClick={() => void viewVersion(version.versionId)}
+                  >
+                    Preview
+                  </button>
+                  {!isHead ? (
                     <button
                       type="button"
-                      className="pg-small-btn"
+                      className="pg-text-btn"
                       disabled={busy}
                       onClick={() => void restoreVersion(version.versionId)}
                     >
-                      Restore as new version
+                      Restore
                     </button>
+                  ) : null}
+                  {!isHead ? (
                     <button
                       type="button"
-                      className="pg-small-btn"
-                      disabled={busy || isHead}
-                      title={
-                        isHead
-                          ? 'This is already the head version'
-                          : 'Compare this version with head'
-                      }
+                      className="pg-text-btn"
+                      disabled={busy}
                       onClick={() => {
                         setCompareLeft(version.versionId)
                         setCompareRight(doc.version.versionId)
                         setPanelTab('compare')
                       }}
                     >
-                      Compare with head
+                      Compare with current
                     </button>
-                    <button
-                      type="button"
-                      className="pg-small-btn"
-                      onClick={() => downloadVersion(version.versionId)}
-                    >
-                      Download
-                    </button>
-                  </div>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="pg-text-btn"
+                    onClick={() => downloadVersion(version.versionId)}
+                  >
+                    Download
+                  </button>
                 </div>
               </li>
             )
           })}
         </ol>
+        {historyLoading ? (
+          <p className="pg-footnote">Checking history…</p>
+        ) : null}
+        {historyData && historyData.isValid ? (
+          <p className="pg-footnote" title="Version chain verified">
+            Verified
+          </p>
+        ) : null}
+        {historyData && !historyData.isValid ? (
+          <p
+            className="pg-warning-line"
+            role="alert"
+            title={historyData.issues.map((issue) => issue.code).join(', ')}
+          >
+            Version chain has {String(historyData.issues.length)} integrity{' '}
+            {historyData.issues.length === 1 ? 'issue' : 'issues'}:{' '}
+            {historyData.issues.map((issue) => issue.message).join('; ')}
+          </p>
+        ) : null}
       </>
     )
   }
@@ -1253,119 +1245,76 @@ function App() {
       : null
     return (
       <>
-        <div className="pg-panel-intro">
-          <div>
-            <h3 className="pg-section-title">Compare versions</h3>
-            <p className="pg-hint">
-              Semantic comparison with inline redlines and tracked-change
-              attribution.
-            </p>
-          </div>
+        <div className="pg-compare-controls">
+          <select
+            className="pg-compare-select"
+            aria-label="From version"
+            value={compareLeft}
+            onChange={(event) => setCompareLeft(event.target.value)}
+          >
+            {versions.map((version, index) => (
+              <option key={version.versionId} value={version.versionId}>
+                Version {String(index + 1)}
+              </option>
+            ))}
+          </select>
+          <span className="pg-compare-arrow" aria-hidden="true">
+            →
+          </span>
+          <select
+            className="pg-compare-select"
+            aria-label="To version"
+            value={compareRight}
+            onChange={(event) => setCompareRight(event.target.value)}
+          >
+            {versions.map((version, index) => (
+              <option key={version.versionId} value={version.versionId}>
+                Version {String(index + 1)}
+              </option>
+            ))}
+          </select>
         </div>
-        <div className="pg-compare-row">
-          <label className="pg-field">
-            <span>From</span>
-            <select
-              className="pg-select"
-              value={compareLeft}
-              onChange={(event) => setCompareLeft(event.target.value)}
-            >
-              {versions.map((version) => (
-                <option key={version.versionId} value={version.versionId}>
-                  {versionIndexLabel(versions, version.versionId)} ·{' '}
-                  {version.versionId}
-                  {version.versionId === doc.version.versionId ? ' (head)' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="pg-field">
-            <span>To</span>
-            <select
-              className="pg-select"
-              value={compareRight}
-              onChange={(event) => setCompareRight(event.target.value)}
-            >
-              {versions.map((version) => (
-                <option key={version.versionId} value={version.versionId}>
-                  {versionIndexLabel(versions, version.versionId)} ·{' '}
-                  {version.versionId}
-                  {version.versionId === doc.version.versionId ? ' (head)' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <button
-          type="button"
-          className="pg-primary-btn"
-          disabled={busy || compareLoading}
-          onClick={() => setCompareNonce((value) => value + 1)}
-        >
-          {compareLoading ? 'Comparing…' : 'Compare'}
-        </button>
-        {compareLoading ? <p className="pg-hint">Comparing versions…</p> : null}
+        {compareLoading ? <p className="pg-footnote">Comparing…</p> : null}
         {compareError ? (
-          <div className="pg-error-box" role="alert">
-            <strong>Comparison failed</strong>
-            <span>{compareError}</span>
+          <p className="pg-error-line" role="alert" title={compareError}>
+            <span>Couldn&apos;t compare versions.</span>
             <button
               type="button"
-              className="pg-small-btn"
+              className="pg-text-btn"
               disabled={busy}
               onClick={() => setCompareNonce((value) => value + 1)}
             >
               Retry
             </button>
-          </div>
+          </p>
         ) : null}
         {semanticCompare ? (
           <SemanticCompareView
             comparison={semanticCompare}
-            fromLabel={`${versionIndexLabel(versions, compareLeft)} (${compareLeft})`}
-            toLabel={`${versionIndexLabel(versions, compareRight)} (${compareRight})`}
             packageNote={packageNote}
           />
         ) : !compareLoading && !compareError ? (
-          <p className="pg-hint">Choose two versions to compare.</p>
+          <p className="pg-footnote">Choose two versions to compare.</p>
         ) : null}
       </>
     )
   }
 
-  function renderAuthorshipTab(doc: DocumentPayload) {
+  function renderAuthorshipTab() {
     return (
-      <>
-        <div className="pg-panel-intro">
-          <div>
-            <h3 className="pg-section-title">Authorship</h3>
-            <p className="pg-hint">
-              Sentence-level attribution for head{' '}
-              {versionIndexLabel(doc.versions, doc.version.versionId)}. Click a
-              paragraph to expand its sentences.
-            </p>
-          </div>
-        </div>
-        <AuthorshipView
-          blame={blameData}
-          loading={blameLoading}
-          error={blameError}
-          busy={busy}
-          onRetry={() => setBlameNonce((value) => value + 1)}
-        />
-      </>
+      <AuthorshipView
+        blame={blameData}
+        loading={blameLoading}
+        error={blameError}
+        busy={busy}
+        onRetry={() => setBlameNonce((value) => value + 1)}
+      />
     )
   }
 
   function renderInfoTab(doc: DocumentPayload) {
     return (
       <>
-        <div className="pg-panel-intro">
-          <div>
-            <h3 className="pg-section-title">Document info</h3>
-            <p className="pg-hint">Parsed from the current OOXML package.</p>
-          </div>
-        </div>
         <CountGrid counts={doc.summary.counts} />
         <dl className="pg-info-list">
           <div className="pg-info-row">
@@ -1427,6 +1376,18 @@ function App() {
             ))}
           </ul>
         ) : null}
+        <div className="pg-section pg-dev-section">
+          <h4 className="pg-subhead">Developer</h4>
+          <button
+            type="button"
+            className="pg-text-btn"
+            disabled={busy}
+            title="Send an edit from the oldest version to verify stale writers are refused with HTTP 409."
+            onClick={() => void simulateStaleEdit()}
+          >
+            Simulate stale edit
+          </button>
+        </div>
       </>
     )
   }
@@ -1437,22 +1398,27 @@ function App() {
     return (
       <div className="pg-sidepanel">
         <div className="pg-author-bar">
-          <span
-            className="pg-author-dot"
-            aria-hidden="true"
-            style={{ background: authorColor(persona.name) }}
-          />
-          <label className="pg-author-label">
-            <span>Acting as</span>
+          <label className="pg-author-picker">
+            <span className="pg-author-label">Acting as</span>
+            <span
+              className="pg-author-dot"
+              aria-hidden="true"
+              style={{ background: authorColor(persona.name) }}
+            />
             <select
-              className="pg-select pg-author-select"
+              className="pg-author-select"
               aria-label="Acting as author"
+              title={persona.role ?? undefined}
               value={persona.id}
               onChange={(event) => selectAuthor(event.target.value)}
             >
               {AUTHOR_PERSONAS.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {personaLabel(option)}
+                <option
+                  key={option.id}
+                  value={option.id}
+                  title={option.role ?? undefined}
+                >
+                  {option.name}
                 </option>
               ))}
             </select>
@@ -1482,7 +1448,7 @@ function App() {
         <div className="pg-panel-body">
           {panelTab === 'history' ? renderHistoryTab(activeDoc) : null}
           {panelTab === 'compare' ? renderCompareTab(activeDoc) : null}
-          {panelTab === 'authorship' ? renderAuthorshipTab(activeDoc) : null}
+          {panelTab === 'authorship' ? renderAuthorshipTab() : null}
           {panelTab === 'info' ? renderInfoTab(activeDoc) : null}
         </div>
       </div>
@@ -1697,13 +1663,19 @@ function App() {
             className="pg-modal"
             role="dialog"
             aria-modal="true"
-            aria-label={`Version ${viewedVersion.version.versionId} preview`}
+            aria-label={`${versionIndexLabel(
+              activeDoc?.versions ?? [viewedVersion.version],
+              viewedVersion.version.versionId,
+            )} preview`}
           >
             <div className="pg-modal-head">
               <div>
                 <p className="pg-eyebrow">{viewedVersion.title}</p>
                 <h2 className="pg-modal-title">
-                  Version {viewedVersion.version.versionId}
+                  {versionIndexLabel(
+                    activeDoc?.versions ?? [viewedVersion.version],
+                    viewedVersion.version.versionId,
+                  )}
                 </h2>
               </div>
               <button
@@ -1716,21 +1688,18 @@ function App() {
               </button>
             </div>
             <div className="pg-modal-body">
-              <div className="pg-version-meta">
-                <span title={viewedVersion.version.contentHash}>
-                  hash {shortHash(viewedVersion.version.contentHash)}
-                </span>
-                <span>
-                  parent {viewedVersion.version.parentVersionId ?? '—'}
-                </span>
+              <div
+                className="pg-modal-meta"
+                title={`Version ID: ${viewedVersion.version.versionId}\nParent: ${viewedVersion.version.parentVersionId ?? 'none'}\nHash: ${viewedVersion.version.contentHash}`}
+              >
                 <span>{viewedVersion.version.authorName}</span>
                 <span title={viewedVersion.version.createdAt}>
                   {formatTimestamp(viewedVersion.version.createdAt)}
                 </span>
+                {viewedVersion.version.reason ? (
+                  <span>{viewedVersion.version.reason}</span>
+                ) : null}
               </div>
-              <p className="pg-hint">
-                {viewedVersion.version.reason ?? 'No reason recorded'}
-              </p>
               <CountGrid counts={viewedVersion.summary.counts} />
               <div className="pg-preview-paragraphs">
                 {viewedVersion.summary.paragraphs
