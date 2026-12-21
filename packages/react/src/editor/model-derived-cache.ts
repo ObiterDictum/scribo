@@ -1,5 +1,11 @@
 import type { DocumentModelWire, DocumentStoryWire } from '@scribo/contracts'
-import { documentListMarkers } from '@scribo/core'
+import {
+  documentListMarkers,
+  modelWithPendingParagraphs,
+  pendingParagraphDeletion,
+  type LocalInsert,
+  type PendingRedlines,
+} from '@scribo/core'
 import { paragraphStoryResolver } from '@scribo/core'
 import { documentNoteNumbers, documentNotes } from '@scribo/core'
 
@@ -55,4 +61,33 @@ export function cachedModelDerived(model: DocumentModelWire): ModelDerived {
     modelDerivedCache.set(model, cached)
   }
   return cached
+}
+
+type ListMarkerInput = [
+  model: DocumentModelWire,
+  inserts: readonly LocalInsert[],
+  deletedParagraphIds: readonly string[],
+  pendingRedlines: PendingRedlines | undefined,
+]
+let latestListMarkers:
+  { input: ListMarkerInput; markers: ModelDerived['listMarkers'] } | undefined
+
+/** List numbers with unsaved paragraphs counted; every page asks for the same. */
+export function cachedListMarkers(
+  ...input: ListMarkerInput
+): ModelDerived['listMarkers'] {
+  const [model, inserts, deletedParagraphIds, pendingRedlines] = input
+  if (inserts.length === 0 && deletedParagraphIds.length === 0)
+    return cachedModelDerived(model).listMarkers
+  if (latestListMarkers?.input.every((item, index) => item === input[index]))
+    return latestListMarkers.markers
+  // A tracked deletion stays in the list until it is accepted.
+  const removed = deletedParagraphIds.filter(
+    (id) => !pendingParagraphDeletion(pendingRedlines, id),
+  )
+  const markers = documentListMarkers(
+    modelWithPendingParagraphs(model, inserts, removed),
+  )
+  latestListMarkers = { input, markers }
+  return markers
 }

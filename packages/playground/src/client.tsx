@@ -538,6 +538,7 @@ function App() {
   const [conflictBanner, setConflictBanner] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [trackChanges, setTrackChanges] = useState(false)
   const [zoom, setZoom] = useState(100)
   const [zoomMode, setZoomMode] = useState<ZoomMode>('fit-width')
   const [showRuler, setShowRuler] = useState(true)
@@ -686,7 +687,7 @@ function App() {
 
   async function reloadLatest() {
     const doc = activeDocRef.current
-    if (!doc || busyRef.current) return
+    if (!doc || busyRef.current || !confirmDiscard()) return
     markBusy(true)
     try {
       const data = await api<DocumentPayload>(documentPath(doc.documentId))
@@ -725,11 +726,17 @@ function App() {
       .catch(() => undefined)
   }
 
-  function applyDocumentResponse(data: DocumentPayload) {
+  function applyDocumentResponse(
+    data: DocumentPayload,
+    options: { readonly keepEditor?: boolean } = {},
+  ) {
     activeDocRef.current = data
     pendingOpsRef.current = []
     setActiveDoc(data)
-    setEditorKey((key) => key + 1)
+    if (!options.keepEditor) {
+      setEditorKey((key) => key + 1)
+      setTrackChanges(data.model.trackRevisions)
+    }
     setPendingOps([])
     setConflictBanner(null)
     setReason('')
@@ -765,13 +772,28 @@ function App() {
     void refreshDocumentsList()
   }
 
+  const unsaved = pendingOps.length > 0
+  useEffect(() => {
+    if (!unsaved) return undefined
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [unsaved])
+
   function handleApplyOperations(operations: DocumentEditOperation[]) {
     pendingOpsRef.current = operations
     setPendingOps(operations)
   }
 
+  function confirmDiscard() {
+    return (
+      pendingOpsRef.current.length === 0 ||
+      window.confirm('You have unsaved changes. Continue without saving them?')
+    )
+  }
+
   async function openProfile(profileId: string) {
-    if (busyRef.current) return
+    if (busyRef.current || !confirmDiscard()) return
     markBusy(true)
     setNotice(null)
     try {
@@ -835,7 +857,7 @@ function App() {
 
   async function saveReturnedDraft({ file, review }: ReturnedDraft) {
     const doc = activeDocRef.current
-    if (!doc || busyRef.current) return
+    if (!doc || busyRef.current || !confirmDiscard()) return
     markBusy(true)
     setNotice(null)
     try {
@@ -862,7 +884,7 @@ function App() {
   }
 
   async function uploadFile(file: File) {
-    if (busyRef.current || !isWordFile(file)) return
+    if (busyRef.current || !isWordFile(file) || !confirmDiscard()) return
     markBusy(true)
     setNotice(null)
     try {
@@ -884,7 +906,7 @@ function App() {
   }
 
   async function openDocument(documentId: string) {
-    if (busyRef.current) return
+    if (busyRef.current || !confirmDiscard()) return
     markBusy(true)
     setNotice(null)
     try {
@@ -919,6 +941,7 @@ function App() {
       const payload: Record<string, unknown> = {
         baseVersionId: doc.version.versionId,
         operations,
+        trackChanges,
         ...authorFields(),
       }
       const trimmedReason = reason.trim()
@@ -927,7 +950,7 @@ function App() {
         documentPath(doc.documentId, '/edits'),
         jsonOptions(payload),
       )
-      applyDocumentResponse(data)
+      applyDocumentResponse(data, { keepEditor: true })
       const savedVersion =
         versionNumber(data.versions, data.version.versionId) ??
         data.versions.length
@@ -971,7 +994,7 @@ function App() {
 
   async function restoreVersion(targetVersionId: string) {
     const doc = activeDocRef.current
-    if (!doc || busyRef.current) return
+    if (!doc || busyRef.current || !confirmDiscard()) return
     markBusy(true)
     setNotice(null)
     try {
@@ -2298,6 +2321,8 @@ function App() {
               showRuler={showRuler}
               onToggleRuler={() => setShowRuler((value) => !value)}
               onApplyOperations={handleApplyOperations}
+              trackChanges={trackChanges}
+              onTrackChangesChange={setTrackChanges}
               onSave={() => void saveEdit()}
               canSave={canSave}
               saving={saving}
@@ -2306,7 +2331,7 @@ function App() {
               onToggleSidePanel={toggleSidePanel}
               sidePanelWidth={sidePanelWidth}
               onSidePanelWidthChange={handleSidePanelWidthChange}
-              readOnly={documentFinal}
+              readOnly={documentFinal || saving}
               infoOpen={sidePanelOpen && panelTab === 'info'}
               onToggleInfo={() => {
                 setSidePanelOpen(true)

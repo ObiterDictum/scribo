@@ -20,6 +20,7 @@ import type { PageFloat, PageTextBox } from '@scribo/core'
 import type { ParagraphLinkOverlay } from '@scribo/core'
 import {
   cachedDocumentNoteNumbers,
+  cachedListMarkers,
   cachedModelDerived,
 } from './model-derived-cache'
 import { pageClickHandlers } from './model-page-clicks'
@@ -151,7 +152,13 @@ function ModelPage({
   chromeless?: boolean
 }) {
   const derived = cachedModelDerived(model)
-  const { story, listMarkers, noteParagraphIds, noteMarks, storyOf } = derived
+  const { story, noteParagraphIds, noteMarks, storyOf } = derived
+  const listMarkers = cachedListMarkers(
+    model,
+    inserts,
+    deletedParagraphIds,
+    pendingRedlines,
+  )
 
   const { order, neighbors } = useMemo(() => {
     const order = storyFlowParagraphIds(story, inserts, deletedParagraphIds)

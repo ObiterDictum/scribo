@@ -29,6 +29,7 @@ import {
 } from './editor-command-types'
 import { MAX_ZOOM, MIN_ZOOM } from './zoom'
 
+const TRACKING_ABSENT = 'Track changes is not available for this document.'
 const REVIEW_ABSENT = 'Change review is not available for this document.'
 
 export function buildReviewMenu(props: EditorChromeProps): EditorMenu {
@@ -46,10 +47,12 @@ export function buildReviewMenu(props: EditorChromeProps): EditorMenu {
             label: 'Track changes',
             icon: <PencilSimple size={16} aria-hidden />,
             pressed: props.trackChanges,
-            disabled: !props.canEdit,
-            disabledReason: EDITING_HINT,
+            disabled: !props.canEdit || !props.onToggleTrackChanges,
+            disabledReason: props.onToggleTrackChanges
+              ? EDITING_HINT
+              : TRACKING_ABSENT,
             stayOpen: true,
-            run: props.onToggleTrackChanges,
+            run: () => props.onToggleTrackChanges?.(),
           },
         ],
       },

@@ -34,5 +34,7 @@ export const paragraphFormatDraftSchema = z
       .strict()
       .nullable()
       .optional(),
+    spaceBefore: twip.nullable().optional(),
+    spaceAfter: twip.nullable().optional(),
   })
   .strict()

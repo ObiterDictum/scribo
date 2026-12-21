@@ -2942,3 +2942,31 @@ button:disabled {
 .\[scrollbar-gutter\:stable\] {
   scrollbar-gutter: stable;
 }
+
+/* The caret and selection drawn over text the typing field cannot match. */
+.scribo-painted-field {
+  caret-color: transparent;
+}
+
+.scribo-painted-field::selection {
+  background-color: transparent;
+}
+
+.scribo-painted-highlight {
+  position: absolute;
+  background-color: #b8d4f5;
+}
+
+.scribo-painted-caret {
+  position: absolute;
+  width: 1px;
+  margin-left: -0.5px;
+  background-color: #000000;
+  animation: scribo-caret-blink 1.06s step-end infinite;
+}
+
+@keyframes scribo-caret-blink {
+  50% {
+    opacity: 0;
+  }
+}

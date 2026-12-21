@@ -137,6 +137,33 @@ describe('paragraphFace', () => {
 })
 
 describe('runFace', () => {
+  it('keeps the size the paragraph style sets when Normal sets one too', () => {
+    const styles = [
+      {
+        styleId: 'Normal',
+        sourceFragment: '<w:rPr><w:sz w:val="22"/></w:rPr>',
+      },
+      {
+        styleId: 'Title',
+        basedOnStyleId: 'Normal',
+        sourceFragment: '<w:rPr><w:sz w:val="52"/></w:rPr>',
+      },
+    ]
+    const run = {
+      id: 'r',
+      text: 'Engagement Letter',
+      preservedXmlFragments: [],
+    }
+    const paragraph = paragraphFace(
+      { id: 'p', styleId: 'Title', runs: [run], preservedXmlFragments: [] },
+      styles,
+    )
+    expect(runFace(run, paragraph, styles).fontSizePx).toBe(
+      paragraph.run.fontSizePx,
+    )
+    expect(paragraph.run.fontSizePx).toBeCloseTo(34.67, 1)
+  })
+
   it('overlays direct run bold and colour on the paragraph face', () => {
     const paragraph = paragraphFace(
       { id: 'p1', runs: [], preservedXmlFragments: [] },

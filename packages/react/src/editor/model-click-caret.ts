@@ -3,6 +3,7 @@ import { insertPlainText, type LocalInsert } from '@scribo/core'
 import { effectiveParagraph, paragraphPlainText } from '@scribo/core'
 import type { ExtraRuns } from '@scribo/core'
 import { editableRangeText } from './inline-change-review'
+import { paintedTextOffset } from './painted-text'
 
 function caretFromPoint(
   clientX: number,
@@ -43,6 +44,9 @@ export function paragraphClickCaret(
   if (!point || !textRoot.contains(point.node)) {
     return pageClickCaret(root, clientY, endOffset, include)
   }
+  const painted = paintedTextOffset(textRoot, point.node, point.offset)
+  if (painted !== undefined)
+    return { paragraphId, offset: Math.min(painted, endOffset(paragraphId)) }
   const range = document.createRange()
   range.selectNodeContents(textRoot)
   range.setEnd(point.node, point.offset)

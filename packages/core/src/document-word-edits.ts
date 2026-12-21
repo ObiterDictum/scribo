@@ -399,6 +399,38 @@ export type WordEdit = {
   insert?: string
 }
 
+/** Puts text in place of a range, starting a paragraph at each line of it. */
+export function applyPasteText(
+  model: DocumentModelWire,
+  state: EditorState,
+  range: { paragraphId: string; from: number; to: number },
+  text: string,
+  newParagraphId: () => string,
+): EditorResult | undefined {
+  const [first = '', ...rest] = text
+    .replace(/\r\n?/gu, '\n')
+    .replace(/\n$/u, '')
+    .split('\n')
+  const { paragraphId, from, to } = range
+  let result = applyWordEdit(
+    model,
+    state,
+    { type: 'replace', paragraphId, offset: from, from, to, insert: first },
+    newParagraphId(),
+  )
+  for (const line of rest) {
+    if (!result) return undefined
+    const split = applyWordEdit(
+      model,
+      result.state,
+      { type: 'split', ...result.caret },
+      newParagraphId(),
+    )
+    result = split && applyInsertText(model, split.state, split.caret, line)
+  }
+  return result
+}
+
 export function applyWordEdit(
   model: DocumentModelWire,
   state: EditorState,

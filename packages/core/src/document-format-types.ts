@@ -50,6 +50,8 @@ export type ParagraphFormatDraft = Partial<{
   alignment: AlignmentValue | null
   lineSpacing: { line: number; lineRule?: LineRuleValue } | null
   indentation: ParagraphIndentationDraft | null
+  spaceBefore: number | null
+  spaceAfter: number | null
 }>
 
 type SectionMarginDraft = Partial<{

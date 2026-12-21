@@ -1,5 +1,5 @@
 import { NO_PENDING_CHANGES, type PendingInlineChange } from '@scribo/core'
-import { useContext, useMemo } from 'react'
+import { useContext, useMemo, useRef } from 'react'
 import { paragraphChanges } from '@scribo/core'
 import {
   inlineChanges,
@@ -44,6 +44,7 @@ import type {
   ParagraphSelectionHandlers,
 } from './paragraph-editor'
 import { ModelParagraphEditor } from './model-paragraph-editor'
+import { needsPaintedCaret, PaintedCaret } from './painted-caret'
 import { ParagraphRunPaint, type ParagraphSelectionRange } from './model-run'
 import type { ParagraphLinkOverlay } from '@scribo/core'
 
@@ -144,6 +145,7 @@ export function ModelParagraphInner({
   linkOverlay?: ParagraphLinkOverlay
   picture?: PictureInteraction
 }) {
+  const overlay = useRef<HTMLDivElement>(null)
   const carets = (presence ?? []).filter(
     (item) =>
       item.userId !== currentUserId &&
@@ -240,6 +242,15 @@ export function ModelParagraphInner({
     (restore !== undefined ||
       restoreCaret == null ||
       restoreCaret.paragraphId !== paragraph.id)
+  const painted = useMemo(
+    () =>
+      holdsCaret &&
+      Boolean(wrapWidthPx && wrapWidthPx > 0) &&
+      needsPaintedCaret(projection.paragraph, face, styles)
+        ? { overlay, lines }
+        : undefined,
+    [holdsCaret, wrapWidthPx, projection, face, styles, lines],
+  )
   const adjacent =
     editing && holdsCaret && neighbors
       ? neighbors(paragraph.id, wrapWidthPx, drafts)
@@ -403,7 +414,11 @@ export function ModelParagraphInner({
           holdsCaret &&
           !(paragraph.runs.length === 0 && bucket.length > 0) ? (
             <>
+              {painted ? (
+                <PaintedCaret {...painted} text={displayText} />
+              ) : null}
               <div
+                ref={overlay}
                 data-caret-run-overlay
                 className="pointer-events-none absolute inset-0"
               >
@@ -413,6 +428,7 @@ export function ModelParagraphInner({
                 paragraph={paragraph}
                 projection={mapped}
                 trackedDescription={inlineDescription(projection)}
+                painted={painted}
                 effective={effective}
                 fullText={fullText}
                 start={start}

@@ -3,6 +3,28 @@ import { useBrowserLayoutEffect } from './use-browser-layout-effect'
 
 export type CaretPlacement = { paragraphId: string; offset: number }
 
+/**
+ * Finds a paragraph again after a save. Some ids are only positions, so the
+ * same id can name another paragraph once one is added above it; place in the
+ * document decides while the save kept every paragraph. When it did not (a
+ * tracked deletion stays in the document), ids are the best guide left.
+ */
+export function savedParagraphId(
+  paragraphId: string,
+  before: readonly string[],
+  after: readonly string[],
+): string | undefined {
+  const index = before.indexOf(paragraphId)
+  if (index !== -1 && before.length === after.length) return after[index]
+  if (after.includes(paragraphId)) return paragraphId
+  if (index === -1) return undefined
+  for (let step = 1; step <= index; step += 1) {
+    const anchor = after.indexOf(before[index - step] ?? '')
+    if (anchor !== -1) return after[anchor + step]
+  }
+  return after[index]
+}
+
 export function remapCaretPlacement(
   placement: CaretPlacement,
   paragraphRemap: ReadonlyMap<string, string>,

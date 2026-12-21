@@ -37,6 +37,7 @@ import { PLAYGROUND_HTML } from './ui'
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 const MAX_JSON_BYTES = 1024 * 1024
 const MAX_REASON_LENGTH = 500
+const LOCAL_AUTHOR_NAME = 'Local user'
 const MAX_AUTHOR_FIELD_LENGTH = 100
 const DOCX_CONTENT_TYPE =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -873,13 +874,32 @@ export function createPlaygroundApp(): PlaygroundApp {
       return errorResponse(400, authorResult.error, 'invalid_author')
     }
     const author = authorResult.value
+    if (
+      body.trackChanges !== undefined &&
+      typeof body.trackChanges !== 'boolean'
+    ) {
+      return errorResponse(
+        400,
+        'trackChanges must be true or false.',
+        'invalid_edit_request',
+      )
+    }
 
     const baseSnapshot = await adapter.loadVersion(documentId, baseVersionId)
     let editedBytes: Uint8Array
     try {
       const document = await parseDocx(baseSnapshot.bytes)
       const operations: readonly DocumentEditOperation[] = parsedOperations.data
-      applyDocumentEdits(document, operations)
+      applyDocumentEdits(
+        document,
+        operations,
+        body.trackChanges
+          ? {
+              author: author?.name ?? LOCAL_AUTHOR_NAME,
+              date: new Date().toISOString(),
+            }
+          : undefined,
+      )
       editedBytes = await serialiseDocx(document)
     } catch (error) {
       if (error instanceof OoxmlError) {

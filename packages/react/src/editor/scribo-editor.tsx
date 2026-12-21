@@ -14,19 +14,25 @@ import {
 } from '@scribo/contracts'
 import {
   applyInsertEmphasis,
+  applyPasteText,
   applyWordEdit,
+  blockText,
   collectEditOperations,
   documentDefaultFace,
   documentFormatToolbar,
   documentNotes,
   documentStory,
   downloadPlainText,
+  editableOrInsertParagraph,
   editingStoryFor,
   emptyEditorState,
   emptyFormatDrafts,
   formattedInserts,
   formattedModel,
+  formattedParagraphDraft,
+  inheritParagraphFormat,
   insertPlainText,
+  isListItem,
   isPrimaryModifier,
   joinIntoPrevious,
   layoutDocument,
@@ -35,6 +41,7 @@ import {
   paragraphPlainText,
   rulerContextFor,
   storyBlocks,
+  storyFlowOrder,
   type EditorState,
   type EmphasisPatch,
   type FormatDrafts,
@@ -59,6 +66,7 @@ import {
 } from '../document-editor-history'
 import { useLatestCallback } from '../use-latest-callback'
 import { useBrowserLayoutEffect } from '../use-browser-layout-effect'
+import { savedParagraphId } from '../caret-lineage'
 import { DocumentDesk, DocumentPage, DocumentPrintStyle } from './document-page'
 import { DocumentRuler, DocumentVerticalRuler } from './document-ruler'
 import { EditorSidePanel } from './editor-side-panel'
@@ -284,6 +292,10 @@ export interface ScriboEditorProps {
    * nothing to save.
    */
   onApplyOperations?: (operations: DocumentEditOperation[]) => void
+  /** Whether saved edits should be recorded as tracked changes. */
+  trackChanges?: boolean
+  /** Without it the host cannot track edits, and the control is off. */
+  onTrackChangesChange?: (on: boolean) => void
   onSave?: () => void
   canSave?: boolean
   saving?: boolean
@@ -318,6 +330,8 @@ export function ScriboEditor({
   onWordEdit,
   onRunTextChange,
   onApplyOperations,
+  trackChanges = false,
+  onTrackChangesChange,
   onSave,
   canSave = true,
   saving = false,
@@ -362,7 +376,6 @@ export function ScriboEditor({
   const [internalPanelWidth, setInternalPanelWidth] = useState(
     SIDE_PANEL_DEFAULT_WIDTH,
   )
-  const [trackChanges, setTrackChanges] = useState(false)
   const [view, setView] = useState<'print' | 'web'>('print')
   const [spelling, setSpelling] = useState(false)
   const [internalNavOpen, setInternalNavOpen] = useState(true)
@@ -405,21 +418,30 @@ export function ScriboEditor({
     sidePanelWidth ?? internalPanelWidth,
   )
 
-  useEffect(() => {
-    setSelectedParagraphId((current) => {
-      if (current !== null) {
-        const inModel = documentStory(model)?.paragraphs.some(
-          (paragraph) => paragraph.id === current,
-        )
-        if (inModel) return current
-        const inInserts = session.editor.inserts.some(
-          (item) => item.clientId === current,
-        )
-        if (inInserts) return current
-      }
-      return firstParagraphId
-    })
-  }, [model, firstParagraphId, session.editor.inserts])
+  // Saving replaces the model and gives new paragraphs their permanent ids, so
+  // the caret has to follow its paragraph across.
+  useBrowserLayoutEffect(() => {
+    if (session.model === model || selectedParagraphId === null) return
+    const { inserts, deletedParagraphIds } = session.editor
+    const order = (
+      from: DocumentModelWire,
+      added: typeof inserts,
+      removed: typeof deletedParagraphIds,
+    ) => storyFlowOrder(from, added, removed, selectedParagraphId)
+    const saved = savedParagraphId(
+      selectedParagraphId,
+      order(session.model, inserts, deletedParagraphIds),
+      order(model, [], []),
+    )
+    setSession(currentSession)
+    setSelection(null)
+    setSelectedParagraphId(saved ?? firstParagraphId)
+    setRestoreCaret((caret) =>
+      saved && caret?.paragraphId === selectedParagraphId
+        ? { ...caret, paragraphId: saved }
+        : null,
+    )
+  }, [model])
 
   const applyEditorState = useLatestCallback((next: EditorState) => {
     setSession((current) => {
@@ -448,6 +470,19 @@ export function ScriboEditor({
     recordHistory(edit)
     applyEditorState(next)
   }
+  const updateFormat = (update: (current: FormatDrafts) => FormatDrafts) => {
+    setSession((current) => {
+      const base =
+        current.model === model
+          ? current
+          : {
+              model,
+              editor: EMPTY_EDITOR_STATE,
+              format: EMPTY_FORMAT,
+            }
+      return { ...base, format: update(base.format) }
+    })
+  }
   const ownsHistory = onUndo === undefined && onRedo === undefined
   const undoable = ownsHistory
     ? history.canUndo && historyModel.current === model
@@ -463,12 +498,38 @@ export function ScriboEditor({
     )
     if (!snapshot) return
     const { drafts, inserts, deletedParagraphIds, extraRuns, format } = snapshot
-    setSession({
-      model,
-      editor: { drafts, inserts, deletedParagraphIds, extraRuns },
-      format,
-    })
+    const editor = { drafts, inserts, deletedParagraphIds, extraRuns }
+    setSession({ model, editor, format })
     setSelection(null)
+    if (selectedParagraphId === null) return
+    const before = storyFlowOrder(
+      model,
+      editorState.inserts,
+      editorState.deletedParagraphIds,
+      selectedParagraphId,
+    )
+    const after = new Set(
+      storyFlowOrder(
+        model,
+        inserts,
+        deletedParagraphIds,
+        before[0] ?? selectedParagraphId,
+      ),
+    )
+    const index = before.indexOf(selectedParagraphId)
+    if (index === -1 || after.has(selectedParagraphId)) return
+    // The caret's paragraph is gone; without one the keyboard goes nowhere.
+    const kept = before
+      .slice(0, index)
+      .reverse()
+      .find((id) => after.has(id))
+    const paragraphId = kept ?? [...after][0]
+    if (!paragraphId) return
+    setSelectedParagraphId(paragraphId)
+    setRestoreCaret({
+      paragraphId,
+      offset: kept ? blockText(model, editor, kept).length : 0,
+    })
   }
   const undo = () => (ownsHistory ? stepHistory('stepBack') : onUndo?.())
   const redo = () => (ownsHistory ? stepHistory('stepForward') : onRedo?.())
@@ -476,17 +537,7 @@ export function ScriboEditor({
   const setFormat = useLatestCallback(
     (update: (current: FormatDrafts) => FormatDrafts) => {
       recordHistory()
-      setSession((current) => {
-        const base =
-          current.model === model
-            ? current
-            : {
-                model,
-                editor: EMPTY_EDITOR_STATE,
-                format: EMPTY_FORMAT,
-              }
-        return { ...base, format: update(base.format) }
-      })
+      updateFormat(update)
     },
   )
 
@@ -577,11 +628,38 @@ export function ScriboEditor({
 
   const handleWordEdit = useLatestCallback((edit: ParagraphWordEdit) => {
     if (readOnly) return
-    const result = applyWordEdit(model, editorState, edit, newDraftId())
+    const { paragraphId, offset, from = offset, to = offset, insert } = edit
+    const stored = editableOrInsertParagraph(
+      model,
+      editorState.inserts,
+      paragraphId,
+    )
+    const source = stored && formattedParagraphDraft(stored, formatDrafts)
+    const length = blockText(model, editorState, paragraphId).length
+    if (edit.type === 'split' && length === 0 && source && isListItem(source)) {
+      // Enter on an empty list item ends the list, as it does in Word.
+      setFormat((current) => ({
+        ...current,
+        numbering: { ...current.numbering, [paragraphId]: { numId: null } },
+      }))
+      return
+    }
+    // Line breaks are typed as their own edit, so these came from a paste.
+    const pasted = edit.type === 'replace' && insert?.includes('\n')
+    const result =
+      pasted && insert
+        ? applyPasteText(
+            model,
+            editorState,
+            { paragraphId, from, to },
+            insert,
+            newDraftId,
+          )
+        : applyWordEdit(model, editorState, edit, newDraftId())
     if (result) {
       commitEditorState(
         result.state,
-        edit.type === 'replace' && edit.from === edit.to
+        edit.type === 'replace' && edit.from === edit.to && !pasted
           ? {
               kind: 'typing',
               paragraphId: edit.paragraphId,
@@ -589,6 +667,15 @@ export function ScriboEditor({
             }
           : { kind: 'structural' },
       )
+      const known = new Set(editorState.inserts.map((item) => item.clientId))
+      const added = result.state.inserts
+        .map((item) => item.clientId)
+        .filter((id) => !known.has(id))
+      if (source && added.length > 0)
+        updateFormat((current) =>
+          inheritParagraphFormat(model, current, source, added, to >= length),
+        )
+      setSelection(null)
       setSelectedParagraphId(result.caret.paragraphId)
       setRestoreCaret({
         paragraphId: result.caret.paragraphId,
@@ -1040,9 +1127,9 @@ export function ScriboEditor({
       print()
       return
     }
-    if (key === 'z') {
+    if (key === 'z' || key === 'y') {
       event.preventDefault()
-      if (event.shiftKey) {
+      if (key === 'y' || event.shiftKey) {
         if (redoable) redo()
       } else if (undoable) {
         undo()
@@ -1092,7 +1179,9 @@ export function ScriboEditor({
     canRedo: redoable,
     onToggleChanges: () => setChangesOpen((value) => !value),
     onToggleInfo,
-    onToggleTrackChanges: () => setTrackChanges((value) => !value),
+    onToggleTrackChanges: onTrackChangesChange
+      ? () => onTrackChangesChange(!trackChanges)
+      : undefined,
     onZoom: setZoom,
     onZoomMode: applyZoomMode,
     onExportText: exportText,

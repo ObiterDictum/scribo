@@ -86,7 +86,7 @@ export type EditorChromeProps = InsertRibbonProps & {
     onOpen: (focus: LegalChecksFocus) => void
   }
   onOpenVerify?: () => void
-  onToggleTrackChanges: () => void
+  onToggleTrackChanges?: () => void
   onZoom: (next: number) => void
   onZoomMode?: (mode: ZoomMode) => void
   onExportText?: () => void
