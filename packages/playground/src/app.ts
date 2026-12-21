@@ -9,12 +9,12 @@ import {
 import {
   DocumentPersistenceError,
   createInMemoryDocumentPersistenceAdapter,
-  type DocumentVersionMeta,
 } from '@scribo/core'
 import {
   createHistoryTracker,
   isTrackerRefusalError,
   type TrackerRefusalError,
+  type VersionMeta as DocumentVersionMeta,
 } from '@scribo/tracker'
 import {
   OoxmlError,
