@@ -1043,6 +1043,44 @@ button:disabled {
   font-family: var(--scribo-font-sans);
 }
 
+.scribo-side-panel {
+  position: relative;
+}
+
+.scribo-side-panel[data-resizing='true'] {
+  user-select: none;
+}
+
+.scribo-panel-resizer {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+  border: 0;
+  border-left: 1px solid var(--scribo-line);
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.scribo-panel-resizer:hover,
+.scribo-panel-resizer:focus-visible,
+.scribo-panel-resizer[data-dragging='true'] {
+  border-left-color: var(--scribo-line-strong);
+  background: linear-gradient(to right, var(--scribo-hover), transparent);
+}
+
+.scribo-panel-resizer:focus-visible {
+  outline: 2px solid var(--scribo-ring);
+  outline-offset: -2px;
+}
+
 .scribo-panel--floating,
 .scribo-panel[data-panel-mode='floating'] {
   position: fixed;

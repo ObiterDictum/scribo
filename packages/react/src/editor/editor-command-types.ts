@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 
+import type { ZoomMode } from './zoom'
 import type {
   DocumentClipboardToolbar,
   DocumentFindToolbar,
@@ -67,6 +68,7 @@ export type EditorChromeProps = InsertRibbonProps & {
   canEdit: boolean
   trackChanges: boolean
   zoom: number
+  zoomMode?: ZoomMode
   commentsOpen: boolean
   changesOpen: boolean
   authoritiesOpen?: boolean
@@ -86,6 +88,7 @@ export type EditorChromeProps = InsertRibbonProps & {
   onOpenVerify?: () => void
   onToggleTrackChanges: () => void
   onZoom: (next: number) => void
+  onZoomMode?: (mode: ZoomMode) => void
   onExportText?: () => void
   onExportShareSafe?: () => void
   onRedact?: () => void

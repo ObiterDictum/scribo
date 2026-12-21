@@ -8,11 +8,13 @@ export function DocumentDesk({
   overlay,
   deskRef,
   paperWidth = null,
+  horizontalScroll = true,
 }: {
   children: ReactNode
   overlay?: ReactNode
   deskRef?: RefObject<HTMLDivElement | null>
   paperWidth?: number | null
+  horizontalScroll?: boolean
 }) {
   const ownRef = useRef<HTMLDivElement>(null)
   useSplitDeskMetrics(deskRef ?? ownRef, paperWidth)
@@ -21,6 +23,7 @@ export function DocumentDesk({
       ref={deskRef ?? ownRef}
       data-document-desk
       className="relative min-h-0 min-w-0 flex-1 [scrollbar-gutter:stable] overflow-auto bg-inset"
+      style={horizontalScroll ? undefined : { overflowX: 'hidden' }}
     >
       <div
         className="mx-auto flex w-max min-w-full flex-col items-center"
