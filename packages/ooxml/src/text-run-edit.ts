@@ -211,6 +211,6 @@ export function preserveTextElementXmlSpace(opening: string, text: string) {
     : opening.replace(/>$/u, ' xml:space="preserve">')
 }
 
-function requiresPreservedXmlSpace(text: string) {
+export function requiresPreservedXmlSpace(text: string) {
   return /^\s|\s$/u.test(text)
 }

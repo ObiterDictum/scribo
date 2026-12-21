@@ -19,7 +19,11 @@ import { recordSplitRun, type LineageRecorder } from './document-lineage'
 import { patchRunEmphasisXml, type RunEmphasis } from './model-property-edits'
 import { setOverlayReplacement, parseXmlElements } from './parts/overlay'
 import { appendPropertyChange } from './tracked-edit-xml'
-import { replaceTextRunAtAnchor, wordRunInnerTextXml } from './text-run-edit'
+import {
+  replaceTextRunAtAnchor,
+  requiresPreservedXmlSpace,
+  wordRunInnerTextXml,
+} from './text-run-edit'
 
 export function runPieceXml(
   source: string,
@@ -28,7 +32,7 @@ export function runPieceXml(
   end: InsertionPoint | undefined,
 ) {
   if (start && end) {
-    return `${openAt(source, run, start)}${source.slice(start.sourceOffset, end.sourceOffset)}${closeAt(source, run, end)}`
+    return `${openAt(source, run, start)}${textUpTo(source, start.sourceOffset, end)}${closeAt(source, run, end)}`
   }
   if (start) return openedSuffix(source, run, start)
   if (end) return closedPrefix(source, run, end)
@@ -40,7 +44,26 @@ function closedPrefix(
   run: ParagraphAnchor['runs'][number],
   end: InsertionPoint,
 ) {
-  return `${source.slice(run.runRange.start, end.sourceOffset)}${closeAt(source, run, end)}`
+  return `${textUpTo(source, run.runRange.start, end)}${closeAt(source, run, end)}`
+}
+
+/**
+ * The source up to a cut. A cut can leave the text before it ending in a
+ * space, which Word drops unless its element says to keep it.
+ */
+function textUpTo(source: string, from: number, end: InsertionPoint) {
+  const text =
+    end.split?.kind === 'run' && end.split.position === 'content'
+      ? end.split.textElement
+      : undefined
+  if (
+    !text ||
+    text.start < from ||
+    !requiresPreservedXmlSpace(source.slice(text.startTagEnd, end.sourceOffset))
+  )
+    return source.slice(from, end.sourceOffset)
+  const opening = source.slice(text.start, text.startTagEnd)
+  return `${source.slice(from, text.start)}${preserveTextOpeningTag(opening)}${source.slice(text.startTagEnd, end.sourceOffset)}`
 }
 
 function openedSuffix(
