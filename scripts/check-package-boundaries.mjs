@@ -15,18 +15,11 @@ const SCRIBO_IMPORT_PATTERN = new RegExp(
   'g',
 )
 const TRACKER_FORMAT_PREFIX = 'formats/docx/'
-// These tracker files still own or sit beside the storage seam. The storage
-// step will shrink this allowlist until tracker analysis is fully neutral.
-const TRACKER_SCRIBO_IMPORT_ALLOWLIST = [
-  'chain.ts',
-  'tracker.ts',
-  'errors.ts',
-  'react/',
-]
-// schema.ts retains its existing lineage schema import from @scribo/contracts;
-// no other editor import is allowed there.
-const TRACKER_SCRIBO_IMPORT_EXCEPTIONS = [
-  { file: 'schema.ts', specifier: '@scribo/contracts' },
+// Scribo packages are reached only through the Word converter and the Scribo
+// integration seam. All other tracker source is format- and host-neutral.
+const TRACKER_SCRIBO_IMPORT_ALLOWED_PREFIXES = [
+  TRACKER_FORMAT_PREFIX,
+  'integrations/scribo/',
 ]
 
 function walkFiles(directory) {
@@ -87,11 +80,8 @@ function manifestViolations(root, packageName) {
 }
 
 function trackerSourceImportAllowed(relativeToTrackerSource) {
-  if (relativeToTrackerSource.startsWith(TRACKER_FORMAT_PREFIX)) return true
-  return TRACKER_SCRIBO_IMPORT_ALLOWLIST.some((entry) =>
-    entry.endsWith('/')
-      ? relativeToTrackerSource.startsWith(entry)
-      : relativeToTrackerSource === entry,
+  return TRACKER_SCRIBO_IMPORT_ALLOWED_PREFIXES.some((prefix) =>
+    relativeToTrackerSource.startsWith(prefix),
   )
 }
 
@@ -118,11 +108,6 @@ function trackerNeutralImportViolations(root) {
     if (content.includes('\0')) continue
     for (const match of content.matchAll(SCRIBO_IMPORT_PATTERN)) {
       const specifier = match[1]
-      const excepted = TRACKER_SCRIBO_IMPORT_EXCEPTIONS.some(
-        (exception) =>
-          exception.file === relative && exception.specifier === specifier,
-      )
-      if (excepted) continue
       const line = content.slice(0, match.index).split('\n').length
       violations.push(
         `${relativeToRoot}:${line}: import '${specifier}' crosses the neutral tracker boundary`,
@@ -146,7 +131,7 @@ function main() {
   if (violations.length > 0) {
     for (const violation of violations) console.error(violation)
     console.error(
-      `\n${violations.length} package boundary violation(s) found: editor packages must not import or depend on ${TRACKER_MODULE}, and format-neutral tracker source must not import @scribo/* modules outside allowed format and storage files.`,
+      `\n${violations.length} package boundary violation(s) found: editor packages must not import or depend on ${TRACKER_MODULE}, and format-neutral tracker source must not import @scribo/* modules outside formats/docx and integrations/scribo.`,
     )
     process.exit(1)
   }
@@ -154,7 +139,7 @@ function main() {
     `no editor package imports or depends on ${TRACKER_MODULE} (${scanned} source files checked)`,
   )
   console.log(
-    `no format-neutral tracker source imports @scribo/* modules outside allowed format and storage seams (${trackerResult.scanned} source files checked)`,
+    `no format-neutral tracker source imports @scribo/* modules outside formats/docx and integrations/scribo (${trackerResult.scanned} source files checked)`,
   )
 }
 
