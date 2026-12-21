@@ -1,8 +1,4 @@
-import type {
-  DocumentVersionLineage,
-  TrackerRefusal,
-  VersionAnchor,
-} from '@scribo/contracts'
+import type { DocumentVersionLineage } from '@scribo/contracts'
 import { OoxmlError, parseDocx } from '@scribo/ooxml'
 import type {
   DocumentPersistenceAdapter,
@@ -37,6 +33,7 @@ import {
   type VersionComparison,
 } from './compare'
 import { toTrackerRefusalError, TrackerRefusalError } from './errors'
+import type { TrackerRefusal, VersionAnchor } from './schema'
 
 export type HistoryListing = {
   readonly documentId: string

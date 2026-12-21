@@ -2,13 +2,13 @@ import type {
   DocumentChangeWire,
   DocumentParagraphWire,
   DocumentStoryWire,
-  TrackerRefusal,
 } from '@scribo/contracts'
 import type { DocumentVersionSnapshot } from '@scribo/core'
 import { OoxmlError, parseDocx, type OoxmlDocument } from '@scribo/ooxml'
 
 import { verifySnapshotIntegrity } from './chain'
 import { TrackerRefusalError } from './errors'
+import type { TrackerRefusal } from './schema'
 import { alignSimilarityMatches } from './similarity'
 
 export type ComparisonChangeKind =

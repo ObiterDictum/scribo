@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-import { documentVersionLineageSchema } from './document-lineage'
+import { documentVersionLineageSchema } from '@scribo/contracts'
 
 const trackerIdSchema = z.string().min(1).max(255)
 

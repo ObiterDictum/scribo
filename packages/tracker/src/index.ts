@@ -1,4 +1,5 @@
 export * from './errors'
+export * from './schema'
 export * from './chain'
 export * from './compare'
 export * from './blame'

@@ -2,14 +2,13 @@ import type {
   DocumentChangeWire,
   DocumentParagraphWire,
   DocumentStoryWire,
-  TrackerRefusal,
-  TrackerRefusalCode,
 } from '@scribo/contracts'
 import type { DocumentVersionMeta, DocumentVersionSnapshot } from '@scribo/core'
 import { OoxmlError, parseDocx, type OoxmlDocument } from '@scribo/ooxml'
 
 import { verifySnapshotIntegrity, verifyVersionChain } from './chain'
 import { TrackerRefusalError } from './errors'
+import type { TrackerRefusal, TrackerRefusalCode } from './schema'
 import { alignSimilarityMatches } from './similarity'
 
 export type SentenceSpan = {

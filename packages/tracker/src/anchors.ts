@@ -1,3 +1,8 @@
+import type { DocumentVersionMeta } from '@scribo/core'
+import type { OoxmlDocument } from '@scribo/ooxml'
+
+import { splitParagraphSentences } from './blame'
+import { verifyVersionChain } from './chain'
 import {
   versionAnchorSchema,
   versionEvidenceLinkSchema,
@@ -6,12 +11,7 @@ import {
   type VersionEvidenceKind,
   type VersionEvidenceLink,
   type VersionLocator,
-} from '@scribo/contracts'
-import type { DocumentVersionMeta } from '@scribo/core'
-import type { OoxmlDocument } from '@scribo/ooxml'
-
-import { splitParagraphSentences } from './blame'
-import { verifyVersionChain } from './chain'
+} from './schema'
 
 export type AnchorVerificationResult =
   | { readonly valid: true; readonly meta: DocumentVersionMeta }

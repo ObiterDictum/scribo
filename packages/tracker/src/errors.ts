@@ -1,10 +1,11 @@
 import { DocumentPersistenceError } from '@scribo/core'
 import { OoxmlError, type OoxmlErrorCode } from '@scribo/ooxml'
+
 import {
   trackerRefusalSchema,
   type TrackerRefusal,
   type TrackerRefusalCode,
-} from '@scribo/contracts'
+} from './schema'
 
 export type TrackerRefusalContext = {
   readonly versionId?: string

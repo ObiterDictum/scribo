@@ -1,7 +1,7 @@
 import type { DocumentVersionMeta, DocumentVersionSnapshot } from '@scribo/core'
-import type { TrackerRefusal, TrackerRefusalCode } from '@scribo/contracts'
 
 import { TrackerRefusalError } from './errors'
+import type { TrackerRefusal, TrackerRefusalCode } from './schema'
 
 function issue(
   code: TrackerRefusalCode,

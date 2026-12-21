@@ -12,6 +12,11 @@ Every operation either returns structured verified output or fails with a typed
 unrecognised construct, rewrites an earlier version, or silently retargets a
 write to a newer version.
 
+Dependency direction: `@scribo/tracker` depends on the editor packages
+(`@scribo/contracts`, `@scribo/core`, and `@scribo/ooxml`), never the reverse.
+The editor packages do not import or depend on `@scribo/tracker`, and
+`scripts/check-package-boundaries.mjs` enforces that boundary.
+
 ## 1. Overview and Goals
 
 - **Immutable content-addressed versions.** Each version stores exact `.docx`
@@ -39,17 +44,17 @@ write to a newer version.
 
 ## 2. Package Architecture
 
-The tracker spans three existing packages plus one new package:
+The tracker spans two existing packages plus the tracker package:
 
-- `@scribo/contracts` owns serialisable Zod contracts for tracker metadata,
-  refusals, anchors, and evidence links.
 - `@scribo/core` owns the `DocumentPersistenceAdapter` seam.
-- `@scribo/tracker` owns chain verification, comparison, blame, restore
-  orchestration, and anchor verification.
-- `@scribo/react` optionally exposes a headless hook and controller over
-  `@scribo/tracker`.
+- `@scribo/tracker` owns serialisable Zod contracts for tracker metadata,
+  refusals, anchors, and evidence links, plus chain verification, comparison,
+  blame, restore orchestration, and anchor verification.
+- `@scribo/tracker/react` optionally exposes a headless React hook and
+  controller over `@scribo/tracker`. React is an optional peer dependency; the
+  main `@scribo/tracker` entry has no React import.
 
-### `@scribo/contracts`: `document-tracker.ts`
+### `@scribo/tracker`: `schema.ts`
 
 Strict Zod schemas and inferred types with no DOM, React, Node, auth, or
 database dependencies:
@@ -72,8 +77,8 @@ database dependencies:
 - `TrackerRefusal` / `trackerRefusalSchema` — `code`, non-empty `message`, and
   optional `versionId`, `partName`, `paragraphId`, and `detail`.
 
-Contracts own shapes only. They do not hash, parse packages, persist, or resolve
-identities.
+The tracker schemas own shapes only. They do not hash, parse packages, persist,
+or resolve identities.
 
 ### `@scribo/core`: persistence seam ownership
 
@@ -105,9 +110,17 @@ comparison, blame, anchor, or evidence logic.
 ### `@scribo/tracker`: isolated tracker orchestration
 
 `@scribo/tracker` depends on `@scribo/contracts`, `@scribo/core`, and
-`@scribo/ooxml`. It has no React, DOM, HTTP, auth, database, or Node-specific
-dependency. Its top-level exports, grouped by module, are:
+`@scribo/ooxml`. Its main entry has no React, DOM, HTTP, auth, database, or
+Node-specific dependency; React is an optional peer used only by the
+`@scribo/tracker/react` subpath. Its top-level exports, grouped by module, are:
 
+- `schema.ts` — strict Zod schemas and inferred types `VersionHash`,
+  `versionHashSchema`, `VersionLocator`, `versionLocatorSchema`,
+  `VersionAnchor`, `versionAnchorSchema`, `VersionEvidenceKind`,
+  `versionEvidenceKindSchema`, `VersionEvidenceLink`,
+  `versionEvidenceLinkSchema`, `DocumentVersionMetaWire`,
+  `documentVersionMetaSchema`, `TrackerRefusalCode`,
+  `trackerRefusalCodeSchema`, `TrackerRefusal`, and `trackerRefusalSchema`.
 - `errors.ts` — `TrackerRefusalError`, `isTrackerRefusalError`,
   `toTrackerRefusalError`, `asTrackerRefusalError`, and the
   `TrackerRefusalContext` type.
@@ -191,14 +204,16 @@ as a `TrackerRefusalError`.
 `SaveTrackedVersionInput` contains `documentId`, `baseVersionId`, `bytes`,
 `reason`, optional `lineage`, `authorId`, and `authorName`.
 
-### `@scribo/react`: optional headless hook and controller
+### `@scribo/tracker/react`: optional headless hook and controller
 
-`@scribo/react` exports `useHistoryTracker` and
+`@scribo/tracker/react` exports `useHistoryTracker` and
 `createHistoryTrackerController` over a host-provided
 `DocumentPersistenceAdapter` or an existing `DocumentHistoryTracker`, along with
 the types `HistoryTrackerStatus`, `HistoryTrackerState`, `RestoreHistoryInput`,
 `HistoryTrackerController`, `HistoryTrackerControllerOptions`,
-`UseHistoryTrackerOptions`, and `UseHistoryTrackerResult`.
+`UseHistoryTrackerOptions`, and `UseHistoryTrackerResult`. React is an optional
+peer dependency of `@scribo/tracker`, and the main `@scribo/tracker` entry does
+not import React.
 
 - `HistoryTrackerController` exposes `getState`, `subscribe`, `refresh`,
   `compare`, `loadBlame`, `restore`, `verifyAnchor`, and `clearError`.
@@ -669,7 +684,7 @@ Scribo remains headless and stateless. The host owns:
   append-only writes, atomic optimistic concurrency, unique IDs, immutable blob
   storage, tenant isolation, retention, and migrations. The adapter records
   `restoredFromVersionId` on restores and enforces `expectedBaseVersionId`.
-  Hosts can persist and transmit metadata using the `@scribo/contracts`
+  Hosts can persist and transmit metadata using the `@scribo/tracker`
   schemas.
 - **Identity and access.** Resolving the acting identity, enforcing
   permissions, recording audit logs, and supplying any future identity resolver

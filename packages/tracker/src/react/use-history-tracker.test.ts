@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'bun:test'
-import type { VersionAnchor } from '@scribo/contracts'
 import {
   DocumentPersistenceError,
   createInMemoryDocumentPersistenceAdapter,
@@ -7,18 +6,18 @@ import {
   type DocumentVersionMeta,
 } from '@scribo/core'
 import { OoxmlError } from '@scribo/ooxml'
+
+import type { AnchorVerificationResult } from '../anchors'
+import type { BlameOptions, DocumentBlame } from '../blame'
+import type { CompareVersionsOptions, VersionComparison } from '../compare'
+import { TrackerRefusalError } from '../errors'
+import type { VersionAnchor } from '../schema'
 import {
-  TrackerRefusalError,
   createHistoryTracker,
-  type AnchorVerificationResult,
-  type BlameOptions,
-  type CompareVersionsOptions,
-  type DocumentBlame,
   type DocumentHistoryTracker,
   type HistoryListing,
   type RestoreResult,
-  type VersionComparison,
-} from '@scribo/tracker'
+} from '../tracker'
 import {
   createHistoryTrackerController,
   type HistoryTrackerState,

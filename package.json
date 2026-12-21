@@ -12,7 +12,7 @@
     "check": "bun run typecheck && bun run lint && bun run format:check",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint": "oxlint && bun scripts/check-private-paths.mjs",
+    "lint": "oxlint && bun scripts/check-private-paths.mjs && bun scripts/check-package-boundaries.mjs",
     "playground": "bun run --filter @scribo/playground dev",
     "test": "bun run --workspaces --if-present test",
     "typecheck": "bun run --workspaces --if-present typecheck"

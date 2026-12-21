@@ -1,24 +1,22 @@
 import { useMemo, useSyncExternalStore } from 'react'
-import type { TrackerRefusal, VersionAnchor } from '@scribo/contracts'
 import {
   DocumentPersistenceError,
   type DocumentPersistenceAdapter,
 } from '@scribo/core'
 import { OoxmlError } from '@scribo/ooxml'
+
+import type { AnchorVerificationResult } from '../anchors'
+import type { BlameOptions, DocumentBlame } from '../blame'
+import type { CompareVersionsOptions, VersionComparison } from '../compare'
+import { isTrackerRefusalError, toTrackerRefusalError } from '../errors'
+import type { TrackerRefusal, VersionAnchor } from '../schema'
 import {
   createHistoryTracker,
-  isTrackerRefusalError,
-  toTrackerRefusalError,
-  type AnchorVerificationResult,
-  type BlameOptions,
-  type CompareVersionsOptions,
-  type DocumentBlame,
   type DocumentHistoryTracker,
   type HistoryListing,
   type RestoreResult,
   type RestoreTrackedVersionInput,
-  type VersionComparison,
-} from '@scribo/tracker'
+} from '../tracker'
 
 export type HistoryTrackerStatus = 'idle' | 'loading' | 'ready' | 'error'
 
