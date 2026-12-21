@@ -144,6 +144,10 @@ export function renderBlock(
                 onTextSelection={ctx.onTextSelection}
                 onFocusParagraph={ctx.onFocusParagraph}
                 neighbors={ctx.neighbors}
+                selectionSegment={
+                  ctx.selectionSegments.get(paragraph.id) ?? null
+                }
+                selectionHandlers={ctx.selectionHandlers}
                 restoreCaret={ctx.restoreCaret}
                 verticalCaret={ctx.verticalCaret}
                 editing={ctx.editing}

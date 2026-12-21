@@ -5,6 +5,7 @@ import {
   type ParagraphFace,
 } from './document-page-style'
 import { DEFAULT_TAB_STOP_PX, tabAdvancePx } from './document-page-tabs'
+import type { TextFont } from './document-text-font'
 
 export const MEASURE_FONT = 'Calibri, "Segoe UI", "Liberation Sans", sans-serif'
 
@@ -32,7 +33,7 @@ export function takeFragment(input: {
   maxY: number
   linePx: number
   fontSize: number
-  fontFamily?: string
+  fontFamily?: TextFont
   indent: number
   textIndentPx?: number
   column: ColumnFrame
@@ -135,7 +136,7 @@ export function countLines(
   text: string,
   fontSizePx: number,
   widthPx: number,
-  fontFamily?: string,
+  fontFamily?: TextFont,
   textIndentPx = 0,
 ): number {
   if (!text) return 1
@@ -167,7 +168,7 @@ export function wrapLines(
   text: string,
   fontSizePx: number,
   widthPx: number,
-  fontFamily?: string,
+  fontFamily?: TextFont,
   textIndentPx = 0,
 ): WrappedLine[] {
   if (!text) return [{ text: '', from: 0, to: 0 }]
@@ -218,7 +219,7 @@ export function takeLine(
   offset: number,
   fontSizePx: number,
   widthPx: number,
-  fontFamily = MEASURE_FONT,
+  fontFamily: TextFont = MEASURE_FONT,
 ): number {
   if (offset >= text.length) return 0
   watchFontLoads()
@@ -228,24 +229,31 @@ export function takeLine(
     breaks = new Map()
     lineBreaks.set(text, breaks)
   }
-  const key = `${offset}\u0000${fontSizePx}\u0000${widthPx}\u0000${fontFamily}`
+  const key = `${offset}\u0000${fontSizePx}\u0000${widthPx}\u0000${typeof fontFamily === 'string' ? fontFamily : fontFamily.key}`
   const cached = breaks.get(key)
   if (cached !== undefined) return cached
-  const taken = measureLine(text.slice(offset), fontSizePx, widthPx, fontFamily)
+  const taken = measureLine(
+    text.slice(offset),
+    offset,
+    fontSizePx,
+    widthPx,
+    fontFamily,
+  )
   breaks.set(key, taken)
   return taken
 }
 
 function measureLine(
   rest: string,
+  offset: number,
   fontSizePx: number,
   widthPx: number,
-  fontFamily: string,
+  fontFamily: TextFont,
 ): number {
   if (rest.startsWith('\n')) return 1
   const newline = rest.indexOf('\n')
   const haystack = newline === -1 ? rest : rest.slice(0, newline)
-  if (textWidthPx(haystack, fontSizePx, fontFamily) <= widthPx) {
+  if (textWidthPx(haystack, fontSizePx, fontFamily, offset) <= widthPx) {
     return newline === -1 ? rest.length : newline + 1
   }
   let lo = 1
@@ -253,7 +261,8 @@ function measureLine(
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1
     if (
-      textWidthPx(haystack.slice(0, mid), fontSizePx, fontFamily) <= widthPx
+      textWidthPx(haystack.slice(0, mid), fontSizePx, fontFamily, offset) <=
+      widthPx
     ) {
       lo = mid
     } else {
@@ -283,17 +292,45 @@ function textBoundary(text: string, offset: number): boolean {
   )
 }
 
+/** `offset` is where `text` starts in the text that a mixed font describes. */
 export function textWidthPx(
   text: string,
   fontSizePx: number,
-  fontFamily: string = MEASURE_FONT,
+  fontFamily: TextFont = MEASURE_FONT,
+  offset = 0,
 ): number {
   if (!text) return 0
-  if (!text.includes('\t')) return plainWidthPx(text, fontSizePx, fontFamily)
   let width = 0
+  let at = offset
   for (const [index, piece] of text.split('\t').entries()) {
-    if (index > 0) width += tabAdvancePx(width, [], DEFAULT_TAB_STOP_PX)
-    width += plainWidthPx(piece, fontSizePx, fontFamily)
+    if (index > 0) {
+      width += tabAdvancePx(width, [], DEFAULT_TAB_STOP_PX)
+      at += 1
+    }
+    width += pieceWidthPx(piece, fontSizePx, fontFamily, at)
+    at += piece.length
+  }
+  return width
+}
+
+function pieceWidthPx(
+  text: string,
+  fontSizePx: number,
+  font: TextFont,
+  offset: number,
+): number {
+  if (typeof font === 'string') return plainWidthPx(text, fontSizePx, font)
+  let width = 0
+  for (const span of font.spans) {
+    const from = Math.max(0, span.from - offset)
+    const to = Math.min(text.length, span.to - offset)
+    if (from >= to) continue
+    width += plainWidthPx(
+      text.slice(from, to),
+      span.fontSizePx ?? fontSizePx,
+      span.fontFamily ?? MEASURE_FONT,
+      span.style,
+    )
   }
   return width
 }
@@ -302,11 +339,12 @@ function plainWidthPx(
   text: string,
   fontSizePx: number,
   fontFamily: string,
+  style = '',
 ): number {
   if (!text) return 0
   const ctx = measureContext()
   if (ctx) {
-    const font = `${fontSizePx}px ${fontFamily}`
+    const font = `${style}${fontSizePx}px ${fontFamily}`
     if (measuredFont !== font) {
       ctx.font = font
       measuredFont = font

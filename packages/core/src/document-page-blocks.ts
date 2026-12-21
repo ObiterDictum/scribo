@@ -180,7 +180,7 @@ export function layoutParagraph(
       ),
       linePx,
       fontSize,
-      fontFamily: face.run.fontFamily,
+      fontFamily: measure.font,
       textIndentPx,
       indent,
       column: column(),

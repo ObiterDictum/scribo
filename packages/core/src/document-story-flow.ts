@@ -46,15 +46,25 @@ export function insertRuns(insert: LocalInsert): DocumentTextRunWire[] {
   ]
 }
 
+const insertParagraphs = new WeakMap<LocalInsert, DocumentParagraphWire>()
+
+/**
+ * A new paragraph as the document shows it. The same insert always gives the
+ * same paragraph, so text that has not changed is not measured or drawn again.
+ */
 export function insertParagraphWire(
   insert: LocalInsert,
 ): DocumentParagraphWire {
-  return {
+  const known = insertParagraphs.get(insert)
+  if (known) return known
+  const paragraph: DocumentParagraphWire = {
     id: insert.clientId,
     preservedXmlFragments: [],
     ...insert.painted,
     runs: insertRuns(insert),
   }
+  insertParagraphs.set(insert, paragraph)
+  return paragraph
 }
 
 export function removeInsert(
@@ -100,10 +110,12 @@ export function flowIds(
     }
   }
   const ids: string[] = []
+  // New paragraphs chain one after another, too many deep for recursion.
   const appendInserts = (id: string) => {
-    for (const insert of byAfter.get(id) ?? []) {
-      ids.push(insert.clientId)
-      appendInserts(insert.clientId)
+    const waiting = [...(byAfter.get(id) ?? [])].reverse()
+    for (let next = waiting.pop(); next; next = waiting.pop()) {
+      ids.push(next.clientId)
+      waiting.push(...[...(byAfter.get(next.clientId) ?? [])].reverse())
     }
   }
   for (const id of hostIds) {
@@ -146,17 +158,37 @@ export function resolveInsertAnchor(
   insertById: ReadonlyMap<string, LocalInsert>,
   realIds: ReadonlySet<string>,
 ): string {
-  const start = insert.beforeParagraphId ?? insert.afterParagraphId
-  let id = start
-  const seen = new Set<string>()
-  while (!realIds.has(id)) {
-    if (seen.has(id)) return start
-    seen.add(id)
-    const parent = insertById.get(id)
-    if (!parent) return start
-    id = parent.beforeParagraphId ?? parent.afterParagraphId
+  return insertAnchorResolver(insertById, realIds)(insert)
+}
+
+/**
+ * Finds the saved paragraph each of many inserts hangs from. New paragraphs
+ * chain from one to the next, so what one insert finds serves those after it.
+ */
+export function insertAnchorResolver(
+  insertById: ReadonlyMap<string, LocalInsert>,
+  realIds: ReadonlySet<string>,
+): (insert: LocalInsert) => string {
+  const known = new Map<string, string>()
+  return (insert) => {
+    const start = insert.beforeParagraphId ?? insert.afterParagraphId
+    let id = start
+    const seen = new Set<string>()
+    while (!realIds.has(id)) {
+      const found = known.get(id)
+      if (found !== undefined) {
+        id = found
+        break
+      }
+      if (seen.has(id)) return start
+      seen.add(id)
+      const parent = insertById.get(id)
+      if (!parent) return start
+      id = parent.beforeParagraphId ?? parent.afterParagraphId
+    }
+    for (const visited of seen) known.set(visited, id)
+    return id
   }
-  return id
 }
 
 export function storyBodyParagraphIds(story: DocumentStoryWire): Set<string> {

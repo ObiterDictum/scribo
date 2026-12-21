@@ -233,7 +233,20 @@ function basedOnChain(
   return chain
 }
 
-function faceFromXml(xml: string): ParagraphFace {
+const MAX_FACES = 2000
+const faces = new Map<string, Readonly<ParagraphFace>>()
+
+/** A document repeats few distinct properties, so each is only read once. */
+function faceFromXml(xml: string): Readonly<ParagraphFace> {
+  const cached = faces.get(xml)
+  if (cached) return cached
+  const face = readFace(xml)
+  if (faces.size >= MAX_FACES) faces.clear()
+  faces.set(xml, face)
+  return face
+}
+
+function readFace(xml: string): ParagraphFace {
   const current = withoutTrackedParagraphProperties(xml)
   const pPrBlock = current.match(/<w:pPr\b[\s\S]*?<\/w:pPr>/i)?.[0] ?? ''
   const rest = current.replace(/<w:pPr\b[\s\S]*?<\/w:pPr>/i, '')

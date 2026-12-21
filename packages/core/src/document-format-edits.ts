@@ -55,7 +55,7 @@ export type {
 export { documentFormatToolbar } from './document-format-toolbar'
 export type { FormatTarget, ParagraphRange } from './document-format-toolbar'
 
-function emphasisProperties(item: PendingEmphasis): EmphasisPatch {
+export function emphasisProperties(item: PendingEmphasis): EmphasisPatch {
   return {
     ...(item.bold !== undefined ? { bold: item.bold } : {}),
     ...(item.italic !== undefined ? { italic: item.italic } : {}),

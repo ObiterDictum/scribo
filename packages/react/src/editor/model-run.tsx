@@ -1,4 +1,5 @@
 import type { InlineSpan, InlineProjection } from '@scribo/core'
+import { runFont } from '@scribo/core'
 import { InlineChange } from './inline-change-review'
 import { TRACKED_DELETE_MARK, TRACKED_INSERT_MARK } from '@scribo/core'
 import { createContext, use, useMemo, type ReactNode } from 'react'
@@ -167,9 +168,11 @@ export function ParagraphRunPaint({
                   ? 'true'
                   : undefined
               }
-              className="inline-block h-[1em] align-baseline"
+              className="inline-block h-[1em]"
               style={{
                 width: advance,
+                // On the baseline it would push the line's text down.
+                verticalAlign: 'text-bottom',
                 backgroundColor:
                   selection &&
                   from + index >= selection.from &&
@@ -187,7 +190,7 @@ export function ParagraphRunPaint({
           columnPx += textWidthPx(
             piece,
             runMetrics.fontSizePx ?? face.run.fontSizePx ?? linePx,
-            runMetrics.fontFamily ?? face.run.fontFamily,
+            runFont(runMetrics),
           )
         }
       }

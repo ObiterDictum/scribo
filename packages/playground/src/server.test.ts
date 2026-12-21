@@ -1436,6 +1436,77 @@ describe('Scribo playground HTTP app', () => {
     ).toBe(404)
   })
 
+  it('names a blank document from its first line and saves hundreds of new paragraphs at once', async () => {
+    const app = createPlaygroundApp()
+    const blank = await postJson<DocumentPayload>(
+      app,
+      '/api/documents/blank',
+      {},
+    )
+    expect(blank.response.status).toBe(200)
+    expect(blank.body.title).toBe('Untitled document')
+    const paragraphId = blank.body.model.stories.find(
+      (story) => story.kind === 'document',
+    )?.paragraphs[0]?.id
+    const saved = await postJson<DocumentPayload>(
+      app,
+      `/api/documents/${blank.body.documentId}/edits`,
+      {
+        baseVersionId: blank.body.version.versionId,
+        operations: Array.from({ length: 600 }, (_, index) => ({
+          type: 'insert_paragraph_after',
+          paragraphId,
+          intentId: `new-${String(index)}`,
+          text: index === 0 ? 'Services Agreement' : `Clause ${String(index)}`,
+        })),
+      },
+    )
+    expect(saved.response.status).toBe(200)
+    expect(saved.body.title).toBe('Services Agreement')
+    const texts = saved.body.model.stories
+      .find((story) => story.kind === 'document')
+      ?.paragraphs.map((paragraph) =>
+        paragraph.runs.map((run) => run.text).join(''),
+      )
+    expect(texts).toHaveLength(601)
+    expect(texts?.slice(1, 3)).toEqual(['Services Agreement', 'Clause 1'])
+    expect(texts?.at(-1)).toBe('Clause 599')
+  })
+
+  it('keeps edits that can no longer be saved as a separate copy', async () => {
+    const app = createPlaygroundApp()
+    const created = await postJson<DocumentPayload>(
+      app,
+      '/api/documents/from-profile',
+      { profileId: 'mixed-styles-direct-formatting' },
+    )
+    const { documentId, title, version, summary } = created.body
+    const run = firstNonEmptyRun(summary)
+    const edit = (text: string, asCopy: boolean) =>
+      postJson<DocumentPayload>(app, `/api/documents/${documentId}/edits`, {
+        baseVersionId: version.versionId,
+        operations: [{ type: 'replace_run_text', runId: run.id, text }],
+        author: { id: 'u-elena', name: 'Elena Vance' },
+        asCopy,
+      })
+    expect((await edit('Their wording', false)).response.status).toBe(200)
+    expect((await edit('My wording', false)).response.status).toBe(409)
+
+    const copy = await edit('My wording', true)
+    expect(copy.response.status).toBe(200)
+    expect(copy.body.documentId).not.toBe(documentId)
+    expect(copy.body.title).toBe(`${title} (Elena Vance’s copy)`)
+    expect(copy.body.versions).toHaveLength(1)
+    expect(findRun(copy.body.summary, run.id).text).toBe('My wording')
+
+    const original = await fetchJson<DocumentPayload>(
+      app,
+      `/api/documents/${documentId}`,
+    )
+    expect(original.body.versions).toHaveLength(2)
+    expect(findRun(original.body.summary, run.id).text).toBe('Their wording')
+  })
+
   it('serves the playground over a live ephemeral Bun HTTP server', async () => {
     const app = createPlaygroundApp()
     const server = Bun.serve({

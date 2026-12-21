@@ -346,9 +346,7 @@ export function SemanticCompareView({
                   {change.author ?? 'Unknown author'}
                   {change.date ? ` · ${formatShortDate(change.date)}` : ''}
                 </div>
-                <p className="pg-tracked-text">
-                  {change.text.length > 0 ? change.text : '(empty text)'}
-                </p>
+                <TrackedText kind={change.kind} text={change.text} />
               </li>
             ))}
           </ul>
@@ -380,6 +378,19 @@ export function SemanticCompareView({
       ) : null}
     </>
   )
+}
+
+/** The text of a tracked change; one without text is a break or formatting. */
+export function TrackedText({
+  kind,
+  text,
+}: {
+  readonly kind: string
+  readonly text: string
+}) {
+  if (text.trim().length > 0) return <p className="pg-tracked-text">{text}</p>
+  if (kind !== 'insert' && kind !== 'delete') return null
+  return <p className="pg-muted-line">Paragraph break</p>
 }
 
 function blameAuthor(entry: ParagraphBlame | SentenceBlame) {

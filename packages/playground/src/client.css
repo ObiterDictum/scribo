@@ -880,29 +880,17 @@ body {
   gap: 12px;
 }
 
+/* Only the chosen version shows its actions, so rows do not move under the
+   pointer. */
 .pg-version-row-actions {
-  display: flex;
+  display: none;
   flex-wrap: wrap;
-  gap: 12px;
-  max-height: 0;
-  margin-top: 0;
-  overflow: hidden;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transition:
-    max-height 120ms ease,
-    opacity 120ms ease;
+  gap: 4px 12px;
+  margin-top: 6px;
 }
 
-.pg-version-item:hover .pg-version-row-actions,
-.pg-version-item:focus-within .pg-version-row-actions,
 .pg-version-item.is-selected .pg-version-row-actions {
-  max-height: 32px;
-  margin-top: 6px;
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
+  display: flex;
 }
 
 /* ── Compare tab ────────────────────────────────────────────────────── */

@@ -23,7 +23,12 @@ import {
   paragraphPlainText,
   sliceContainsOffset,
 } from '@scribo/core'
-import { firstLineIndentPx, wrapLines } from '@scribo/core'
+import {
+  firstLineIndentPx,
+  fontFrom,
+  paragraphFont,
+  wrapLines,
+} from '@scribo/core'
 import type { ListMarker } from '@scribo/core'
 import { NoteLabel } from './footnote-navigation'
 import type { NoteKind } from '@scribo/core'
@@ -224,16 +229,21 @@ export function ModelParagraphInner({
       : undefined
   const faceCss = paragraphCss(face)
   const onBodyEdge = continuation || start > 0 || Boolean(listMarker)
+  const font = useMemo(
+    () =>
+      fontFrom(paragraphFont(projection.paragraph, face, styles), displayStart),
+    [projection, face, styles, displayStart],
+  )
   const lines = useMemo(
     () =>
       wrapLines(
         displayText,
         face.run.fontSizePx ?? linePx,
         wrapWidthPx && wrapWidthPx > 0 ? wrapWidthPx : Number.POSITIVE_INFINITY,
-        face.run.fontFamily,
+        font,
         firstLineIndentPx(face, onBodyEdge),
       ),
-    [displayText, face, linePx, wrapWidthPx, onBodyEdge],
+    [displayText, face, font, linePx, wrapWidthPx, onBodyEdge],
   )
   const editorHeight = lines.length * linePx
   const holdsCaret =
@@ -275,7 +285,7 @@ export function ModelParagraphInner({
     selectionHandlers
       ? {
           ...selectionHandlers,
-          range: localSelection ?? null,
+          range: selectionHandlers.active ? (localSelection ?? null) : null,
           focus:
             selectionHandlers.active &&
             restoreCaret?.paragraphId === paragraph.id
@@ -285,6 +295,11 @@ export function ModelParagraphInner({
             selectionHandlers.onExtend(
               toModelEndpoint(focus, paragraph.id, start),
               toModelEndpoint(anchor, paragraph.id, start),
+            ),
+          onDocumentEdge: (edge, anchor) =>
+            selectionHandlers.onDocumentEdge(
+              edge,
+              anchor && toModelEndpoint(anchor, paragraph.id, start),
             ),
           onPasteText: selectionHandlers.onPasteText
             ? (text, from, to) =>

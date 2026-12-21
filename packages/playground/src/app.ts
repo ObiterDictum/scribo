@@ -22,6 +22,7 @@ import {
   OoxmlError,
   applyDocumentEdits,
   compareOoxmlPackages,
+  createBlankDocx,
   loadOoxmlZipEntries,
   parseDocx,
   serialiseDocx,
@@ -35,7 +36,8 @@ import { summariseDocument, type DocumentSummary } from './model-summary'
 import { PLAYGROUND_HTML } from './ui'
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
-const MAX_JSON_BYTES = 1024 * 1024
+const MAX_JSON_BYTES = 10 * 1024 * 1024
+const UNTITLED = 'Untitled document'
 const MAX_REASON_LENGTH = 500
 const LOCAL_AUTHOR_NAME = 'Local user'
 const MAX_AUTHOR_FIELD_LENGTH = 100
@@ -491,6 +493,75 @@ export function createPlaygroundApp(): PlaygroundApp {
     })
   }
 
+  /** What a new document is called once something has been written in it. */
+  function firstLine(model: DocumentModelWire): string | undefined {
+    const story = model.stories.find((item) => item.kind === 'document')
+    for (const paragraph of story?.paragraphs ?? []) {
+      const text = paragraph.runs
+        .map((run) => run.text)
+        .join('')
+        .replace(/\s+/gu, ' ')
+        .trim()
+      if (text)
+        return text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text
+    }
+    return undefined
+  }
+
+  async function createDocument(input: {
+    title: string
+    downloadName?: string
+    bytes: Uint8Array
+    reason: string
+    author: AuthorIdentity | null
+    document?: Awaited<ReturnType<typeof parseDocx>>
+  }) {
+    const { title, bytes, reason, author } = input
+    const document = input.document ?? (await parseDocx(bytes))
+    const info: StoredDocumentInfo = {
+      title,
+      downloadName: input.downloadName ?? safeDownloadFilename(title),
+    }
+    const documentId = nextDocumentId()
+    const meta = await adapter.saveVersion({
+      documentId,
+      baseVersionId: null,
+      bytes,
+      reason,
+      ...authorFields(author),
+    })
+    documents.set(documentId, info)
+    return jsonResponse(
+      buildDocumentPayload(
+        documentId,
+        info,
+        meta,
+        await adapter.listVersions(documentId),
+        summariseDocument(document),
+        document.model,
+      ),
+    )
+  }
+
+  async function handleBlank(request: Request) {
+    const parsedBody = await readJsonObject(request)
+    if (!parsedBody.ok) return parsedBody.response
+    const authorResult = parseOptionalAuthor(parsedBody.value.author)
+    if (!authorResult.ok) {
+      return errorResponse(400, authorResult.error, 'invalid_author')
+    }
+    const { title } = parsedBody.value
+    return createDocument({
+      title:
+        typeof title === 'string' && title.trim() !== ''
+          ? title.trim()
+          : UNTITLED,
+      bytes: await createBlankDocx(),
+      reason: 'Blank document',
+      author: authorResult.value,
+    })
+  }
+
   async function handleFromProfile(request: Request) {
     const parsedBody = await readJsonObject(request)
     if (!parsedBody.ok) return parsedBody.response
@@ -513,33 +584,13 @@ export function createPlaygroundApp(): PlaygroundApp {
     if (!profile) {
       return errorResponse(404, 'Unknown corpus profile.', 'profile_not_found')
     }
-    const bytes = await buildConformanceCorpusFixture(profile.id)
-    const document = await parseDocx(bytes)
-    const summary = summariseDocument(document)
-    const documentId = nextDocumentId()
-    const info: StoredDocumentInfo = {
+    return createDocument({
       title: profile.title,
       downloadName: `${profile.id}.docx`,
-    }
-    const meta = await adapter.saveVersion({
-      documentId,
-      baseVersionId: null,
-      bytes,
+      bytes: await buildConformanceCorpusFixture(profile.id),
       reason: `Created from the ${profile.title} sample`,
-      ...authorFields(author),
+      author,
     })
-    documents.set(documentId, info)
-    const versions = await adapter.listVersions(documentId)
-    return jsonResponse(
-      buildDocumentPayload(
-        documentId,
-        info,
-        meta,
-        versions,
-        summary,
-        document.model,
-      ),
-    )
   }
 
   async function readUpload(request: Request): Promise<UploadResult> {
@@ -677,33 +728,13 @@ export function createPlaygroundApp(): PlaygroundApp {
   async function handleUpload(request: Request) {
     const upload = await readUpload(request)
     if (!upload.ok) return upload.response
-    const { bytes, filename, author, document } = upload
-    const summary = summariseDocument(document)
-    const title = deriveTitle(filename)
-    const info: StoredDocumentInfo = {
-      title,
-      downloadName: safeDownloadFilename(title),
-    }
-    const documentId = nextDocumentId()
-    const meta = await adapter.saveVersion({
-      documentId,
-      baseVersionId: null,
-      bytes,
+    return createDocument({
+      title: deriveTitle(upload.filename),
+      bytes: upload.bytes,
       reason: 'Uploaded from a local .docx file',
-      ...authorFields(author),
+      author: upload.author,
+      document: upload.document,
     })
-    documents.set(documentId, info)
-    const versions = await adapter.listVersions(documentId)
-    return jsonResponse(
-      buildDocumentPayload(
-        documentId,
-        info,
-        meta,
-        versions,
-        summary,
-        document.model,
-      ),
-    )
   }
 
   async function handleReviewReturnedDraft(
@@ -833,13 +864,15 @@ export function createPlaygroundApp(): PlaygroundApp {
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
-    const milestones = await tracker.listMilestones(documentId)
-    if (milestones.some((milestone) => milestone.final)) {
-      throw new TrackerRefusalError('document_final')
-    }
     const bodyResult = await readJsonObject(request)
     if (!bodyResult.ok) return bodyResult.response
     const body = bodyResult.value
+    // Edits that can no longer be saved here can still be kept separately.
+    const asCopy = body.asCopy === true
+    const milestones = await tracker.listMilestones(documentId)
+    if (!asCopy && milestones.some((milestone) => milestone.final)) {
+      throw new TrackerRefusalError('document_final')
+    }
 
     const baseVersionId = body.baseVersionId
     if (typeof baseVersionId !== 'string' || baseVersionId.length === 0) {
@@ -912,6 +945,15 @@ export function createPlaygroundApp(): PlaygroundApp {
       )
     }
 
+    if (asCopy) {
+      return createDocument({
+        title: `${info.title} (${author?.name ?? LOCAL_AUTHOR_NAME}’s copy)`,
+        bytes: editedBytes,
+        reason: reasonResult.value ?? `Copied from ${info.title}`,
+        author,
+      })
+    }
+
     let saved
     try {
       saved = await adapter.saveVersion({
@@ -937,11 +979,17 @@ export function createPlaygroundApp(): PlaygroundApp {
 
     const versions = await adapter.listVersions(documentId)
     const editedDocument = await parseDocx(editedBytes)
+    const title =
+      info.title === UNTITLED ? firstLine(editedDocument.model) : undefined
+    const named: StoredDocumentInfo = title
+      ? { title, downloadName: safeDownloadFilename(title) }
+      : info
+    documents.set(documentId, named)
     const summary = summariseDocument(editedDocument)
     return jsonResponse(
       buildDocumentPayload(
         documentId,
-        info,
+        named,
         saved,
         versions,
         summary,
@@ -1284,6 +1332,13 @@ export function createPlaygroundApp(): PlaygroundApp {
     if (segments[0] === 'api' && segments[1] === 'documents') {
       if (segments.length === 2 && method === 'GET') {
         return handleListDocuments()
+      }
+      if (
+        segments.length === 3 &&
+        method === 'POST' &&
+        segments[2] === 'blank'
+      ) {
+        return handleBlank(request)
       }
       if (
         segments.length === 3 &&

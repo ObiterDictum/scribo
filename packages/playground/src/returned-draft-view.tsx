@@ -6,6 +6,7 @@ import type {
 
 import {
   Redline,
+  TrackedText,
   changeKindLabel,
   formatShortDate,
   versionLabel,
@@ -59,9 +60,7 @@ function RevisionList({
               {revision.author ?? 'Unknown author'}
               {revision.date ? ` · ${formatShortDate(revision.date)}` : ''}
             </div>
-            {revision.text.trim().length > 0 ? (
-              <p className="pg-tracked-text">{revision.text}</p>
-            ) : null}
+            <TrackedText kind={revision.kind} text={revision.text} />
           </li>
         ))}
       </ul>

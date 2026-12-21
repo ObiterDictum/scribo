@@ -24,7 +24,10 @@ const DOCUMENT_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
         <w:t xml:space="preserve"></w:t>
       </w:r>
     </w:p>
-    <w:sectPr/>
+    <w:sectPr>
+      <w:pgSz w:w="11906" w:h="16838"/>
+      <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/>
+    </w:sectPr>
   </w:body>
 </w:document>`
 
@@ -39,6 +42,9 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
     <w:name w:val="Normal"/>
     <w:qFormat/>
+    <w:pPr>
+      <w:spacing w:after="160" w:line="259" w:lineRule="auto"/>
+    </w:pPr>
     <w:rPr>
       <w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/>
       <w:sz w:val="22"/>
@@ -48,10 +54,12 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   <w:style w:type="paragraph" w:styleId="Heading1">
     <w:name w:val="heading 1"/>
     <w:basedOn w:val="Normal"/>
+    <w:next w:val="Normal"/>
     <w:qFormat/>
     <w:pPr>
       <w:keepNext/>
       <w:keepLines/>
+      <w:spacing w:before="360" w:after="120"/>
       <w:outlineLvl w:val="0"/>
     </w:pPr>
     <w:rPr>
@@ -64,10 +72,12 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   <w:style w:type="paragraph" w:styleId="Heading2">
     <w:name w:val="heading 2"/>
     <w:basedOn w:val="Normal"/>
+    <w:next w:val="Normal"/>
     <w:qFormat/>
     <w:pPr>
       <w:keepNext/>
       <w:keepLines/>
+      <w:spacing w:before="240" w:after="80"/>
       <w:outlineLvl w:val="1"/>
     </w:pPr>
     <w:rPr>
@@ -80,10 +90,12 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   <w:style w:type="paragraph" w:styleId="Heading3">
     <w:name w:val="heading 3"/>
     <w:basedOn w:val="Normal"/>
+    <w:next w:val="Normal"/>
     <w:qFormat/>
     <w:pPr>
       <w:keepNext/>
       <w:keepLines/>
+      <w:spacing w:before="200" w:after="80"/>
       <w:outlineLvl w:val="2"/>
     </w:pPr>
     <w:rPr>
@@ -96,6 +108,7 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   <w:style w:type="paragraph" w:styleId="Title">
     <w:name w:val="Title"/>
     <w:basedOn w:val="Normal"/>
+    <w:next w:val="Normal"/>
     <w:qFormat/>
     <w:pPr>
       <w:keepNext/>
@@ -109,6 +122,7 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
   <w:style w:type="paragraph" w:styleId="Quote">
     <w:name w:val="Quote"/>
     <w:basedOn w:val="Normal"/>
+    <w:next w:val="Normal"/>
     <w:qFormat/>
     <w:rPr>
       <w:i/>
@@ -149,7 +163,7 @@ const NUMBERING_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
       <w:numFmt w:val="decimal"/>
       <w:lvlText w:val="%1."/>
       <w:pPr>
-        <w:ind w:left="720" w:hanging="360"/>
+        <w:ind w:left="720" w:hanging="720"/>
       </w:pPr>
     </w:lvl>
     <w:lvl w:ilvl="1">
@@ -157,7 +171,7 @@ const NUMBERING_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
       <w:numFmt w:val="decimal"/>
       <w:lvlText w:val="%1.%2."/>
       <w:pPr>
-        <w:ind w:left="1440" w:hanging="360"/>
+        <w:ind w:left="1440" w:hanging="720"/>
       </w:pPr>
     </w:lvl>
     <w:lvl w:ilvl="2">
@@ -165,7 +179,7 @@ const NUMBERING_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
       <w:numFmt w:val="decimal"/>
       <w:lvlText w:val="%1.%2.%3."/>
       <w:pPr>
-        <w:ind w:left="2160" w:hanging="360"/>
+        <w:ind w:left="2340" w:hanging="900"/>
       </w:pPr>
     </w:lvl>
   </w:abstractNum>

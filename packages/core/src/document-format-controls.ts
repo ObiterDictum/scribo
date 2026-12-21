@@ -76,7 +76,8 @@ function runsCoveringRange(
   for (const run of paragraph.runs) {
     const end = cursor + run.text.length
     if (from === to) {
-      if (from >= cursor && from < end) return [run]
+      // Typing continues the text before the caret, so show its formatting.
+      if (end > cursor && from <= end) return [run]
     } else if (Math.max(from, cursor) < Math.min(to, end)) {
       covered.push(run)
     }
@@ -116,8 +117,15 @@ function coveredRuns(
   format: FormatDrafts,
   drafts: Record<string, string> | undefined,
   extraRuns: ExtraRuns | undefined,
+  inserts: readonly LocalInsert[],
 ): DocumentParagraphWire['runs'] {
   return ranges.flatMap((range) => {
+    const insert = inserts.find((item) => item.clientId === range.paragraphId)
+    if (insert)
+      return runsCoveringRange(
+        formattedParagraphDraft(insertParagraphWire(insert), format),
+        range,
+      )
     const stored = selectedParagraph(model, range.paragraphId)
     if (!stored) return []
     const painted = formattedParagraphDraft(stored, format)
@@ -166,7 +174,14 @@ export function formatControlState(
     editableOrInsertParagraph(model, inserts, id)
   const stored = storedFor(paragraphId ?? '')
   const paragraph = stored ? formattedParagraphDraft(stored, format) : undefined
-  const covered = coveredRuns(model, emphasisRanges, format, drafts, extraRuns)
+  const covered = coveredRuns(
+    model,
+    emphasisRanges,
+    format,
+    drafts,
+    extraRuns,
+    inserts,
+  )
   const numPr = paragraph
     ? (format.numbering[paragraph.id] ??
       paragraphNumPr(paragraph, model.styles))

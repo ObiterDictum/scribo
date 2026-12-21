@@ -1,4 +1,8 @@
-import { stepSelectionFocus } from '@scribo/core'
+import {
+  stepSelectionFocus,
+  type ArrowNeighbor,
+  type SelectionEndpoint,
+} from '@scribo/core'
 import type { KeyboardEvent } from 'react'
 import type { InlineSlice } from '@scribo/core'
 import type { WrappedLine } from '@scribo/core'
@@ -47,6 +51,40 @@ function modifiedOffset(
         .map((part) => part.index)
         .reverse()
         .find((at) => at < offset) ?? 0)
+}
+
+/** Where Shift with Home, End, or a word or paragraph jump moves to. */
+export function extendedEndpoint(
+  key: string,
+  input: {
+    paragraphId: string
+    text: string
+    lines: WrappedLine[]
+    offset: number
+    previous?: ArrowNeighbor
+    next?: ArrowNeighbor
+  },
+): SelectionEndpoint {
+  const { paragraphId, text, lines, offset, previous, next } = input
+  const back = key === 'ArrowLeft' || key === 'ArrowUp'
+  if (back && offset === 0 && previous)
+    return {
+      paragraphId: previous.id,
+      offset: key === 'ArrowUp' ? 0 : previous.text.length,
+    }
+  if (!back && key.startsWith('Arrow') && offset === text.length && next)
+    return {
+      paragraphId: next.id,
+      offset: key === 'ArrowDown' ? next.text.length : 0,
+    }
+  if (key === 'ArrowUp') return { paragraphId, offset: 0 }
+  if (key === 'ArrowDown') return { paragraphId, offset: text.length }
+  const line = key === 'Home' || key === 'End'
+  const right = key === 'End' || key === 'ArrowRight'
+  return {
+    paragraphId,
+    offset: modifiedOffset(text, lines, offset, right, false, line),
+  }
 }
 
 export function moveInlineSelection(

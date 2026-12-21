@@ -8,11 +8,9 @@ import {
   paragraphClickCaret,
   pageClickCaret,
 } from './model-click-caret'
-import { selectedParagraphText } from './painted-text'
 import { clearVerticalColumn, type VerticalCaretColumn } from '@scribo/core'
 
 export type ModelPageHandlers = {
-  onMouseDown: (event: MouseEvent<HTMLElement>) => void
   onClick: (event: MouseEvent<HTMLElement>) => void
 }
 
@@ -46,18 +44,9 @@ export function pageClickHandlers(input: {
   } = input
 
   return {
-    onMouseDown: (event) => {
-      event.currentTarget.dataset.pointerDown = `${event.clientX},${event.clientY}`
-    },
     onClick: (event) => {
       if (!editing) return
       if (!(event.target instanceof Element)) return
-      const down = event.currentTarget.dataset.pointerDown
-      delete event.currentTarget.dataset.pointerDown
-      if (down && down !== `${event.clientX},${event.clientY}`) {
-        editDraggedText(event.currentTarget, editableIds, onSelectParagraph)
-        return
-      }
       const endOffset = (id: string) =>
         blockEndOffset(
           id,
@@ -123,30 +112,4 @@ export function pageClickHandlers(input: {
       }
     },
   }
-}
-
-/** Opens the paragraph a drag selected text in, with that text selected. */
-function editDraggedText(
-  page: HTMLElement,
-  editableIds: ReadonlySet<string>,
-  onSelectParagraph: (paragraphId: string, offset?: number) => void,
-) {
-  const dragged = selectedParagraphText(page)
-  const paragraphId = dragged?.paragraph.dataset.paragraphId
-  if (!dragged || !paragraphId || !editableIds.has(paragraphId)) return
-  const { from, to, backward } = dragged
-  onSelectParagraph(paragraphId, from)
-  requestAnimationFrame(() => {
-    const field = document.activeElement
-    if (!(field instanceof HTMLTextAreaElement)) return
-    const slice = field.closest<HTMLElement>('[data-paragraph-id]')
-    if (slice?.dataset.paragraphId !== paragraphId) return
-    // The field holds this page's part of the text, tracked removals included.
-    const start = field.selectionStart
-    field.setSelectionRange(
-      start,
-      start + (to - from),
-      backward ? 'backward' : 'forward',
-    )
-  })
 }

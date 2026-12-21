@@ -8,7 +8,7 @@ import type { FormatDrafts } from './document-format-types'
 import type { ParagraphRange } from './document-format-toolbar'
 import { documentStory, editableParagraph } from './document-model-text'
 import { blockText, type ExtraRuns } from './document-word-edits'
-import { resolveInsertAnchor, type LocalInsert } from './document-story-flow'
+import { insertAnchorResolver, type LocalInsert } from './document-story-flow'
 import type { StructuralPlacement } from './document-structure-conflicts'
 import {
   structuralDraftSchema,
@@ -151,9 +151,7 @@ export function documentLegalToolbar({
         format,
         breaks,
         insertAnchors: new Set(
-          inserts.map((insert) =>
-            resolveInsertAnchor(insert, insertById, realIds),
-          ),
+          inserts.map(insertAnchorResolver(insertById, realIds)),
         ),
         structures,
         queuedRefresh: false,

@@ -60,6 +60,24 @@ function highlightPressed(value: HighlightValue | null) {
   return value !== null && value !== 'none'
 }
 
+/** The parts of a formatting choice that the controls show. */
+function shownEmphasis(patch: EmphasisPatch = {}) {
+  const { bold, italic, underline, strikethrough } = patch
+  return {
+    ...(bold === undefined ? {} : { bold: bold === true }),
+    ...(italic === undefined ? {} : { italic: italic === true }),
+    ...(underline === undefined ? {} : { underline: underline === true }),
+    ...(strikethrough === undefined
+      ? {}
+      : { strikethrough: strikethrough === true }),
+    ...(patch.fontFamily === undefined ? {} : { fontFamily: patch.fontFamily }),
+    ...(patch.fontSize === undefined ? {} : { fontSize: patch.fontSize }),
+    ...(patch.colour === undefined ? {} : { colour: patch.colour }),
+    ...(patch.highlight === undefined ? {} : { highlight: patch.highlight }),
+    ...(patch.vertAlign === undefined ? {} : { vertAlign: patch.vertAlign }),
+  }
+}
+
 function runSpan(
   paragraph: DocumentParagraphWire,
   runId: string,
@@ -90,6 +108,11 @@ export function documentFormatToolbar(
   inserts: readonly LocalInsert[] = [],
   /** Formats text in new paragraphs, which has no saved runs to refer to. */
   onInsertEmphasis?: (range: ParagraphRange, patch: EmphasisPatch) => void,
+  /** With nothing selected, formats what is typed next instead of the run. */
+  typing?: {
+    patch: EmphasisPatch
+    onChange: (patch: EmphasisPatch) => void
+  },
 ) {
   const ranges: ReadonlyArray<ParagraphRange> =
     target.kind === 'selection'
@@ -99,7 +122,7 @@ export function documentFormatToolbar(
     target.kind === 'selection'
       ? ranges.filter((range) => range.from !== range.to)
       : ranges
-  const controls = formatControlState(
+  const stored = formatControlState(
     model,
     format,
     paragraphId,
@@ -109,11 +132,17 @@ export function documentFormatToolbar(
     extraRuns,
     inserts,
   )
+  const atCaret = target.kind === 'caret' ? typing : undefined
+  const controls = { ...stored, ...shownEmphasis(atCaret?.patch) }
   const storedFor = (id: string | null) =>
     editableOrInsertParagraph(model, inserts, id)
   const section = sectionFormatState(model, format.section)
   const nothingSelected = target.kind === 'selection' && emphasis.length === 0
   const toggle = (patch: EmphasisPatch) => {
+    if (atCaret) {
+      atCaret.onChange({ ...atCaret.patch, ...patch })
+      return
+    }
     const insertIds = new Set(inserts.map((insert) => insert.clientId))
     const stored: ParagraphRange[] = []
     for (const range of emphasis) {

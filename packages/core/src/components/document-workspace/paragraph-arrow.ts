@@ -18,6 +18,7 @@ import {
   wrapLines,
   type WrappedLine,
 } from '../../document-page-flow'
+import { paragraphFont } from '../../document-text-font'
 import { paragraphFace } from '../../document-page-style'
 import { tableCellNeighbours } from '../../document-page-tables'
 import { paragraphListIndent } from '../../document-page-lists'
@@ -247,7 +248,9 @@ function arrowNeighbor(
     text,
     fontSizePx,
     wrapWidthPx && wrapWidthPx > 0 ? wrapWidthPx : Number.POSITIVE_INFINITY,
-    face?.run.fontFamily,
+    paragraph && face
+      ? paragraphFont(paragraph, face, ctx.model.styles)
+      : undefined,
     firstLinePx,
   )
   return { id, text, lines, ...(insert ? { insert: true } : {}) }
