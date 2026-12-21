@@ -69,6 +69,26 @@
         "react": "^19.0.0",
       },
     },
+    "packages/tracker": {
+      "name": "@scribo/tracker",
+      "version": "0.0.0",
+      "dependencies": {
+        "@scribo/contracts": "workspace:*",
+        "@scribo/core": "workspace:*",
+        "@scribo/ooxml": "workspace:*",
+        "zod": "^4.3.6",
+      },
+      "devDependencies": {
+        "@types/react": "^19.2.2",
+        "react": "^19.2.2",
+      },
+      "peerDependencies": {
+        "react": "^19.0.0",
+      },
+      "optionalPeers": [
+        "react",
+      ],
+    },
   },
   "packages": {
     "@nodable/entities": ["@nodable/entities@3.1.0", "", {}, "sha512-LsS/DjHr+uDM647Gru/cA8+J3a3HfhttwCKLyuoyN7yXTFCxKBtSgMQBvrW9yNPa2/zDRUNuGPaH5QUFoa4arQ=="],
@@ -120,6 +140,8 @@
     "@scribo/playground": ["@scribo/playground@workspace:packages/playground"],
 
     "@scribo/react": ["@scribo/react@workspace:packages/react"],
+
+    "@scribo/tracker": ["@scribo/tracker@workspace:packages/tracker"],
 
     "@types/bun": ["@types/bun@1.4.2", "", { "dependencies": { "bun-types": "1.4.2" } }, "sha512-GimotNn7+ZV0uVArItBbriZsR1oNf0+WTzPkdcFrzShI7k2norL0uzEaJT8T33dWr7O/c9ZDuAFQrctKCi72oQ=="],
 
