@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { clampZoom, computeFitZoom } from './zoom'
+import { clampZoom, computeFitLayout, computeFitZoom } from './zoom'
 
 describe('computeFitZoom', () => {
   it('computes the zoom that exactly fits the page and chrome', () => {
@@ -79,5 +79,42 @@ describe('clampZoom', () => {
     expect(clampZoom(10)).toBe(50)
     expect(clampZoom(500)).toBe(200)
     expect(clampZoom(Number.NaN)).toBe(100)
+  })
+})
+
+describe('computeFitLayout', () => {
+  const base = {
+    pageWidth: 816,
+    requestedZoom: 100,
+    fixedChromeWidth: 28,
+    paddingX: 12,
+    minPaddingX: 4,
+  }
+
+  it('keeps full padding and the requested zoom when there is room', () => {
+    expect(computeFitLayout({ ...base, availableWidth: 1000 })).toEqual({
+      zoom: 100,
+      paddingX: 12,
+    })
+  })
+
+  it('shrinks padding before zoom when the page is only slightly too wide', () => {
+    expect(computeFitLayout({ ...base, availableWidth: 857 })).toEqual({
+      zoom: 100,
+      paddingX: 6,
+    })
+  })
+
+  it('zooms out at minimum padding once padding is used up', () => {
+    const layout = computeFitLayout({ ...base, availableWidth: 700 })
+    expect(layout.paddingX).toBe(4)
+    expect(layout.zoom).toBe(81.37)
+    expect(28 + 8 + (816 * layout.zoom) / 100).toBeLessThanOrEqual(700)
+  })
+
+  it('never enlarges past the requested zoom', () => {
+    expect(
+      computeFitLayout({ ...base, requestedZoom: 75, availableWidth: 2000 }),
+    ).toEqual({ zoom: 75, paddingX: 12 })
   })
 })

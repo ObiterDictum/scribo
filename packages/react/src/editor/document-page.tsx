@@ -9,12 +9,14 @@ export function DocumentDesk({
   deskRef,
   paperWidth = null,
   horizontalScroll = true,
+  paddingX = 12,
 }: {
   children: ReactNode
   overlay?: ReactNode
   deskRef?: RefObject<HTMLDivElement | null>
   paperWidth?: number | null
   horizontalScroll?: boolean
+  paddingX?: number
 }) {
   const ownRef = useRef<HTMLDivElement>(null)
   useSplitDeskMetrics(deskRef ?? ownRef, paperWidth)
@@ -27,7 +29,7 @@ export function DocumentDesk({
     >
       <div
         className="mx-auto flex w-max min-w-full flex-col items-center"
-        style={{ padding: '16px 12px 56px' }}
+        style={{ padding: `16px ${String(paddingX)}px 56px` }}
       >
         {children}
       </div>

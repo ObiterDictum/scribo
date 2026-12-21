@@ -58,7 +58,7 @@ import {
 } from './side-panel-width'
 import {
   clampZoom,
-  computeFitZoom,
+  computeFitLayout,
   formatZoom,
   MAX_ZOOM,
   MIN_ZOOM,
@@ -114,9 +114,12 @@ type FindMatch = {
 const EMPTY_EDITOR_STATE = emptyEditorState()
 const EMPTY_FORMAT = emptyFormatDrafts
 const EMPTY_IMAGE_URLS: Record<string, string> = {}
-// Horizontal desk padding (12px each side) plus the 20px vertical ruler and
-// the 8px gap beside it. The horizontal ruler uses a matching 28px inset.
-const DESK_PADDING_X = 24
+// Horizontal desk padding per side. Fit-to-width gives this up, down to the
+// minimum, before it reduces the zoom.
+const DESK_PADDING_X = 12
+const DESK_MIN_PADDING_X = 4
+// The 20px vertical ruler and the 8px gap beside it. The horizontal ruler
+// uses a matching 28px inset.
 const RULER_CHROME_WIDTH = 28
 
 function newDraftId() {
@@ -654,24 +657,29 @@ export function ScriboEditor({
     () => pages.reduce((widest, page) => Math.max(widest, page.box.widthPx), 0),
     [pages],
   )
-  const fitChromeWidth =
-    DESK_PADDING_X + (rulerShown && view === 'print' ? RULER_CHROME_WIDTH : 0)
-  const fitZoom = useMemo(() => {
-    if (deskWidth === null || deskWidth <= 0 || widestPageWidth <= 0) {
+  const fitRulerWidth = rulerShown && view === 'print' ? RULER_CHROME_WIDTH : 0
+  const fitLayout = useMemo(() => {
+    if (
+      activeZoomMode !== 'fit-width' ||
+      deskWidth === null ||
+      deskWidth <= 0 ||
+      widestPageWidth <= 0
+    ) {
       return null
     }
-    return computeFitZoom({
+    return computeFitLayout({
       availableWidth: deskWidth,
       pageWidth: widestPageWidth,
-      chromeWidth: fitChromeWidth,
+      requestedZoom,
+      fixedChromeWidth: fitRulerWidth,
+      paddingX: DESK_PADDING_X,
+      minPaddingX: DESK_MIN_PADDING_X,
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,
     })
-  }, [deskWidth, fitChromeWidth, widestPageWidth])
-  const currentZoom =
-    activeZoomMode === 'fit-width' && fitZoom !== null
-      ? Math.min(requestedZoom, fitZoom)
-      : requestedZoom
+  }, [activeZoomMode, deskWidth, fitRulerWidth, requestedZoom, widestPageWidth])
+  const currentZoom = fitLayout?.zoom ?? requestedZoom
+  const deskPaddingX = fitLayout?.paddingX ?? DESK_PADDING_X
 
   useZoomScrollAnchor(deskRef, currentZoom)
 
@@ -1080,6 +1088,7 @@ export function ScriboEditor({
           deskRef={deskRef}
           paperWidth={pages[0]?.box.widthPx ?? null}
           horizontalScroll={activeZoomMode !== 'fit-width'}
+          paddingX={deskPaddingX}
         >
           <div className="flex w-full min-w-0 flex-col items-center gap-6">
             {rulerShown && ruler && view === 'print' ? (

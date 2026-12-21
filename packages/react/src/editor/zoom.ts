@@ -42,3 +42,57 @@ export function clampZoom(value: number): number {
 export function formatZoom(value: number): string {
   return String(Math.round(value * 100) / 100)
 }
+
+export interface FitLayoutInput {
+  /** Width available to the document desk, excluding its scrollbar. */
+  availableWidth: number
+  /** Logical (unscaled) width of the widest page. */
+  pageWidth: number
+  /** Zoom the user asked for. Fit never enlarges past it. */
+  requestedZoom: number
+  /** Non-scaling width that cannot shrink, such as the vertical ruler. */
+  fixedChromeWidth?: number
+  /** Preferred horizontal desk padding on each side. */
+  paddingX: number
+  /** Smallest horizontal desk padding on each side before zooming out. */
+  minPaddingX: number
+  minZoom?: number
+  maxZoom?: number
+}
+
+export interface FitLayout {
+  zoom: number
+  paddingX: number
+}
+
+/**
+ * Fit-to-width layout that gives up desk padding before page size: the
+ * padding shrinks towards `minPaddingX` first, and only when the page still
+ * does not fit is the zoom reduced below `requestedZoom`.
+ */
+export function computeFitLayout({
+  availableWidth,
+  pageWidth,
+  requestedZoom,
+  fixedChromeWidth = 0,
+  paddingX,
+  minPaddingX,
+  minZoom = MIN_ZOOM,
+  maxZoom = MAX_ZOOM,
+}: FitLayoutInput): FitLayout {
+  const tightFit = computeFitZoom({
+    availableWidth,
+    pageWidth,
+    chromeWidth: fixedChromeWidth + minPaddingX * 2,
+    minZoom,
+    maxZoom,
+  })
+  const zoom = Math.min(requestedZoom, tightFit)
+  if (!Number.isFinite(availableWidth) || pageWidth <= 0) {
+    return { zoom, paddingX }
+  }
+  const spare =
+    (availableWidth - fixedChromeWidth - (pageWidth * zoom) / 100) / 2
+  const fitted = Math.min(paddingX, Math.max(minPaddingX, Math.floor(spare)))
+  return { zoom, paddingX: fitted }
+}

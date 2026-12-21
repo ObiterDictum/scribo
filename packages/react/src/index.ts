@@ -24,10 +24,13 @@ export { useToolbarLayout } from './editor/toolbar-layout'
 export type { ToolbarLayout } from './editor/toolbar-layout'
 export {
   clampZoom,
+  computeFitLayout,
   computeFitZoom,
   formatZoom,
   MAX_ZOOM,
   MIN_ZOOM,
+  type FitLayout,
+  type FitLayoutInput,
   type FitZoomInput,
   type ZoomMode,
 } from './editor/zoom'
