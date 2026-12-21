@@ -214,7 +214,7 @@ export function PendingInsert({
           event.stopPropagation()
           onSelect(field.current?.selectionStart ?? undefined)
         }}
-        className={`field-sizing-content caret-black block w-full resize-none overflow-hidden bg-transparent p-0 outline-none print:hidden ${tracked ? 'text-[#21613e] underline' : 'text-inherit'}`}
+        className={`field-sizing-content caret-black block w-full resize-none overflow-hidden border-0 bg-transparent p-0 outline-none print:hidden ${tracked ? 'text-[#21613e] underline' : 'text-inherit'}`}
         style={{
           lineHeight: '1.15',
           minHeight: '1.15em',

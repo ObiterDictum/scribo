@@ -14,7 +14,7 @@ import {
 } from '@scribo/contracts'
 import {
   applyWordEdit,
-  collectFormatOperations,
+  collectEditOperations,
   documentDefaultFace,
   documentFormatToolbar,
   documentNotes,
@@ -24,6 +24,7 @@ import {
   emptyEditorState,
   emptyFormatDrafts,
   formattedModel,
+  insertPlainText,
   isPrimaryModifier,
   joinIntoPrevious,
   layoutDocument,
@@ -35,6 +36,7 @@ import {
   type EditorState,
   type FormatDrafts,
   type FormatTarget,
+  type HistoryEdit,
 } from '@scribo/core'
 import {
   TextAa,
@@ -47,6 +49,10 @@ import {
   TextStrikethrough,
   TextUnderline,
 } from '../ui/icons'
+import {
+  useWorkspaceDraftHistory,
+  type WorkspaceDraftSnapshot,
+} from '../document-editor-history'
 import { useLatestCallback } from '../use-latest-callback'
 import { useBrowserLayoutEffect } from '../use-browser-layout-effect'
 import { DocumentDesk, DocumentPage, DocumentPrintStyle } from './document-page'
@@ -113,6 +119,19 @@ type FindMatch = {
 
 const EMPTY_EDITOR_STATE = emptyEditorState()
 const EMPTY_FORMAT = emptyFormatDrafts
+
+function draftSnapshot(
+  editor: EditorState,
+  format: FormatDrafts,
+): WorkspaceDraftSnapshot {
+  return {
+    ...editor,
+    format,
+    breaks: [],
+    structures: [],
+    trackedRejections: [],
+  }
+}
 const EMPTY_IMAGE_URLS: Record<string, string> = {}
 // Horizontal desk padding per side. Fit-to-width gives this up, down to the
 // minimum, before it reduces the zoom.
@@ -255,10 +274,16 @@ export interface ScriboEditorProps {
   onToggleRuler?: () => void
   onWordEdit?: (edit: ParagraphWordEdit) => void
   onRunTextChange?: (runId: string, text: string) => void
+  /**
+   * Every unsaved edit, as the complete list to save against `model`. Called
+   * with the full list each time it changes, and an empty one when there is
+   * nothing to save.
+   */
   onApplyOperations?: (operations: DocumentEditOperation[]) => void
   onSave?: () => void
   canSave?: boolean
   saving?: boolean
+  /** Leave out `onUndo` and `onRedo` to use the editor's own history. */
   onUndo?: () => void
   canUndo?: boolean
   onRedo?: () => void
@@ -392,7 +417,7 @@ export function ScriboEditor({
     })
   }, [model, firstParagraphId, session.editor.inserts])
 
-  const commitEditorState = useLatestCallback((next: EditorState) => {
+  const applyEditorState = useLatestCallback((next: EditorState) => {
     setSession((current) => {
       const base =
         current.model === model
@@ -406,8 +431,47 @@ export function ScriboEditor({
     })
   })
 
+  const history = useWorkspaceDraftHistory()
+  const historyModel = useRef(model)
+  const recordHistory = useLatestCallback((edit?: HistoryEdit) => {
+    if (historyModel.current !== model) {
+      historyModel.current = model
+      history.clear()
+    }
+    history.record(draftSnapshot(editorState, formatDrafts), edit)
+  })
+  const commitEditorState = (next: EditorState, edit?: HistoryEdit) => {
+    recordHistory(edit)
+    applyEditorState(next)
+  }
+  const ownsHistory = onUndo === undefined && onRedo === undefined
+  const undoable = ownsHistory
+    ? history.canUndo && historyModel.current === model
+    : canUndo
+  const redoable = ownsHistory
+    ? history.canRedo && historyModel.current === model
+    : canRedo
+
+  const stepHistory = (direction: 'stepBack' | 'stepForward') => {
+    if (readOnly || historyModel.current !== model) return
+    const snapshot = history[direction](
+      draftSnapshot(editorState, formatDrafts),
+    )
+    if (!snapshot) return
+    const { drafts, inserts, deletedParagraphIds, extraRuns, format } = snapshot
+    setSession({
+      model,
+      editor: { drafts, inserts, deletedParagraphIds, extraRuns },
+      format,
+    })
+    setSelection(null)
+  }
+  const undo = () => (ownsHistory ? stepHistory('stepBack') : onUndo?.())
+  const redo = () => (ownsHistory ? stepHistory('stepForward') : onRedo?.())
+
   const setFormat = useLatestCallback(
     (update: (current: FormatDrafts) => FormatDrafts) => {
+      recordHistory()
       setSession((current) => {
         const base =
           current.model === model
@@ -511,7 +575,16 @@ export function ScriboEditor({
     if (readOnly) return
     const result = applyWordEdit(model, editorState, edit, newDraftId())
     if (result) {
-      commitEditorState(result.state)
+      commitEditorState(
+        result.state,
+        edit.type === 'replace' && edit.from === edit.to
+          ? {
+              kind: 'typing',
+              paragraphId: edit.paragraphId,
+              inserted: edit.insert ?? '',
+            }
+          : { kind: 'structural' },
+      )
       setSelectedParagraphId(result.caret.paragraphId)
       setRestoreCaret({
         paragraphId: result.caret.paragraphId,
@@ -704,23 +777,33 @@ export function ScriboEditor({
   )
 
   const counts = useMemo(() => {
-    const story = documentStory(painted)
-    const paragraphs = story?.paragraphs ?? []
-    let words = 0
-    for (const paragraph of paragraphs) {
-      const text = paragraphPlainText(paragraph, editorState.drafts).trim()
-      if (text.length > 0) words += text.split(/\s+/u).length
-    }
+    const deleted = new Set(editorState.deletedParagraphIds)
+    const texts = [
+      ...(documentStory(painted)?.paragraphs ?? [])
+        .filter((paragraph) => !deleted.has(paragraph.id))
+        .map(
+          (paragraph) =>
+            paragraphPlainText(paragraph, editorState.drafts) +
+            (editorState.extraRuns[paragraph.id] ?? [])
+              .map((run) => editorState.drafts[run.id] ?? run.text)
+              .join(''),
+        ),
+      ...editorState.inserts.map(insertPlainText),
+    ]
+    const words = texts.reduce(
+      (total, text) => total + (text.match(/\S+/gu)?.length ?? 0),
+      0,
+    )
     const notes = documentNotes(painted)
     return {
       pages: pages.length,
-      paragraphs: paragraphs.length,
+      paragraphs: texts.length,
       words,
       changes: model.changes.length,
       comments: model.comments.length,
       footnotes: notes.filter((note) => note.kind === 'footnote').length,
     }
-  }, [painted, pages.length, editorState.drafts, model])
+  }, [painted, pages.length, editorState, model])
 
   const formatTarget: FormatTarget = useMemo(() => {
     if (selection && selection.from !== selection.to) {
@@ -775,13 +858,16 @@ export function ScriboEditor({
 
   useEffect(() => {
     applyOperations(
-      collectFormatOperations(
+      collectEditOperations(
         model,
-        formatDrafts,
+        editorState.drafts,
+        editorState.inserts,
         editorState.deletedParagraphIds,
+        editorState.extraRuns,
+        formatDrafts,
       ),
     )
-  }, [model, formatDrafts, editorState.deletedParagraphIds, applyOperations])
+  }, [model, formatDrafts, editorState, applyOperations])
 
   const findMatches = useMemo(() => {
     if (findQuery.length === 0) return []
@@ -939,9 +1025,9 @@ export function ScriboEditor({
     if (key === 'z') {
       event.preventDefault()
       if (event.shiftKey) {
-        if (canRedo) onRedo?.()
-      } else if (canUndo) {
-        onUndo?.()
+        if (redoable) redo()
+      } else if (undoable) {
+        undo()
       }
       return
     }
@@ -984,8 +1070,8 @@ export function ScriboEditor({
     infoOpen: infoOpen ?? false,
     commentCount: model.comments.length,
     changeCount: model.changes.length,
-    canUndo,
-    canRedo,
+    canUndo: undoable,
+    canRedo: redoable,
     onToggleChanges: () => setChangesOpen((value) => !value),
     onToggleInfo,
     onToggleTrackChanges: () => setTrackChanges((value) => !value),
@@ -994,8 +1080,8 @@ export function ScriboEditor({
     onExportText: exportText,
     onDownload,
     onPrint: print,
-    onUndo: () => onUndo?.(),
-    onRedo: () => onRedo?.(),
+    onUndo: undo,
+    onRedo: redo,
     onInsertParagraph:
       selectedParagraphId === null
         ? undefined

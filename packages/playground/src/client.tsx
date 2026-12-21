@@ -7,23 +7,14 @@ import {
 } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import {
-  normaliseEditText,
-  type DocumentEditOperation,
-  type DocumentModelWire,
+import type {
+  DocumentEditOperation,
+  DocumentModelWire,
 } from '@scribo/contracts'
-import {
-  applyWordEdit,
-  collectEditOperations,
-  editableStories,
-  emptyEditorState,
-  type EditorState,
-} from '@scribo/core'
 import {
   ScriboEditor,
   clampSidePanelWidth,
   SIDE_PANEL_DEFAULT_WIDTH,
-  type ParagraphWordEdit,
   type ZoomMode,
 } from '@scribo/react'
 import type {
@@ -175,11 +166,6 @@ type Notice = {
 
 type PanelTab = 'history' | 'compare' | 'authorship' | 'info'
 
-type ShadowEditor = {
-  model: DocumentModelWire | null
-  state: EditorState
-}
-
 const DEFAULT_PROFILE_ID = 'numbered-clauses-defined-terms'
 const AUTHOR_STORAGE_KEY = 'scribo.playground.author'
 const SIDEBAR_STORAGE_KEY = 'scribo.playground.sidebarExpanded'
@@ -311,80 +297,6 @@ async function readResponse(response: Response): Promise<unknown> {
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init)
   return (await readResponse(response)) as T
-}
-
-function buildBaselineTexts(model: DocumentModelWire) {
-  const texts = new Map<string, string>()
-  for (const story of editableStories(model)) {
-    for (const paragraph of story.paragraphs) {
-      for (const run of paragraph.runs) texts.set(run.id, run.text)
-    }
-  }
-  return texts
-}
-
-function pendingFromShadow(
-  model: DocumentModelWire,
-  state: EditorState,
-  baseline: ReadonlyMap<string, string>,
-) {
-  const pending: Record<string, string> = {}
-  for (const story of editableStories(model)) {
-    for (const paragraph of story.paragraphs) {
-      for (const run of paragraph.runs) {
-        const original = baseline.get(run.id)
-        if (original === undefined) continue
-        const text = state.drafts[run.id] ?? run.text
-        if (text !== original) pending[run.id] = text
-      }
-    }
-  }
-  return pending
-}
-
-function cloneDrafts(drafts: Record<string, string>): Record<string, string> {
-  return { ...drafts }
-}
-
-function sameDrafts(a: Record<string, string>, b: Record<string, string>) {
-  const keys = Object.keys(a)
-  if (keys.length !== Object.keys(b).length) return false
-  return keys.every((key) => a[key] === b[key])
-}
-
-function applyRunDrafts(
-  model: DocumentModelWire,
-  drafts: Record<string, string>,
-): DocumentModelWire {
-  let modelChanged = false
-  const stories = model.stories.map((story) => {
-    let storyChanged = false
-    const paragraphs = story.paragraphs.map((paragraph) => {
-      let paragraphChanged = false
-      const runs = paragraph.runs.map((run) => {
-        const text = drafts[run.id]
-        if (text === undefined || text === run.text) return run
-        paragraphChanged = true
-        return { ...run, text }
-      })
-      if (!paragraphChanged) return paragraph
-      storyChanged = true
-      return { ...paragraph, runs }
-    })
-    if (!storyChanged) return story
-    modelChanged = true
-    return { ...story, paragraphs }
-  })
-  return modelChanged ? { ...model, stories } : model
-}
-
-function replaceRunOperations(
-  model: DocumentModelWire,
-  drafts: Record<string, string>,
-) {
-  return collectEditOperations(model, drafts, [], [], {}).filter(
-    (operation) => operation.type === 'replace_run_text',
-  )
 }
 
 function firstRun(summary: DocumentSummary) {
@@ -618,17 +530,9 @@ function App() {
     readonly DocumentListItem[]
   >([])
   const [activeDoc, setActiveDoc] = useState<DocumentPayload | null>(null)
-  const [editorModel, setEditorModel] = useState<DocumentModelWire | null>(null)
   const [editorKey, setEditorKey] = useState(0)
-  const [pendingDrafts, setPendingDrafts] = useState<Record<string, string>>({})
-  const [pendingFormatOps, setPendingFormatOps] = useState<
+  const [pendingOps, setPendingOps] = useState<
     readonly DocumentEditOperation[]
-  >([])
-  const [historyPast, setHistoryPast] = useState<
-    readonly Record<string, string>[]
-  >([])
-  const [historyFuture, setHistoryFuture] = useState<
-    readonly Record<string, string>[]
   >([])
   const [notice, setNotice] = useState<Notice | null>(null)
   const [conflictBanner, setConflictBanner] = useState<string | null>(null)
@@ -702,18 +606,7 @@ function App() {
   const [returnedDraft, setReturnedDraft] = useState<ReturnedDraft | null>(null)
 
   const activeDocRef = useRef<DocumentPayload | null>(null)
-  const editorModelRef = useRef<DocumentModelWire | null>(null)
-  const baselineRef = useRef<ReadonlyMap<string, string>>(new Map())
-  const shadowRef = useRef<ShadowEditor>({
-    model: null,
-    state: emptyEditorState(),
-  })
-  const pendingRef = useRef<Record<string, string>>({})
-  const pendingFormatOpsRef = useRef<readonly DocumentEditOperation[]>([])
-  const pastRef = useRef<Record<string, string>[]>([])
-  const futureRef = useRef<Record<string, string>[]>([])
-  const lastPushAtRef = useRef(0)
-  const draftSequenceRef = useRef(0)
+  const pendingOpsRef = useRef<readonly DocumentEditOperation[]>([])
   const busyRef = useRef(false)
   const initialLoadRef = useRef(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -834,21 +727,10 @@ function App() {
 
   function applyDocumentResponse(data: DocumentPayload) {
     activeDocRef.current = data
-    editorModelRef.current = data.model
-    baselineRef.current = buildBaselineTexts(data.model)
-    shadowRef.current = { model: data.model, state: emptyEditorState() }
-    pendingRef.current = {}
-    pendingFormatOpsRef.current = []
-    pastRef.current = []
-    futureRef.current = []
-    lastPushAtRef.current = 0
+    pendingOpsRef.current = []
     setActiveDoc(data)
-    setEditorModel(data.model)
     setEditorKey((key) => key + 1)
-    setPendingDrafts({})
-    setPendingFormatOps([])
-    setHistoryPast([])
-    setHistoryFuture([])
+    setPendingOps([])
     setConflictBanner(null)
     setReason('')
     setSelectedVersionId(data.version.versionId)
@@ -883,101 +765,9 @@ function App() {
     void refreshDocumentsList()
   }
 
-  function shadowStateFor(model: DocumentModelWire) {
-    if (shadowRef.current.model !== model) {
-      shadowRef.current = { model, state: emptyEditorState() }
-    }
-    return shadowRef.current
-  }
-
-  function recordPending(next: Record<string, string>) {
-    const previous = pendingRef.current
-    if (sameDrafts(previous, next)) return
-    const now = Date.now()
-    if (now - lastPushAtRef.current > 800) {
-      const past = [...pastRef.current, cloneDrafts(previous)].slice(-50)
-      pastRef.current = past
-      setHistoryPast(past)
-      futureRef.current = []
-      setHistoryFuture([])
-    }
-    lastPushAtRef.current = now
-    pendingRef.current = next
-    setPendingDrafts(next)
-  }
-
-  function handleWordEdit(edit: ParagraphWordEdit) {
-    const model = editorModelRef.current
-    if (!model) return
-    const shadow = shadowStateFor(model)
-    draftSequenceRef.current += 1
-    const result = applyWordEdit(
-      model,
-      shadow.state,
-      edit,
-      `pg-draft-${String(draftSequenceRef.current)}`,
-    )
-    if (!result) return
-    shadowRef.current = { model, state: result.state }
-    recordPending(pendingFromShadow(model, result.state, baselineRef.current))
-  }
-
-  function handleRunTextChange(runId: string, text: string) {
-    const model = editorModelRef.current
-    if (!model) return
-    const shadow = shadowStateFor(model)
-    const nextText = normaliseEditText(text)
-    const nextState: EditorState = {
-      ...shadow.state,
-      drafts: { ...shadow.state.drafts, [runId]: nextText },
-    }
-    shadowRef.current = { model, state: nextState }
-    recordPending(pendingFromShadow(model, nextState, baselineRef.current))
-  }
-
   function handleApplyOperations(operations: DocumentEditOperation[]) {
-    pendingFormatOpsRef.current = operations
-    setPendingFormatOps(operations)
-  }
-
-  function stepHistory(direction: 'undo' | 'redo') {
-    const current = cloneDrafts(pendingRef.current)
-    let target: Record<string, string> | undefined
-    if (direction === 'undo') {
-      const past = pastRef.current
-      target = past[past.length - 1]
-      if (!target) return
-      const nextPast = past.slice(0, -1)
-      const nextFuture = [...futureRef.current, current].slice(-50)
-      pastRef.current = nextPast
-      futureRef.current = nextFuture
-      setHistoryPast(nextPast)
-      setHistoryFuture(nextFuture)
-    } else {
-      const future = futureRef.current
-      target = future[future.length - 1]
-      if (!target) return
-      const nextFuture = future.slice(0, -1)
-      const nextPast = [...pastRef.current, current].slice(-50)
-      pastRef.current = nextPast
-      futureRef.current = nextFuture
-      setHistoryPast(nextPast)
-      setHistoryFuture(nextFuture)
-    }
-    const restored = cloneDrafts(target)
-    pendingRef.current = restored
-    setPendingDrafts(restored)
-    pendingFormatOpsRef.current = []
-    setPendingFormatOps([])
-    const doc = activeDocRef.current
-    if (!doc) return
-    const nextModel = applyRunDrafts(doc.model, restored)
-    editorModelRef.current = nextModel
-    shadowRef.current = { model: nextModel, state: emptyEditorState() }
-    setEditorModel(nextModel)
-    setEditorKey((key) => key + 1)
-    lastPushAtRef.current = 0
-    setConflictBanner(null)
+    pendingOpsRef.current = operations
+    setPendingOps(operations)
   }
 
   async function openProfile(profileId: string) {
@@ -1114,12 +904,7 @@ function App() {
   async function saveEdit() {
     const doc = activeDocRef.current
     if (!doc || saving || busyRef.current) return
-    const formatOperations = pendingFormatOpsRef.current
-    const textOperations = replaceRunOperations(doc.model, pendingRef.current)
-    const operations: DocumentEditOperation[] = [
-      ...textOperations,
-      ...formatOperations,
-    ]
+    const operations = pendingOpsRef.current
     if (operations.length === 0) {
       setNotice({
         kind: 'warn',
@@ -1216,7 +1001,7 @@ function App() {
       } else if (apiError.status === 409) {
         showConflict()
         setHistoryNonce((value) => value + 1)
-        if (Object.keys(pendingRef.current).length === 0) {
+        if (pendingOpsRef.current.length === 0) {
           try {
             const fresh = await api<DocumentPayload>(
               documentPath(doc.documentId),
@@ -1613,9 +1398,7 @@ function App() {
     }
   }, [blameActive, activeDocumentId, activeHeadVersionId, blameNonce])
 
-  const pendingCount = Object.keys(pendingDrafts).length
-  const pendingFormatCount = pendingFormatOps.length
-  const hasPending = pendingCount > 0 || pendingFormatCount > 0
+  const hasPending = pendingOps.length > 0
   const milestones = historyData?.milestones ?? []
   const documentFinal = milestones.some((milestone) => milestone.final)
   const canSave =
@@ -1626,7 +1409,7 @@ function App() {
       : conflictBanner
         ? conflictBanner
         : hasPending
-          ? `Unsaved changes · ${String(pendingCount)} run edit${pendingCount === 1 ? '' : 's'} · ${String(pendingFormatCount)} format edit${pendingFormatCount === 1 ? '' : 's'}`
+          ? 'Unsaved changes'
           : activeDoc
             ? `On ${versionIndexLabel(activeDoc.versions, activeDoc.version.versionId)} · ${String(activeDoc.versions.length)} version${activeDoc.versions.length === 1 ? '' : 's'}`
             : ''
@@ -2503,10 +2286,10 @@ function App() {
 
       <main className="pg-main">
         <div className="pg-editor-wrap">
-          {activeDoc && editorModel ? (
+          {activeDoc ? (
             <ScriboEditor
               key={editorKey}
-              model={editorModel}
+              model={activeDoc.model}
               title={activeDoc.title}
               zoom={zoom}
               onZoomChange={setZoom}
@@ -2514,16 +2297,10 @@ function App() {
               onZoomModeChange={setZoomMode}
               showRuler={showRuler}
               onToggleRuler={() => setShowRuler((value) => !value)}
-              onWordEdit={handleWordEdit}
-              onRunTextChange={handleRunTextChange}
               onApplyOperations={handleApplyOperations}
               onSave={() => void saveEdit()}
               canSave={canSave}
               saving={saving}
-              onUndo={() => stepHistory('undo')}
-              canUndo={historyPast.length > 0}
-              onRedo={() => stepHistory('redo')}
-              canRedo={historyFuture.length > 0}
               onDownload={() => downloadVersion()}
               sidePanelOpen={sidePanelOpen}
               onToggleSidePanel={toggleSidePanel}
