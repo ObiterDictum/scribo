@@ -13,6 +13,7 @@ import {
   type DocumentModelWire,
 } from '@scribo/contracts'
 import {
+  applyInsertEmphasis,
   applyWordEdit,
   collectEditOperations,
   documentDefaultFace,
@@ -23,6 +24,7 @@ import {
   editingStoryFor,
   emptyEditorState,
   emptyFormatDrafts,
+  formattedInserts,
   formattedModel,
   insertPlainText,
   isPrimaryModifier,
@@ -34,9 +36,11 @@ import {
   rulerContextFor,
   storyBlocks,
   type EditorState,
+  type EmphasisPatch,
   type FormatDrafts,
   type FormatTarget,
   type HistoryEdit,
+  type ParagraphRange,
 } from '@scribo/core'
 import {
   TextAa,
@@ -705,12 +709,17 @@ export function ScriboEditor({
     )
   }, [painted, editorState.deletedParagraphIds])
 
+  const paintedInserts = useMemo(
+    () => formattedInserts(editorState.inserts, formatDrafts),
+    [editorState.inserts, formatDrafts],
+  )
+
   const pages = useMemo(
     () =>
       layoutDocument(
         painted,
         editorState.drafts,
-        editorState.inserts,
+        paintedInserts,
         editorState.extraRuns,
         blocks,
         [],
@@ -719,7 +728,7 @@ export function ScriboEditor({
     [
       painted,
       editorState.drafts,
-      editorState.inserts,
+      paintedInserts,
       editorState.extraRuns,
       blocks,
       flow,
@@ -824,6 +833,13 @@ export function ScriboEditor({
     return { kind: 'caret', paragraphId, from: caret, to: caret }
   }, [selection, selectedParagraphId, restoreCaret])
 
+  const handleInsertEmphasis = useLatestCallback(
+    (range: ParagraphRange, patch: EmphasisPatch) => {
+      if (readOnly) return
+      commitEditorState(applyInsertEmphasis(model, editorState, range, patch))
+    },
+  )
+
   const format = useMemo(
     () =>
       documentFormatToolbar(
@@ -836,6 +852,7 @@ export function ScriboEditor({
         editorState.drafts,
         editorState.extraRuns,
         editorState.inserts,
+        handleInsertEmphasis,
       ),
     [
       painted,
@@ -847,6 +864,7 @@ export function ScriboEditor({
       editorState.drafts,
       editorState.extraRuns,
       editorState.inserts,
+      handleInsertEmphasis,
     ],
   )
 
@@ -1244,7 +1262,7 @@ export function ScriboEditor({
                       drafts={editorState.drafts}
                       onRunTextChange={handleRunTextChange}
                       editing={!readOnly}
-                      inserts={editorState.inserts}
+                      inserts={paintedInserts}
                       deletedParagraphIds={editorState.deletedParagraphIds}
                       extraRuns={editorState.extraRuns}
                       onInsertTextChange={handleInsertTextChange}

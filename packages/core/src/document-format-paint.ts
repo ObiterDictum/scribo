@@ -10,6 +10,7 @@ import {
   patchRunEmphasisXml,
 } from '@scribo/ooxml'
 import { xmlAttr, xmlTagAttrs } from './document-page-units'
+import { insertParagraphWire, type LocalInsert } from './document-story-flow'
 import { paintSectionFragments } from './document-section-format'
 import type {
   FormatDrafts,
@@ -148,6 +149,23 @@ export function formattedParagraphDraft(
   format: FormatDrafts,
 ): DocumentParagraphWire {
   return formattedParagraph(paragraph, format, runEmphasisIndex(format))
+}
+
+/** New paragraphs with their pending style, list and alignment to display. */
+export function formattedInserts(
+  inserts: readonly LocalInsert[],
+  format: FormatDrafts,
+): LocalInsert[] {
+  return inserts.map((insert) => {
+    const { styleId, preservedXmlFragments } = formattedParagraphDraft(
+      insertParagraphWire(insert),
+      format,
+    )
+    return {
+      ...insert,
+      painted: { ...(styleId ? { styleId } : {}), preservedXmlFragments },
+    }
+  })
 }
 
 export function projectRangeEmphasis(

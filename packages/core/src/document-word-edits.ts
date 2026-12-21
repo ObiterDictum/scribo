@@ -19,11 +19,15 @@ import { canJoinParagraphRuns } from './document-run-fidelity'
 import { omitKey, splitRuns } from './document-run-range'
 import {
   editingStoryOfFlowId,
+  insertParagraphWire,
   storyBodyParagraphIds,
   storyFlowOrder,
 } from './document-story-flow'
 import { isNoteStory, sameNoteEntry } from './document-note-guard'
 import { appendRuns, writeRange, writeRuns } from './document-write-runs'
+
+import { projectRangeEmphasis } from './document-format-paint'
+import type { EmphasisPatch } from './document-format-types'
 
 export type ExtraRuns = Record<string, DocumentTextRunWire[]>
 
@@ -81,6 +85,41 @@ function editableRuns(
   return runs.length > 0
     ? runs
     : [{ id: fallbackId, text: '', preservedXmlFragments: [] }]
+}
+
+/** Applies formatting to text in a new paragraph, or to the run at the caret. */
+export function applyInsertEmphasis(
+  model: DocumentModelWire,
+  state: EditorState,
+  range: { paragraphId: string; from: number; to: number },
+  patch: EmphasisPatch,
+): EditorState {
+  const insert = state.inserts.find(
+    (item) => item.clientId === range.paragraphId,
+  )
+  if (!insert) return state
+  const paragraph = insertParagraphWire(insert)
+  let { from, to } = range
+  if (from === to) {
+    let cursor = 0
+    for (const run of paragraph.runs) {
+      const end = cursor + run.text.length
+      if (range.from <= end) {
+        from = cursor
+        to = end
+        break
+      }
+      cursor = end
+    }
+  }
+  return writeRuns(
+    model,
+    state,
+    range.paragraphId,
+    projectRangeEmphasis(paragraph, [
+      { ...patch, paragraphId: range.paragraphId, from, to },
+    ]).runs,
+  )
 }
 
 export function applyInsertText(
