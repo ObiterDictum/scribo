@@ -8,6 +8,7 @@ import type {
   DocumentBlame,
   HistoryReceipt,
   Milestone,
+  ReturnedDraftReview,
   TrackerRefusal,
   VersionComparison,
 } from '@scribo/tracker'
@@ -1327,6 +1328,77 @@ describe('Scribo playground HTTP app', () => {
     expect(malformedBodyResponse.status).toBe(400)
     const malformedBody = (await malformedBodyResponse.json()) as ErrorPayload
     expect(malformedBody.code).toBe('invalid_json')
+  })
+
+  it('reviews a returned draft and saves it onto the version it came from', async () => {
+    const app = createPlaygroundApp()
+    const send = (
+      path: string,
+      bytes: Uint8Array<ArrayBuffer>,
+      fields: Record<string, string> = {},
+    ) => {
+      const form = new FormData()
+      form.append('file', new File([bytes], 'Their markup.docx'))
+      for (const [name, value] of Object.entries(fields)) {
+        form.append(name, value)
+      }
+      return app.fetch(
+        new Request(localUrl(path), { method: 'POST', body: form }),
+      )
+    }
+    const docx = async (...paragraphs: string[]) =>
+      new Uint8Array(await createSyntheticDocx(paragraphs))
+    const terms = 'The term is two years from signature.'
+    const sent = await docx('The fee is ten pounds per month.', terms)
+    const returned = await docx('The fee is nine pounds per month.', terms)
+
+    const uploaded = (await (
+      await send('/api/documents/upload', sent)
+    ).json()) as DocumentPayload
+    const path = `/api/documents/${uploaded.documentId}/returned-draft`
+
+    const response = await send(path, returned)
+    expect(response.status).toBe(200)
+    const { review } = (await response.json()) as {
+      review: ReturnedDraftReview
+    }
+    expect(review.base.versionId).toBe(uploaded.version.versionId)
+    expect(review.complete).toBe(true)
+    expect(review.untrackedChanges.map((change) => change.toText)).toEqual([
+      'The fee is nine pounds per month.',
+    ])
+
+    const history = await fetchJson<HistoryPayload>(
+      app,
+      `/api/documents/${uploaded.documentId}/history`,
+    )
+    expect(history.body.versions).toHaveLength(1)
+
+    expect((await send(`${path}/save`, returned)).status).toBe(400)
+    const base = { baseVersionId: uploaded.version.versionId }
+    const saveResponse = await send(`${path}/save`, returned, {
+      ...base,
+      authorId: 'u-priya',
+      authorName: 'Priya Nair',
+    })
+    expect(saveResponse.status).toBe(200)
+    const saved = (await saveResponse.json()) as DocumentPayload
+    expect(saved.versions).toHaveLength(2)
+    expect(saved.version.reason).toBe('Returned draft: Their markup')
+    expect(saved.version.authorName).toBe('Priya Nair')
+
+    const stale = await send(`${path}/save`, returned, base)
+    expect(stale.status).toBe(409)
+    expect(((await stale.json()) as ErrorPayload).code).toBe(
+      'stale_base_version',
+    )
+    const unknownBase = await send(path, returned, { baseVersionId: 'nope' })
+    expect(unknownBase.status).toBe(404)
+    const notWord = await send(path, new Uint8Array([1, 2, 3]))
+    expect(notWord.status).toBe(400)
+    expect(
+      (await send('/api/documents/doc_9999/returned-draft', returned)).status,
+    ).toBe(404)
   })
 
   it('serves the playground over a live ephemeral Bun HTTP server', async () => {
