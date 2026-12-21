@@ -75,6 +75,7 @@ import {
 } from './editor-selection-toolbar'
 import { EditorIconButton, EditorSelect } from './editor-controls'
 import { revealParagraph } from './document-actions'
+import { SplitScaleProvider, useSplitScale } from './matter-split-scale'
 import { useToolbarLayout } from './toolbar-layout'
 
 type EditingKind = 'document' | 'header' | 'footer' | 'footnotes'
@@ -200,11 +201,33 @@ export interface ScriboEditorProps {
   showTitle?: boolean
 }
 
-export function ScriboEditor({
+export function ScriboEditor(props: ScriboEditorProps) {
+  const [internalZoom, setInternalZoom] = useState(100)
+  const currentZoom = clampZoom(props.zoom ?? internalZoom)
+  const setZoom = useLatestCallback((next: number) => {
+    const clamped = clampZoom(next)
+    if (props.zoom === undefined) setInternalZoom(clamped)
+    props.onZoomChange?.(clamped)
+  })
+  return (
+    <SplitScaleProvider active zoom={currentZoom} onZoom={setZoom}>
+      <ScriboEditorSurface
+        {...props}
+        currentZoom={currentZoom}
+        setZoom={setZoom}
+      />
+    </SplitScaleProvider>
+  )
+}
+
+type ScriboEditorSurfaceProps = ScriboEditorProps & {
+  currentZoom: number
+  setZoom: (next: number) => void
+}
+
+function ScriboEditorSurface({
   model,
   title,
-  zoom,
-  onZoomChange,
   readOnly = false,
   showRuler,
   onToggleRuler,
@@ -228,7 +251,9 @@ export function ScriboEditor({
   onToggleInfo,
   statusBarText,
   showTitle = true,
-}: ScriboEditorProps) {
+  currentZoom,
+  setZoom,
+}: ScriboEditorSurfaceProps) {
   const [session, setSession] = useState<EditorSession>(() => ({
     model,
     editor: EMPTY_EDITOR_STATE,
@@ -248,7 +273,6 @@ export function ScriboEditor({
   const [selection, setSelection] = useState<SelectionState | null>(null)
   const [editingKind, setEditingKind] = useState<EditingKind>('document')
   const [internalRuler, setInternalRuler] = useState(true)
-  const [internalZoom, setInternalZoom] = useState(100)
   const [trackChanges, setTrackChanges] = useState(false)
   const [view, setView] = useState<'print' | 'web'>('print')
   const [spelling, setSpelling] = useState(false)
@@ -284,7 +308,9 @@ export function ScriboEditor({
   const editorState = currentSession.editor
   const formatDrafts = currentSession.format
 
-  const currentZoom = clampZoom(zoom ?? internalZoom)
+  const splitScale = useSplitScale()
+  const effectiveZoom =
+    view === 'print' ? (splitScale?.pageZoom ?? currentZoom) : currentZoom
   const rulerShown = showRuler ?? internalRuler
   const navOpen = sidePanelOpen ?? internalNavOpen
 
@@ -333,12 +359,6 @@ export function ScriboEditor({
       })
     },
   )
-
-  const setZoom = useLatestCallback((next: number) => {
-    const clamped = clampZoom(next)
-    if (zoom === undefined) setInternalZoom(clamped)
-    onZoomChange?.(clamped)
-  })
 
   const toggleRuler = useLatestCallback(() => {
     if (showRuler === undefined) setInternalRuler((value) => !value)
@@ -829,7 +849,7 @@ export function ScriboEditor({
   const chromeProps: EditorChromeProps = {
     canEdit: !readOnly,
     trackChanges,
-    zoom: currentZoom,
+    zoom: effectiveZoom,
     commentsOpen: false,
     changesOpen,
     authoritiesOpen: false,
@@ -920,13 +940,11 @@ export function ScriboEditor({
         showSidePanelToggle={
           onToggleSidePanel !== undefined || sidePanel !== undefined
         }
-        formattingStrip={
-          <FormatBar
-            format={format}
-            editing={editing}
-            onOpenFormatting={openFormattingPanel}
-          />
-        }
+        formattingStrip={formatBarItems({
+          format,
+          editing,
+          onOpenFormatting: openFormattingPanel,
+        })}
         layout={toolbarLayout}
         onLayout={setToolbarLayout}
       />
@@ -948,7 +966,7 @@ export function ScriboEditor({
                     geometry={ruler.geometry}
                     face={ruler.face}
                     list={ruler.list}
-                    zoom={currentZoom}
+                    zoom={effectiveZoom}
                   />
                 </div>
               </div>
@@ -976,12 +994,12 @@ export function ScriboEditor({
                             laid.frame.right,
                         },
                       }}
-                      zoom={currentZoom}
+                      zoom={effectiveZoom}
                     />
                   ) : null}
                   <DocumentPage
                     pageIndex={index}
-                    zoom={currentZoom}
+                    zoom={effectiveZoom}
                     width={laid.box.widthPx}
                     height={
                       view === 'web'
@@ -1100,14 +1118,14 @@ export function ScriboEditor({
         <span
           className={statusBarText ? 'tabular-nums' : 'ms-auto tabular-nums'}
         >
-          {currentZoom}%
+          {effectiveZoom}%
         </span>
       </footer>
     </section>
   )
 }
 
-function FormatBar({
+function formatBarItems({
   format,
   editing,
   onOpenFormatting,
@@ -1115,7 +1133,7 @@ function FormatBar({
   format: DocumentFormatToolbar
   editing: boolean
   onOpenFormatting: () => void
-}) {
+}): ReactNode[] {
   const disabled = !editing
   const emphasisDisabled = disabled || Boolean(format.emphasisUnavailable)
   const disabledReason = !editing
@@ -1139,8 +1157,12 @@ function FormatBar({
     format.paragraphStyles.length === 0
       ? 'This document has no paragraph styles.'
       : disabledReason
-  return (
-    <>
+  return [
+    <div
+      key="font"
+      className="flex shrink-0 items-center gap-1"
+      data-format-group="font"
+    >
       <EditorSelect
         label="Font family"
         className="scribo-font-family w-36"
@@ -1163,6 +1185,12 @@ function FormatBar({
           format.onFontSize(value === '' ? null : Number(value))
         }
       />
+    </div>,
+    <div
+      key="character"
+      className="flex shrink-0 items-center gap-1"
+      data-format-group="character"
+    >
       <FormatDivider />
       <EditorIconButton
         label="Bold"
@@ -1200,6 +1228,12 @@ function FormatBar({
         onClick={format.onToggleStrikethrough}
         icon={<TextStrikethrough size={16} aria-hidden />}
       />
+    </div>,
+    <div
+      key="alignment"
+      className="flex shrink-0 items-center gap-1"
+      data-format-group="alignment"
+    >
       <FormatDivider />
       <EditorIconButton
         label="Align left"
@@ -1237,6 +1271,12 @@ function FormatBar({
         onClick={() => format.onAlignment('both')}
         icon={<TextAlignJustify size={16} aria-hidden />}
       />
+    </div>,
+    <div
+      key="colour"
+      className="flex shrink-0 items-center gap-1"
+      data-format-group="colour"
+    >
       <FormatDivider />
       <EditorSelect
         label="Text colour"
@@ -1247,6 +1287,12 @@ function FormatBar({
         disabledReason={disabledReason}
         onChange={(value) => format.onColour(value === '' ? null : value)}
       />
+    </div>,
+    <div
+      key="style"
+      className="flex shrink-0 items-center gap-1"
+      data-format-group="style"
+    >
       <FormatDivider />
       <EditorSelect
         label="Paragraph style"
@@ -1260,6 +1306,12 @@ function FormatBar({
           format.onParagraphStyle(value === '' ? null : value)
         }
       />
+    </div>,
+    <div
+      key="more"
+      className="flex shrink-0 items-center gap-1"
+      data-format-group="more"
+    >
       <FormatDivider />
       <EditorIconButton
         label="More formatting"
@@ -1267,8 +1319,8 @@ function FormatBar({
         onClick={onOpenFormatting}
         icon={<TextAa size={16} aria-hidden />}
       />
-    </>
-  )
+    </div>,
+  ]
 }
 
 function FormatDivider() {

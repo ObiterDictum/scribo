@@ -11,6 +11,7 @@ import {
 } from 'react'
 
 export const SPLIT_DIVIDER_WIDTH = 4
+export const MIN_FIT_ZOOM = 25
 const DESK_PADDING = 64
 
 export type SplitPaneMetrics = {
@@ -43,12 +44,23 @@ export function splitFit(panes: readonly SplitPaneMetrics[]) {
   return panes.length === 0 ? 1 : Math.min(...panes.map(splitPaneFit))
 }
 
+export function pageFitZoom({
+  paneWidth,
+  scrollbarWidth,
+  paperWidth,
+}: SplitPaneMetrics) {
+  if (paperWidth <= 0) return 100
+  const contentWidth = Math.max(0, paneWidth - scrollbarWidth - DESK_PADDING)
+  return Math.floor((contentWidth / paperWidth) * 100)
+}
+
 export function splitPageZoom(
   panes: readonly SplitPaneMetrics[],
   zoom: number,
 ) {
   if (panes.length === 0) return zoom
-  return Math.floor(zoom * splitFit(panes))
+  const fitZoom = Math.min(...panes.map(pageFitZoom))
+  return Math.max(MIN_FIT_ZOOM, Math.min(zoom, fitZoom))
 }
 
 function sameMetrics(a: SplitPaneMetrics, b: SplitPaneMetrics) {

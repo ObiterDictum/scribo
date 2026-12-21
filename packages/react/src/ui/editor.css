@@ -461,8 +461,10 @@
     align-items: center;
     flex-shrink: 0;
     gap: 12px;
+    min-width: 0;
     min-height: 28px;
     padding: 0 12px;
+    overflow: hidden;
     border-top: 1px solid var(--scribo-line);
     background: var(--scribo-surface);
     color: var(--scribo-muted);
@@ -2904,6 +2906,13 @@
     padding: 0 12px;
     border-bottom: 1px solid #e2e5ea;
     background: #ffffff;
+    container-type: inline-size;
+  }
+
+  @container (max-width: 640px) {
+    .scribo-ribbon-actions .scribo-document-title {
+      display: none;
+    }
   }
 
   .scribo-ribbon-tabs {
@@ -2957,7 +2966,8 @@
   .scribo-ribbon-actions {
     display: flex;
     align-items: center;
-    flex-shrink: 0;
+    flex: 1 1 auto;
+    justify-content: flex-end;
     gap: 4px;
     min-width: 0;
     padding-right: 2px;
@@ -3036,6 +3046,27 @@
     min-height: 28px;
   }
 
+  .scribo-ribbon-overflow-popover {
+    max-width: min(36rem, calc(100vw - 16px));
+    padding: 8px;
+  }
+
+  .scribo-ribbon-overflow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .scribo-ribbon-overflow .scribo-ribbon-divider {
+    display: none;
+  }
+
+  .scribo-ribbon-overflow .scribo-ribbon-group {
+    border-inline-end: 0;
+    padding-inline: 4px;
+  }
+
   .scribo-ribbon [data-editor-toolbar] {
     min-height: 44px;
     background: #ffffff;
@@ -3058,7 +3089,8 @@
     border-inline-end: 1px solid #e2e5ea;
   }
 
-  .scribo-ribbon-group:last-child {
+  .scribo-ribbon-panel > .scribo-ribbon-group:last-child,
+  .scribo-ribbon-panel > [data-ribbon-item]:last-child > .scribo-ribbon-group {
     border-inline-end: 0;
   }
 
