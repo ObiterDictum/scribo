@@ -504,7 +504,7 @@ export function createPlaygroundApp(): PlaygroundApp {
       documentId,
       baseVersionId: null,
       bytes,
-      reason: `Initial import from synthetic corpus profile ${profile.id}`,
+      reason: `Created from the ${profile.title} sample`,
       ...authorFields(author),
     })
     documents.set(documentId, info)

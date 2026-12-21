@@ -483,6 +483,42 @@ function IconAlert({ size = 16 }: { readonly size?: number }) {
   )
 }
 
+function plural(count: number, singular: string, pluralForm = `${singular}s`) {
+  return `${String(count)} ${count === 1 ? singular : pluralForm}`
+}
+
+function describeCounts(counts: DocumentSummary['counts']) {
+  const items = [
+    plural(counts.paragraphs, 'paragraph'),
+    counts.tables > 0 ? plural(counts.tables, 'table') : null,
+    counts.comments > 0 ? plural(counts.comments, 'comment') : null,
+    counts.footnotes > 0 ? plural(counts.footnotes, 'footnote') : null,
+    counts.endnotes > 0 ? plural(counts.endnotes, 'endnote') : null,
+    counts.trackedChanges > 0
+      ? plural(counts.trackedChanges, 'tracked change')
+      : null,
+  ].filter((item): item is string => item !== null)
+  return items.join(' · ')
+}
+
+const STORY_NAMES: Record<string, readonly [string, string]> = {
+  header: ['header', 'headers'],
+  footer: ['footer', 'footers'],
+}
+
+function describeStories(stories: DocumentSummary['stories']) {
+  const counts = new Map<string, number>()
+  for (const story of stories) {
+    if (!(story.kind in STORY_NAMES)) continue
+    counts.set(story.kind, (counts.get(story.kind) ?? 0) + 1)
+  }
+  const items = [...counts].map(([kind, count]) => {
+    const [one, many] = STORY_NAMES[kind] ?? [kind, kind]
+    return count === 1 ? `1 ${one}` : `${String(count)} ${many}`
+  })
+  return items.length > 0 ? `Also has ${items.join(' and ')}` : null
+}
+
 function CountGrid({ counts }: { counts: DocumentSummary['counts'] }) {
   const items: readonly (readonly [string, number])[] = [
     ['Paragraphs', counts.paragraphs],
@@ -568,6 +604,7 @@ function App() {
   const [blameLoading, setBlameLoading] = useState(false)
   const [blameError, setBlameError] = useState<string | null>(null)
   const [blameNonce, setBlameNonce] = useState(0)
+  const [technicalOpen, setTechnicalOpen] = useState(false)
   const [viewedVersion, setViewedVersion] = useState<VersionPayload | null>(
     null,
   )
@@ -1527,80 +1564,102 @@ function App() {
   }
 
   function renderInfoTab(doc: DocumentPayload) {
+    const { version, summary, versions } = doc
+    const restoredFrom = version.restoredFromVersionId
+      ? versionIndexLabel(versions, version.restoredFromVersionId)
+      : null
+    const contents = describeCounts(summary.counts)
+    const parts = describeStories(summary.stories)
     return (
       <>
-        <CountGrid counts={doc.summary.counts} />
-        <dl className="pg-info-list">
-          <div className="pg-info-row">
-            <dt>Document</dt>
-            <dd>{doc.documentId}</dd>
-          </div>
-          <div className="pg-info-row">
-            <dt>Title</dt>
-            <dd>{doc.title}</dd>
-          </div>
-          <div className="pg-info-row">
-            <dt>Head</dt>
-            <dd>{doc.version.versionId}</dd>
-          </div>
-          <div className="pg-info-row">
-            <dt>Parent</dt>
-            <dd>{doc.version.parentVersionId ?? '—'}</dd>
-          </div>
-          <div className="pg-info-row">
-            <dt>Hash</dt>
-            <dd title={doc.version.contentHash}>
-              {shortHash(doc.version.contentHash)}
-            </dd>
-          </div>
-          <div className="pg-info-row">
-            <dt>Author</dt>
-            <dd>{doc.version.authorName}</dd>
-          </div>
-          <div className="pg-info-row">
-            <dt>Created</dt>
-            <dd>{formatTimestamp(doc.version.createdAt)}</dd>
-          </div>
-          <div className="pg-info-row">
-            <dt>Reason</dt>
-            <dd>{doc.version.reason ?? '—'}</dd>
-          </div>
-          <div className="pg-info-row">
-            <dt>Stories</dt>
-            <dd>{doc.summary.stories.length}</dd>
-          </div>
-        </dl>
-        {doc.summary.stories.length > 0 ? (
-          <div className="pg-story-list">
-            {doc.summary.stories.map((story) => (
-              <div key={story.partName} className="pg-story-row">
-                <span className="pg-story-kind">{story.kind}</span>
-                <span className="pg-story-part">{story.partName}</span>
-                <span className="pg-story-meta">
-                  {story.paragraphCount} ¶ · {story.textLength} chars
-                </span>
-              </div>
-            ))}
-          </div>
+        <section className="pg-info-block">
+          <p className="pg-info-lead">
+            {versionIndexLabel(versions, version.versionId)} of{' '}
+            {String(versions.length)}
+          </p>
+          <p className="pg-info-line">
+            Saved by {version.authorName}{' '}
+            <span title={formatTimestamp(version.createdAt)}>
+              {relativeTime(version.createdAt)}
+            </span>
+          </p>
+          {restoredFrom ? (
+            <p className="pg-info-line">Restored from {restoredFrom}</p>
+          ) : null}
+          {version.reason ? (
+            <p className="pg-info-note">{version.reason}</p>
+          ) : null}
+        </section>
+
+        <section className="pg-info-block">
+          <h4 className="pg-subhead">Contents</h4>
+          <p className="pg-info-line">{contents}</p>
+          {parts ? <p className="pg-info-line pg-info-muted">{parts}</p> : null}
+        </section>
+
+        {summary.warnings.length > 0 ? (
+          <section className="pg-info-block">
+            <h4 className="pg-subhead">Import notes</h4>
+            <ul className="pg-warning-list">
+              {summary.warnings.map((warning) => (
+                <li key={warning}>{warning}</li>
+              ))}
+            </ul>
+          </section>
         ) : null}
-        {doc.summary.warnings.length > 0 ? (
-          <ul className="pg-warning-list">
-            {doc.summary.warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
-            ))}
-          </ul>
-        ) : null}
-        <div className="pg-section pg-dev-section">
-          <h4 className="pg-subhead">Developer</h4>
+
+        <div className="pg-details pg-info-technical">
           <button
             type="button"
-            className="pg-text-btn"
-            disabled={busy}
-            title="Send an edit from the oldest version to verify stale writers are refused with HTTP 409."
-            onClick={() => void simulateStaleEdit()}
+            className="pg-disclosure"
+            aria-expanded={technicalOpen}
+            aria-controls="pg-info-technical"
+            onClick={() => setTechnicalOpen((value) => !value)}
           >
-            Simulate stale edit
+            Technical details
           </button>
+          {technicalOpen ? (
+            <div id="pg-info-technical" className="pg-details-body">
+              <dl className="pg-info-list">
+                <div className="pg-info-row">
+                  <dt>Document ID</dt>
+                  <dd>{doc.documentId}</dd>
+                </div>
+                <div className="pg-info-row">
+                  <dt>Version ID</dt>
+                  <dd>{version.versionId}</dd>
+                </div>
+                <div className="pg-info-row">
+                  <dt>Previous version ID</dt>
+                  <dd>{version.parentVersionId ?? 'None'}</dd>
+                </div>
+                <div className="pg-info-row">
+                  <dt>Content hash</dt>
+                  <dd title={version.contentHash}>
+                    {shortHash(version.contentHash)}
+                  </dd>
+                </div>
+                {summary.stories.map((story) => (
+                  <div key={story.partName} className="pg-info-row">
+                    <dt>{story.partName}</dt>
+                    <dd>
+                      {String(story.paragraphCount)} ¶ ·{' '}
+                      {String(story.textLength)} chars
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <button
+                type="button"
+                className="pg-text-btn"
+                disabled={busy}
+                title="Send an edit from the oldest version to check that stale saves are refused."
+                onClick={() => void simulateStaleEdit()}
+              >
+                Simulate stale edit
+              </button>
+            </div>
+          ) : null}
         </div>
       </>
     )
