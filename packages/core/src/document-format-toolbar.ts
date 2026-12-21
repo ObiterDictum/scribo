@@ -88,6 +88,8 @@ export function documentFormatToolbar(
   drafts?: Record<string, string>,
   extraRuns: ExtraRuns = {},
   inserts: readonly LocalInsert[] = [],
+  /** Formats text in new paragraphs, which has no saved runs to refer to. */
+  onInsertEmphasis?: (range: ParagraphRange, patch: EmphasisPatch) => void,
 ) {
   const ranges: ReadonlyArray<ParagraphRange> =
     target.kind === 'selection'
@@ -112,10 +114,16 @@ export function documentFormatToolbar(
   const section = sectionFormatState(model, format.section)
   const nothingSelected = target.kind === 'selection' && emphasis.length === 0
   const toggle = (patch: EmphasisPatch) => {
-    if (emphasis.length === 0) return
+    const insertIds = new Set(inserts.map((insert) => insert.clientId))
+    const stored: ParagraphRange[] = []
+    for (const range of emphasis) {
+      if (insertIds.has(range.paragraphId)) onInsertEmphasis?.(range, patch)
+      else stored.push(range)
+    }
+    if (stored.length === 0) return
     setFormat((current) => {
       let next = current
-      for (const range of emphasis) {
+      for (const range of stored) {
         const stored = selectedParagraph(model, range.paragraphId)
         if (!stored) continue
         const effective = effectiveParagraph(

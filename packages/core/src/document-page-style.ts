@@ -124,7 +124,8 @@ export function runFace(
   paragraph: ParagraphFace,
   styles: DocumentStyleWire[],
 ): RunFace {
-  const chain = styleChain(styles, run.styleId)
+  // The paragraph already carries Normal; repeating it would undo its style.
+  const chain = basedOnChain(styles, run.styleId)
   const merged = mergeRun(
     paragraph.run,
     ...chain.map((style) => faceFromXml(style.sourceFragment).run),
@@ -209,6 +210,16 @@ function styleChain(
   styles: DocumentStyleWire[],
   styleId: string | undefined,
 ): DocumentStyleWire[] {
+  const chain = basedOnChain(styles, styleId)
+  const normal = styles.find((item) => item.styleId === 'Normal')
+  if (normal && !chain.includes(normal)) chain.unshift(normal)
+  return chain
+}
+
+function basedOnChain(
+  styles: DocumentStyleWire[],
+  styleId: string | undefined,
+): DocumentStyleWire[] {
   const chain: DocumentStyleWire[] = []
   const seen = new Set<string>()
   let current = styleId
@@ -219,8 +230,6 @@ function styleChain(
     chain.unshift(style)
     current = style.basedOnStyleId
   }
-  const normal = styles.find((item) => item.styleId === 'Normal')
-  if (normal && !seen.has('Normal')) chain.unshift(normal)
   return chain
 }
 

@@ -40,7 +40,7 @@ describe('tracked range emphasis', () => {
       'word/document.xml',
     )
 
-    expect(xml).toContain('<w:t>before </w:t>')
+    expect(xml).toContain('<w:t xml:space="preserve">before </w:t>')
     expect(xml).toContain('<w:t xml:space="preserve">middle</w:t>')
     expect(xml).toContain('<w:t xml:space="preserve"> after</w:t>')
     expect(xml).toMatch(

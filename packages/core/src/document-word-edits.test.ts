@@ -3,8 +3,10 @@ import type { DocumentModelWire } from '@scribo/contracts'
 import {
   applyDeleteBackward,
   applyDeleteForward,
+  applyPasteText,
   applySplitParagraph,
   applyWordEdit,
+  blockText,
   emptyEditorState,
 } from './document-word-edits'
 
@@ -45,6 +47,38 @@ const twoParagraphs: DocumentModelWire = {
     withoutPrejudice: false,
   },
 }
+
+describe('applyPasteText', () => {
+  const paste = (text: string, from: number, to = from) => {
+    let next = 0
+    return applyPasteText(
+      twoParagraphs,
+      emptyEditorState(),
+      { paragraphId: 'p1', from, to },
+      text,
+      () => `new-${String((next += 1))}`,
+    )
+  }
+
+  it('starts a paragraph at each pasted line', () => {
+    const result = paste('one\r\n\r\nthree', 2)
+    if (!result) throw new Error('the paste was refused')
+    const { state, caret } = result
+    const added = state.inserts.map((item) => item.clientId)
+    expect(added).toHaveLength(2)
+    expect(blockText(twoParagraphs, state, 'p1')).toBe('Heone')
+    expect(blockText(twoParagraphs, state, caret.paragraphId)).toBe('threello')
+    expect(caret.offset).toBe('three'.length)
+  })
+
+  it('replaces the selected text and ignores one closing line break', () => {
+    const result = paste('Goodbye\n', 0, 5)
+    expect(result?.state.inserts).toEqual([])
+    expect(result && blockText(twoParagraphs, result.state, 'p1')).toBe(
+      'Goodbye',
+    )
+  })
+})
 
 describe('applyDeleteBackward', () => {
   it('joins onto the previous paragraph while keeping the moved run', () => {

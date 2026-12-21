@@ -2871,3 +2871,102 @@ button:disabled {
     display: none !important;
   }
 }
+
+/* Document page utilities */
+.field-sizing-content {
+  field-sizing: content;
+}
+.selection\:bg-\[\#b8d4f5\]::selection {
+  background-color: #b8d4f5;
+}
+.table-fixed {
+  table-layout: fixed;
+}
+.align-baseline {
+  vertical-align: baseline;
+}
+.align-bottom {
+  vertical-align: bottom;
+}
+.align-middle {
+  vertical-align: middle;
+}
+.align-top {
+  vertical-align: top;
+}
+.mt-auto {
+  margin-top: auto;
+}
+.h-\[1em\] {
+  height: 1em;
+}
+.-left-px {
+  left: -1px;
+}
+.-top-\[0\.5em\] {
+  top: -0.5em;
+}
+.-top-\[1\.6em\] {
+  top: -1.6em;
+}
+.leading-\[1\.15\] {
+  line-height: 1.15;
+}
+.leading-\[1\.25\] {
+  line-height: 1.25;
+}
+.bg-\[\#4a6f8a\] {
+  background-color: #4a6f8a;
+}
+.border-\[\#2c4a73\] {
+  border-color: #2c4a73;
+}
+.border-\[\#7a9cc6\] {
+  border-color: #7a9cc6;
+}
+.border-\[\#c5c1b8\] {
+  border-color: #c5c1b8;
+}
+.outline-\[\#2c4a73\] {
+  outline-color: #2c4a73;
+}
+.decoration-double {
+  text-decoration-style: double;
+}
+.decoration-\[\#2c4a73\] {
+  text-decoration-color: #2c4a73;
+}
+.decoration-\[\#6a4f8a\] {
+  text-decoration-color: #6a4f8a;
+}
+.\[scrollbar-gutter\:stable\] {
+  scrollbar-gutter: stable;
+}
+
+/* The caret and selection drawn over text the typing field cannot match. */
+.scribo-painted-field {
+  caret-color: transparent;
+}
+
+.scribo-painted-field::selection {
+  background-color: transparent;
+}
+
+.scribo-painted-highlight {
+  position: absolute;
+  background-color: #b8d4f5;
+}
+
+.scribo-painted-caret {
+  position: absolute;
+  width: 1px;
+  margin-left: -0.5px;
+  background-color: #000000;
+  animation: scribo-caret-blink 1.06s step-end infinite;
+}
+
+@keyframes scribo-caret-blink {
+  50% {
+    opacity: 0;
+  }
+}

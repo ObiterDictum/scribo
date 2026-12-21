@@ -19,6 +19,7 @@ export function ModelParagraphEditor({
   paragraph,
   projection,
   trackedDescription,
+  painted,
   effective,
   fullText,
   start,
@@ -52,6 +53,7 @@ export function ModelParagraphEditor({
   ComponentProps<typeof ParagraphEditor>,
   | 'projection'
   | 'trackedDescription'
+  | 'painted'
   | 'selected'
   | 'restoreCaret'
   | 'lines'
@@ -93,6 +95,7 @@ export function ModelParagraphEditor({
       text={sliceText}
       projection={projection}
       trackedDescription={trackedDescription}
+      painted={painted}
       selected={selected}
       restoreCaret={restoreCaret}
       lines={lines}

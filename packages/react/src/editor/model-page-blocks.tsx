@@ -179,14 +179,15 @@ export function renderBlock(
   )
     return []
   const insert = ctx.inserts.find((item) => item.clientId === paragraph.id)
-  if (insert) {
+  const trackedInsert =
+    pendingParagraphChanges(ctx.pendingRedlines, paragraph.id).length > 0
+  // Hosts without word edits, and tracked insertions, use the plain field.
+  if (insert && (trackedInsert || !ctx.onWordEdit)) {
     return [
       <PendingInsert
         key={insert.clientId}
         insert={insert}
-        tracked={
-          pendingParagraphChanges(ctx.pendingRedlines, paragraph.id).length > 0
-        }
+        tracked={trackedInsert}
         selected={ctx.selectedParagraphId === insert.clientId}
         verticalCaret={ctx.verticalCaret}
         onSelect={(offset) => ctx.onSelectParagraph(insert.clientId, offset)}
@@ -212,7 +213,7 @@ export function renderBlock(
       )}
       selected={ctx.selectedParagraphId === paragraph.id}
       onSelectParagraph={ctx.onSelectParagraph}
-      drafts={ctx.drafts}
+      drafts={insert ? undefined : ctx.drafts}
       emphasis={ctx.emphasis}
       onRunTextChange={ctx.onRunTextChange}
       onInsertParagraph={ctx.onInsertParagraph}

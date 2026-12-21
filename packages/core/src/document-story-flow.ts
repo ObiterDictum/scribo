@@ -19,6 +19,8 @@ export type LocalInsert = {
   beforeParagraphId?: string
   text: string
   runs?: DocumentTextRunWire[]
+  /** Pending paragraph formatting, for display only. */
+  painted?: Pick<DocumentParagraphWire, 'styleId' | 'preservedXmlFragments'>
 }
 
 export function insertPlainText(insert: LocalInsert): string {
@@ -49,8 +51,9 @@ export function insertParagraphWire(
 ): DocumentParagraphWire {
   return {
     id: insert.clientId,
-    runs: insertRuns(insert),
     preservedXmlFragments: [],
+    ...insert.painted,
+    runs: insertRuns(insert),
   }
 }
 

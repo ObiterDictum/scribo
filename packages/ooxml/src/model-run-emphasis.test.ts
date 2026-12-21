@@ -82,6 +82,29 @@ describe('composing run text replacement with range emphasis', () => {
     },
   )
 
+  it('keeps the spaces around an emphasised word', async () => {
+    const document = await load(
+      '<w:p><w:r><w:t>The first clause</w:t></w:r></w:p>',
+    )
+    const paragraph = paragraphs(document)[0]
+    if (!paragraph) throw new Error('Fixture is missing.')
+    applyDocumentEdits(document, [
+      {
+        type: 'set_run_emphasis',
+        paragraphId: paragraph.id,
+        from: 4,
+        to: 9,
+        bold: true,
+      },
+    ])
+    const xml = await documentXml(document)
+    expect(xml.match(/<w:t\b[^>]*>[^<]*/gu)).toEqual([
+      '<w:t xml:space="preserve">The ',
+      '<w:t xml:space="preserve">first',
+      '<w:t xml:space="preserve"> clause',
+    ])
+  })
+
   it('emphasises a range in the middle of the inserted text', async () => {
     const document = await load('<w:p><w:r><w:t>seed</w:t></w:r></w:p>')
     const paragraph = paragraphs(document)[0]

@@ -65,6 +65,10 @@ export function paragraphFormatFields(draft: ParagraphFormatDraft) {
     ...(draft.indentation !== undefined
       ? { indentation: draft.indentation }
       : {}),
+    ...(draft.spaceBefore !== undefined
+      ? { spaceBefore: draft.spaceBefore }
+      : {}),
+    ...(draft.spaceAfter !== undefined ? { spaceAfter: draft.spaceAfter } : {}),
   }
 }
 

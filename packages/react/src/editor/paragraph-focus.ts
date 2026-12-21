@@ -25,7 +25,7 @@ export function useParagraphFocus(input: {
     to,
     direction,
   } = input
-  const placed = useRef<string | null>(null)
+  const placed = useRef<{ target: string | null; text: string } | null>(null)
   useLayoutEffect(() => {
     if (!selected) {
       placed.current = null
@@ -49,10 +49,15 @@ export function useParagraphFocus(input: {
       revealTypingLine(node)
       return undefined
     }
-    if (target !== null && target === placed.current) {
+    // New text moves the browser's caret to the end, so place it again.
+    if (
+      target !== null &&
+      target === placed.current?.target &&
+      text === placed.current.text
+    ) {
       return scheduleReveal()
     }
-    placed.current = target
+    placed.current = { target, text }
     const differs = (from: number, to: number) =>
       (projection?.toEditable(node.selectionStart) ?? node.selectionStart) !==
         from ||
@@ -74,5 +79,5 @@ export function useParagraphFocus(input: {
       written.current = { from: offset, to: offset }
     }
     return scheduleReveal()
-  }, [selected, restoreCaret, from, to, direction, projection?.text])
+  }, [selected, restoreCaret, from, to, direction, projection?.text, text])
 }

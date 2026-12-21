@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useMemo, useRef, useState } from 'react'
 import {
   Dialog,
   DialogContent,
@@ -30,6 +30,7 @@ function EditorCommandPaletteInner({
   onOpenChange,
   menus,
 }: EditorCommandPaletteProps) {
+  const searchRef = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   const [highlighted, setHighlighted] = useState(0)
   const all = useMemo(
@@ -66,7 +67,8 @@ function EditorCommandPaletteInner({
   function run(hit: Hit) {
     close()
     if (hit.command.disabled || hit.command.soon) return
-    hit.command.run?.()
+    // Closing hands focus back to the page; a command may then move it.
+    requestAnimationFrame(() => hit.command.run?.())
   }
 
   return (
@@ -74,7 +76,12 @@ function EditorCommandPaletteInner({
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
     >
-      <DialogContent size="md" surface="palette" className="p-0">
+      <DialogContent
+        size="md"
+        surface="palette"
+        className="p-0"
+        initialFocus={searchRef}
+      >
         <div className="flex flex-col">
           <div className="border-b border-line p-4">
             <DialogTitle className="text-item text-ink">
@@ -84,7 +91,7 @@ function EditorCommandPaletteInner({
               Every document command by name. Arrow keys choose, Enter runs.
             </DialogDescription>
             <Input
-              autoFocus
+              ref={searchRef}
               aria-label="Search commands"
               placeholder="Search commands"
               value={query}
@@ -162,7 +169,7 @@ const SHORTCUTS: ReadonlyArray<{ keys: readonly string[]; action: string }> = [
   { keys: ['primary', 'Z'], action: 'Undo' },
   { keys: ['primary', 'shift', 'Z'], action: 'Redo' },
   { keys: ALL_COMMANDS_SHORTCUT, action: 'All commands' },
-  { keys: ['primary', 'F'], action: 'Find and replace' },
+  { keys: ['primary', 'F'], action: 'Find' },
   { keys: ['primary', 'P'], action: 'Print' },
   { keys: ['primary', 'B'], action: 'Bold' },
   { keys: ['primary', 'I'], action: 'Italic' },

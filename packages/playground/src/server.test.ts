@@ -335,6 +335,41 @@ describe('Scribo playground HTTP app', () => {
     }
   })
 
+  it('records edits as tracked changes by their author when asked to', async () => {
+    const app = createPlaygroundApp()
+    const created = await postJson<DocumentPayload>(
+      app,
+      '/api/documents/from-profile',
+      { profileId: 'mixed-styles-direct-formatting' },
+    )
+    const run = created.body.model.stories
+      .find((story) => story.kind === 'document')
+      ?.paragraphs.flatMap((paragraph) => paragraph.runs)
+      .find((item) => item.text.length > 0)
+    if (!run) throw new Error('Sample has no text.')
+    const save = (trackChanges: unknown) =>
+      postJson<DocumentPayload>(
+        app,
+        `/api/documents/${created.body.documentId}/edits`,
+        {
+          baseVersionId: created.body.version.versionId,
+          operations: [
+            { type: 'replace_run_text', runId: run.id, text: 'Replaced' },
+          ],
+          author: { id: 'elena', name: 'Elena Vance' },
+          trackChanges,
+        },
+      )
+    expect((await save('yes')).response.status).toBe(400)
+    const { changes } = (await save(true)).body.model
+    expect(new Set(changes.map((change) => change.kind))).toEqual(
+      new Set(['insert', 'delete']),
+    )
+    expect(changes.every((change) => change.author === 'Elena Vance')).toBe(
+      true,
+    )
+  })
+
   it('applies typed edits, refuses stale writers, restores append-only history and compares versions', async () => {
     const app = createPlaygroundApp()
     const created = await postJson<DocumentPayload>(

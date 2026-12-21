@@ -25,6 +25,7 @@ import type {
   ParagraphSelectionHandlers,
 } from './paragraph-selection-binding'
 import { revealTypingLine } from './paragraph-reveal'
+import { selectPaintedText, type PaintedText } from './painted-caret'
 
 export { revealTypingLine } from './paragraph-reveal'
 
@@ -38,6 +39,7 @@ export function ParagraphEditor({
   text,
   projection,
   trackedDescription,
+  painted,
   selected,
   restoreCaret,
   style,
@@ -64,6 +66,7 @@ export function ParagraphEditor({
   paragraphId: string
   text: string
   trackedDescription?: string
+  painted?: PaintedText
   projection?: InlineSlice
   selected: boolean
   restoreCaret?: number
@@ -206,9 +209,12 @@ export function ParagraphEditor({
       onDragOver={(event) => {
         if (selection?.active || selection?.onPasteText) event.preventDefault()
       }}
-      onMouseDown={() => {
+      onMouseDown={(event) => {
         clearColumn()
         selection?.onClear()
+        if (!painted || event.button !== 0) return
+        event.preventDefault()
+        selectPaintedText(event.currentTarget, painted, event)
       }}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || composing.current) return
@@ -431,7 +437,9 @@ export function ParagraphEditor({
       onClick={(event) => {
         event.stopPropagation()
         clearColumn()
-        onSelect(editable(event.currentTarget.selectionStart))
+        const { selectionStart, selectionEnd } = event.currentTarget
+        // A drag ends in a click; placing a caret would drop its selection.
+        if (selectionStart === selectionEnd) onSelect(editable(selectionStart))
       }}
       onSelect={(event) => {
         const from = editable(event.currentTarget.selectionStart)
@@ -451,6 +459,7 @@ export function ParagraphEditor({
         'caret-black border-0 outline-none focus-visible:ring-0',
         'selection:bg-[#b8d4f5]',
         style?.height == null && 'field-sizing-content',
+        painted && 'scribo-painted-field',
         className,
       )}
       style={style}
