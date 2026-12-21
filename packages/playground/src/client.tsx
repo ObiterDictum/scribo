@@ -11,7 +11,6 @@ import {
   normaliseEditText,
   type DocumentEditOperation,
   type DocumentModelWire,
-  type TrackerRefusal,
 } from '@scribo/contracts'
 import {
   applyWordEdit,
@@ -27,7 +26,11 @@ import {
   type ParagraphWordEdit,
   type ZoomMode,
 } from '@scribo/react'
-import type { DocumentBlame, VersionComparison } from '@scribo/tracker'
+import type {
+  DocumentBlame,
+  TrackerRefusal,
+  VersionComparison,
+} from '@scribo/tracker'
 
 import {
   AuthorshipView,

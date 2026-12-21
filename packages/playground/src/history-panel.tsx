@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react'
 
-import type { TrackerRefusal } from '@scribo/contracts'
 import type {
   AttributedChange,
   DocumentBlame,
@@ -9,6 +8,7 @@ import type {
   SentenceBlame,
   TextDeltaSegment,
   VersionComparison,
+  TrackerRefusal,
 } from '@scribo/tracker'
 
 export function formatTimestamp(value: string) {

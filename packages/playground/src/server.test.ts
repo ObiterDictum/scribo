@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'bun:test'
 import { createHash } from 'node:crypto'
 
-import type { DocumentModelWire, TrackerRefusal } from '@scribo/contracts'
+import type { DocumentModelWire } from '@scribo/contracts'
 import type { DocumentVersionMeta } from '@scribo/core'
 import { createSyntheticDocx } from '@scribo/ooxml'
-import type { DocumentBlame, VersionComparison } from '@scribo/tracker'
+import type {
+  DocumentBlame,
+  TrackerRefusal,
+  VersionComparison,
+} from '@scribo/tracker'
 
 import { buildConformanceCorpusFixture } from '../../ooxml/conformance/corpus-builder'
 import { conformanceCorpusManifest } from '../../ooxml/conformance/corpus-manifest'
