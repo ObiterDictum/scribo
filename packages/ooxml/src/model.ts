@@ -31,7 +31,12 @@ export type TrackedChangeNode = {
   moveGroup?: string
   moveMarkers?: XmlElementRange[]
   deletedTextElements: { range: XmlElementRange; qualifiedName: string }[]
+  /** The paragraph a deleted mark ends, when nothing in it survives. */
   paragraphMarkRange?: XmlElementRange
+  /** The paragraph a deleted mark ends, when its content must be kept. */
+  joinParagraphRange?: XmlElementRange
+  /** Moved by a paragraph join, so its range is stale until a new parse. */
+  relocated?: boolean
   absorbed?: boolean
 }
 

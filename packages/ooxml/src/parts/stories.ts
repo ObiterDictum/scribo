@@ -71,7 +71,7 @@ export function parseStory(
     (element) =>
       isWord(element, 'p') &&
       !index.inTrackedChange(element) &&
-      !index.hasDeletedParagraphMark(element) &&
+      !index.isDeletedParagraph(element) &&
       !index.isInsideFallback(element),
   )) {
     const parsed = parseParagraph(
@@ -101,6 +101,7 @@ export function parseStory(
         identity.nextChangeId(),
         moveRanges,
         hyperlinkTargets,
+        (paragraph) => index.isDeletedParagraph(paragraph),
       ),
     )
 

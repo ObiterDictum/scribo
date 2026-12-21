@@ -8,6 +8,11 @@ import { fieldBoundarySplit } from './field-spans'
 import { OoxmlError, type OoxmlDocument, type TrackedChangeNode } from './model'
 import { requireEditablePart } from './model-edit-overlay'
 import {
+  applyParagraphJoins,
+  changesDroppedByJoins,
+  planParagraphJoins,
+} from './paragraph-mark-joins'
+import {
   parseXmlElements,
   renameFragmentElements,
   setOverlayReplacement,
@@ -24,8 +29,18 @@ export function applyTrackedChangeDecisions(
     action === 'reject'
       ? resolveRemovalParagraphs(document, requested, removeParagraphIds)
       : []
+  const joins =
+    action === 'accept' ? planParagraphJoins(document, requested) : []
+  const joinedMarks = new Set(
+    joins.flatMap((join) => join.joined.map(({ mark }) => mark)),
+  )
   const absorbed =
-    action === 'accept' ? collectParagraphMarkSiblings(document, requested) : []
+    action === 'accept'
+      ? uniqueChanges([
+          ...collectParagraphMarkSiblings(document, requested),
+          ...changesDroppedByJoins(document, joins),
+        ])
+      : []
   const absorbedIds = new Set(absorbed.map((change) => change.wire.id))
   const pending = uniqueChanges([...requested, ...absorbed]).filter(
     (target) =>
@@ -92,6 +107,7 @@ export function applyTrackedChangeDecisions(
     pending.map((target) => [target, decisionRange(target, action)]),
   )
   for (const target of pending) {
+    if (joinedMarks.has(target)) continue
     const part = requireEditablePart(document, target.partName)
     const range = decisionRanges.get(target)
     if (!range) throw invalidDecision()
@@ -102,6 +118,8 @@ export function applyTrackedChangeDecisions(
     })
     part.dirty = true
   }
+
+  applyParagraphJoins(document, joins)
 
   const cleared = new Set<string>()
   for (const target of uniqueChanges([...requested, ...absorbed])) {
@@ -300,7 +318,7 @@ function validateTargets(
   action: DocumentTrackedChangeDecisionRequest['action'],
 ) {
   for (const target of targets) {
-    if (undecidableReason(target)) throw invalidDecision()
+    if (target.relocated || undecidableReason(target)) throw invalidDecision()
   }
 
   const ordered = [...targets].sort((left, right) => {
