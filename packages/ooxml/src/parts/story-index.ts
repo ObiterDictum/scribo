@@ -3,6 +3,17 @@ import { isTrackedChange } from './tracked-change-nodes'
 
 const NO_ELEMENTS: readonly XmlElement[] = []
 
+function isInsideDeletion(element: XmlElement, paragraph: XmlElement) {
+  for (
+    let ancestor = element.parent;
+    ancestor !== undefined && ancestor !== paragraph;
+    ancestor = ancestor.parent
+  ) {
+    if (isWord(ancestor, 'del') || isWord(ancestor, 'moveFrom')) return true
+  }
+  return false
+}
+
 export class PartIndex {
   private readonly children: Map<XmlElement, XmlElement[]>
   private readonly byRun = new Map<XmlElement, XmlElement[]>()
@@ -91,7 +102,23 @@ export class PartIndex {
     return this.trackedSubtree.has(element)
   }
 
-  hasDeletedParagraphMark(paragraph: XmlElement) {
+  /** True when accepting the paragraph's revisions leaves nothing of it. */
+  isDeletedParagraph(paragraph: XmlElement) {
+    return (
+      this.hasDeletedParagraphMark(paragraph) &&
+      !this.descendantsOfParagraph(paragraph).some(
+        (element) =>
+          (element.localName === 'oMath' ||
+            (isWord(element, 'r') &&
+              this.childrenOf(element).some(
+                (child) => !isWord(child, 'rPr'),
+              ))) &&
+          !isInsideDeletion(element, paragraph),
+      )
+    )
+  }
+
+  private hasDeletedParagraphMark(paragraph: XmlElement) {
     const properties = this.childrenOf(paragraph).find((element) =>
       isWord(element, 'pPr'),
     )

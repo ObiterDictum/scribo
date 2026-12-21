@@ -193,7 +193,8 @@ export function trackedChange(
   lookup: TrackedChangeLookup,
   id: string,
   moveRanges: MoveRangeIndex,
-  hyperlinkTargets?: ReadonlyMap<string, string>,
+  hyperlinkTargets: ReadonlyMap<string, string> | undefined,
+  isDeletedParagraph: (paragraph: XmlElement) => boolean,
 ): TrackedChangeNode {
   const elementName = trackedChangeName(element.localName)
   if (!elementName) throw new Error('Unknown tracked-change element')
@@ -307,7 +308,11 @@ export function trackedChange(
         qualifiedName: candidate.qualifiedName,
       })),
     ...(paragraphMark
-      ? { paragraphMarkRange: elementRange(paragraphMark) }
+      ? {
+          [isDeletedParagraph(paragraphMark)
+            ? 'paragraphMarkRange'
+            : 'joinParagraphRange']: elementRange(paragraphMark),
+        }
       : {}),
   }
 }
