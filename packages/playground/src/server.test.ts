@@ -859,6 +859,200 @@ describe('Scribo playground HTTP app', () => {
     }
   })
 
+  it('records the acting author on versions and attributes blame to each author', async () => {
+    const app = createPlaygroundApp()
+    const bytes = await createSyntheticDocx([
+      { text: 'Alpha beta gamma.', paraId: 'AAAAAAAA' },
+      { text: 'Stable paragraph.', paraId: 'BBBBBBBB' },
+    ])
+    const uploadResponse = await app.fetch(
+      new Request(localUrl('/api/documents/upload'), {
+        method: 'POST',
+        headers: { 'X-Filename': 'Author Picker.docx' },
+        body: exactBuffer(bytes),
+      }),
+    )
+    expect(uploadResponse.status).toBe(200)
+    const created = (await uploadResponse.json()) as DocumentPayload
+    const documentId = created.documentId
+    const v1 = created.version
+    expect(v1.authorName).toBe('Local user')
+    const firstRun = firstNonEmptyRun(created.summary)
+    const secondParagraph = created.summary.paragraphs.find(
+      (paragraph) => paragraph.text === 'Stable paragraph.',
+    )
+    const secondRun = secondParagraph?.runs.find((run) => run.text.length > 0)
+    expect(secondRun).toBeDefined()
+
+    const elena = { id: 'u-elena', name: 'Elena Vance' }
+    const marcus = { id: 'u-marcus', name: 'Marcus Reid' }
+
+    const firstEdit = await postJson<DocumentPayload>(
+      app,
+      `/api/documents/${documentId}/edits`,
+      {
+        ...editBody(v1.versionId, firstRun.id, 'Alpha beta delta.'),
+        author: elena,
+      },
+    )
+    expect(firstEdit.response.status).toBe(200)
+    const v2 = firstEdit.body.version
+    expect(v2.authorId).toBe(elena.id)
+    expect(v2.authorName).toBe(elena.name)
+
+    const secondEdit = await postJson<DocumentPayload>(
+      app,
+      `/api/documents/${documentId}/edits`,
+      {
+        ...editBody(
+          v2.versionId,
+          secondRun?.id ?? '',
+          'Stable paragraph updated.',
+        ),
+        author: marcus,
+      },
+    )
+    expect(secondEdit.response.status).toBe(200)
+    const v3 = secondEdit.body.version
+    expect(v3.authorId).toBe(marcus.id)
+    expect(v3.authorName).toBe(marcus.name)
+
+    const history = await fetchJson<HistoryPayload>(
+      app,
+      `/api/documents/${documentId}/history`,
+    )
+    expect(history.response.status).toBe(200)
+    expect(history.body.versions.map((version) => version.authorName)).toEqual([
+      'Local user',
+      'Elena Vance',
+      'Marcus Reid',
+    ])
+
+    const blame = await fetchJson<DocumentBlame>(
+      app,
+      `/api/documents/${documentId}/blame?versionId=${v3.versionId}`,
+    )
+    expect(blame.response.status).toBe(200)
+    expect(
+      blame.body.paragraphs.find(
+        (paragraph) => paragraph.text === 'Alpha beta delta.',
+      ),
+    ).toMatchObject({
+      resolved: true,
+      authorId: elena.id,
+      authorName: elena.name,
+      versionId: v2.versionId,
+    })
+    expect(
+      blame.body.paragraphs.find(
+        (paragraph) => paragraph.text === 'Stable paragraph updated.',
+      ),
+    ).toMatchObject({
+      resolved: true,
+      authorId: marcus.id,
+      authorName: marcus.name,
+      versionId: v3.versionId,
+    })
+
+    const priya = { id: 'u-priya', name: 'Priya Nair' }
+    const restored = await postJson<RestorePayload>(
+      app,
+      `/api/documents/${documentId}/restore`,
+      {
+        targetVersionId: v1.versionId,
+        expectedBaseVersionId: v3.versionId,
+        reason: 'Restore baseline',
+        author: priya,
+      },
+    )
+    expect(restored.response.status).toBe(200)
+    expect(restored.body.version.authorId).toBe(priya.id)
+    expect(restored.body.version.authorName).toBe(priya.name)
+
+    const profile = await postJson<DocumentPayload>(
+      app,
+      '/api/documents/from-profile',
+      {
+        profileId: 'numbered-clauses-defined-terms',
+        author: { id: 'u-smith', name: 'A. Smith' },
+      },
+    )
+    expect(profile.response.status).toBe(200)
+    expect(profile.body.version.authorName).toBe('A. Smith')
+
+    const form = new FormData()
+    form.append(
+      'file',
+      new File([exactBuffer(bytes)], 'Multipart Author.docx', {
+        type: DOCX_MIME,
+      }),
+    )
+    form.append('authorId', 'u-priya')
+    form.append('authorName', 'Priya Nair')
+    const multipartResponse = await app.fetch(
+      new Request(localUrl('/api/documents/upload'), {
+        method: 'POST',
+        body: form,
+      }),
+    )
+    expect(multipartResponse.status).toBe(200)
+    const multipart = (await multipartResponse.json()) as DocumentPayload
+    expect(multipart.version.authorId).toBe('u-priya')
+    expect(multipart.version.authorName).toBe('Priya Nair')
+
+    const longName = 'x'.repeat(101)
+    const invalidProfile = await postJson<ErrorPayload>(
+      app,
+      '/api/documents/from-profile',
+      {
+        profileId: 'numbered-clauses-defined-terms',
+        author: { id: '', name: 'Elena Vance' },
+      },
+    )
+    expect(invalidProfile.response.status).toBe(400)
+    expect(invalidProfile.body.code).toBe('invalid_author')
+
+    const invalidEdit = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/edits`,
+      {
+        ...editBody(v1.versionId, firstRun.id, 'x'),
+        author: { id: 'u-elena', name: longName },
+      },
+    )
+    expect(invalidEdit.response.status).toBe(400)
+    expect(invalidEdit.body.code).toBe('invalid_author')
+
+    const invalidRestore = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/restore`,
+      {
+        targetVersionId: v1.versionId,
+        author: 'u-elena',
+      },
+    )
+    expect(invalidRestore.response.status).toBe(400)
+    expect(invalidRestore.body.code).toBe('invalid_author')
+
+    const missingNameForm = new FormData()
+    missingNameForm.append(
+      'file',
+      new File([exactBuffer(bytes)], 'Missing Author.docx', {
+        type: DOCX_MIME,
+      }),
+    )
+    missingNameForm.append('authorId', 'u-priya')
+    const invalidUpload = await app.fetch(
+      new Request(localUrl('/api/documents/upload'), {
+        method: 'POST',
+        body: missingNameForm,
+      }),
+    )
+    expect(invalidUpload.status).toBe(400)
+    const invalidUploadBody = (await invalidUpload.json()) as ErrorPayload
+    expect(invalidUploadBody.code).toBe('invalid_author')
+  })
+
   it('serves the playground over a live ephemeral Bun HTTP server', async () => {
     const app = createPlaygroundApp()
     const server = Bun.serve({

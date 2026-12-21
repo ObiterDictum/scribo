@@ -22,6 +22,7 @@ import {
   ChainIntegrityBadge,
   RefusalList,
   SemanticCompareView,
+  authorColor,
   formatTimestamp,
 } from './history-panel'
 import type { DocumentSummary } from './model-summary'
@@ -143,6 +144,47 @@ type ShadowEditor = {
 }
 
 const DEFAULT_PROFILE_ID = 'numbered-clauses-defined-terms'
+const AUTHOR_STORAGE_KEY = 'scribo.playground.author'
+
+type AuthorPersona = {
+  readonly id: string
+  readonly name: string
+  readonly role: string | null
+}
+
+const LOCAL_AUTHOR: AuthorPersona = {
+  id: 'local-user',
+  name: 'Local user',
+  role: null,
+}
+
+const AUTHOR_PERSONAS: readonly AuthorPersona[] = [
+  LOCAL_AUTHOR,
+  { id: 'u-elena', name: 'Elena Vance', role: 'Associate' },
+  { id: 'u-marcus', name: 'Marcus Reid', role: 'Partner' },
+  { id: 'u-smith', name: 'A. Smith', role: 'Opposing counsel' },
+  { id: 'u-priya', name: 'Priya Nair', role: 'Paralegal' },
+]
+
+function personaFor(id: string) {
+  return AUTHOR_PERSONAS.find((persona) => persona.id === id) ?? LOCAL_AUTHOR
+}
+
+function personaLabel(persona: AuthorPersona) {
+  return persona.role ? `${persona.name} — ${persona.role}` : persona.name
+}
+
+function readStoredAuthorId() {
+  try {
+    const stored = window.localStorage.getItem(AUTHOR_STORAGE_KEY)
+    if (stored && AUTHOR_PERSONAS.some((persona) => persona.id === stored)) {
+      return stored
+    }
+  } catch {
+    // Ignore storage failures (private mode, disabled storage).
+  }
+  return LOCAL_AUTHOR.id
+}
 
 function documentPath(documentId: string, suffix = '') {
   return `/api/documents/${encodeURIComponent(documentId)}${suffix}`
@@ -370,6 +412,7 @@ function App() {
     null,
   )
   const [activeProfileId, setActiveProfileId] = useState<string | null>(null)
+  const [authorId, setAuthorId] = useState<string>(() => readStoredAuthorId())
 
   const activeDocRef = useRef<DocumentPayload | null>(null)
   const editorModelRef = useRef<DocumentModelWire | null>(null)
@@ -423,6 +466,21 @@ function App() {
       title: 'Stale edit refused — HTTP 409',
       detail: `code: ${code} · ${error.message} · head remains ${head}`,
     })
+  }
+
+  function selectAuthor(nextId: string) {
+    setAuthorId(nextId)
+    try {
+      window.localStorage.setItem(AUTHOR_STORAGE_KEY, nextId)
+    } catch {
+      // Ignore storage failures (private mode, disabled storage).
+    }
+  }
+
+  function authorFields() {
+    const persona = personaFor(authorId)
+    if (persona.id === LOCAL_AUTHOR.id) return {}
+    return { author: { id: persona.id, name: persona.name } }
   }
 
   function refreshDocumentsList() {
@@ -574,7 +632,7 @@ function App() {
     try {
       const data = await api<DocumentPayload>(
         '/api/documents/from-profile',
-        jsonOptions({ profileId }),
+        jsonOptions({ profileId, ...authorFields() }),
       )
       applyDocumentResponse(data)
       setActiveProfileId(profileId)
@@ -605,6 +663,11 @@ function App() {
     try {
       const form = new FormData()
       form.append('file', file, file.name)
+      const persona = personaFor(authorId)
+      if (persona.id !== LOCAL_AUTHOR.id) {
+        form.append('authorId', persona.id)
+        form.append('authorName', persona.name)
+      }
       const data = await api<DocumentPayload>('/api/documents/upload', {
         method: 'POST',
         body: form,
@@ -667,6 +730,7 @@ function App() {
       const payload: Record<string, unknown> = {
         baseVersionId: doc.version.versionId,
         operations,
+        ...authorFields(),
       }
       const trimmedReason = reason.trim()
       if (trimmedReason) payload.reason = trimmedReason
@@ -721,6 +785,7 @@ function App() {
           targetVersionId,
           reason: 'Restored from playground UI',
           expectedBaseVersionId: doc.version.versionId,
+          ...authorFields(),
         }),
       )
       const targetLabel = versionIndexLabel(data.versions, targetVersionId)
@@ -815,6 +880,7 @@ function App() {
           },
         ],
         reason: `Simulated stale edit against ${oldest.versionId}`,
+        ...authorFields(),
       }
       const response = await fetch(
         documentPath(doc.documentId, '/edits'),
@@ -1101,7 +1167,14 @@ function App() {
                     <span title={version.contentHash}>
                       hash {shortHash(version.contentHash)}
                     </span>
-                    <span>{version.authorName}</span>
+                    <span className="pg-author-tag">
+                      <span
+                        className="pg-legend-dot"
+                        aria-hidden="true"
+                        style={{ background: authorColor(version.authorName) }}
+                      />
+                      {version.authorName}
+                    </span>
                     <span title={version.createdAt}>
                       {formatTimestamp(version.createdAt)}
                     </span>
@@ -1360,8 +1433,31 @@ function App() {
 
   function renderSidePanel() {
     if (!activeDoc) return undefined
+    const persona = personaFor(authorId)
     return (
       <div className="pg-sidepanel">
+        <div className="pg-author-bar">
+          <span
+            className="pg-author-dot"
+            aria-hidden="true"
+            style={{ background: authorColor(persona.name) }}
+          />
+          <label className="pg-author-label">
+            <span>Acting as</span>
+            <select
+              className="pg-select pg-author-select"
+              aria-label="Acting as author"
+              value={persona.id}
+              onChange={(event) => selectAuthor(event.target.value)}
+            >
+              {AUTHOR_PERSONAS.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {personaLabel(option)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
         <div className="pg-tabs" role="tablist" aria-label="Document panel">
           {(
             [

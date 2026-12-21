@@ -35,6 +35,7 @@ import { PLAYGROUND_HTML } from './ui'
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 const MAX_JSON_BYTES = 1024 * 1024
 const MAX_REASON_LENGTH = 500
+const MAX_AUTHOR_FIELD_LENGTH = 100
 const DOCX_CONTENT_TYPE =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 
@@ -110,6 +111,15 @@ type JsonObjectResult =
 
 type ReasonResult =
   | { readonly ok: true; readonly value: string | null }
+  | { readonly ok: false; readonly error: string }
+
+type AuthorIdentity = {
+  readonly id: string
+  readonly name: string
+}
+
+type AuthorResult =
+  | { readonly ok: true; readonly value: AuthorIdentity | null }
   | { readonly ok: false; readonly error: string }
 
 export type PlaygroundApp = {
@@ -332,6 +342,60 @@ export function createPlaygroundApp(): PlaygroundApp {
     return { ok: true, value: trimmed }
   }
 
+  function validateAuthorFields(
+    idValue: unknown,
+    nameValue: unknown,
+  ): AuthorResult {
+    const idMissing = idValue === undefined || idValue === null
+    const nameMissing = nameValue === undefined || nameValue === null
+    if (idMissing && nameMissing) return { ok: true, value: null }
+    if (idMissing || nameMissing) {
+      return {
+        ok: false,
+        error: 'authorId and authorName must both be provided.',
+      }
+    }
+    if (typeof idValue !== 'string' || typeof nameValue !== 'string') {
+      return {
+        ok: false,
+        error: 'authorId and authorName must be strings.',
+      }
+    }
+    const id = idValue.trim()
+    const name = nameValue.trim()
+    if (id.length === 0 || name.length === 0) {
+      return {
+        ok: false,
+        error: 'authorId and authorName must be non-empty.',
+      }
+    }
+    if (
+      id.length > MAX_AUTHOR_FIELD_LENGTH ||
+      name.length > MAX_AUTHOR_FIELD_LENGTH
+    ) {
+      return {
+        ok: false,
+        error: `authorId and authorName must be at most ${String(MAX_AUTHOR_FIELD_LENGTH)} characters.`,
+      }
+    }
+    return { ok: true, value: { id, name } }
+  }
+
+  function parseOptionalAuthor(value: unknown): AuthorResult {
+    if (value === undefined || value === null) return { ok: true, value: null }
+    if (typeof value !== 'object' || Array.isArray(value)) {
+      return { ok: false, error: 'author must be an object with id and name.' }
+    }
+    const record = value as Record<string, unknown>
+    return validateAuthorFields(record.id, record.name)
+  }
+
+  function authorFields(author: AuthorIdentity | null) {
+    return author === null
+      ? {}
+      : { authorId: author.id, authorName: author.name }
+  }
+
   function stripControlCharacters(value: string) {
     let result = ''
     for (const character of value) {
@@ -417,6 +481,11 @@ export function createPlaygroundApp(): PlaygroundApp {
         'invalid_request',
       )
     }
+    const authorResult = parseOptionalAuthor(parsedBody.value.author)
+    if (!authorResult.ok) {
+      return errorResponse(400, authorResult.error, 'invalid_author')
+    }
+    const author = authorResult.value
     const profile = conformanceCorpusManifest.find(
       (entry) => entry.id === profileId,
     )
@@ -436,6 +505,7 @@ export function createPlaygroundApp(): PlaygroundApp {
       baseVersionId: null,
       bytes,
       reason: `Initial import from synthetic corpus profile ${profile.id}`,
+      ...authorFields(author),
     })
     documents.set(documentId, info)
     const versions = await adapter.listVersions(documentId)
@@ -455,8 +525,10 @@ export function createPlaygroundApp(): PlaygroundApp {
     const contentType = (
       request.headers.get('content-type') ?? ''
     ).toLowerCase()
+    const url = new URL(request.url)
     let filename: string | null = request.headers.get('x-filename')
     let bytes: Uint8Array
+    let author: AuthorIdentity | null = null
 
     if (contentType.startsWith('multipart/form-data')) {
       const declaredHeader = request.headers.get('content-length')
@@ -503,7 +575,23 @@ export function createPlaygroundApp(): PlaygroundApp {
         )
       }
       filename = entry.name || filename
+      const authorResult = validateAuthorFields(
+        form.get('authorId') ?? url.searchParams.get('authorId'),
+        form.get('authorName') ?? url.searchParams.get('authorName'),
+      )
+      if (!authorResult.ok) {
+        return errorResponse(400, authorResult.error, 'invalid_author')
+      }
+      author = authorResult.value
     } else {
+      const authorResult = validateAuthorFields(
+        url.searchParams.get('authorId'),
+        url.searchParams.get('authorName'),
+      )
+      if (!authorResult.ok) {
+        return errorResponse(400, authorResult.error, 'invalid_author')
+      }
+      author = authorResult.value
       const read = await readLimitedBytes(request, MAX_UPLOAD_BYTES)
       if (!read.ok) {
         return read.tooLarge
@@ -547,6 +635,7 @@ export function createPlaygroundApp(): PlaygroundApp {
       baseVersionId: null,
       bytes,
       reason: 'Uploaded from a local .docx file',
+      ...authorFields(author),
     })
     documents.set(documentId, info)
     const versions = await adapter.listVersions(documentId)
@@ -669,6 +758,11 @@ export function createPlaygroundApp(): PlaygroundApp {
     if (!reasonResult.ok) {
       return errorResponse(400, reasonResult.error, 'invalid_edit_request')
     }
+    const authorResult = parseOptionalAuthor(body.author)
+    if (!authorResult.ok) {
+      return errorResponse(400, authorResult.error, 'invalid_author')
+    }
+    const author = authorResult.value
 
     const baseSnapshot = await adapter.loadVersion(documentId, baseVersionId)
     let editedBytes: Uint8Array
@@ -695,6 +789,7 @@ export function createPlaygroundApp(): PlaygroundApp {
         baseVersionId,
         bytes: editedBytes,
         reason: reasonResult.value,
+        ...authorFields(author),
       })
     } catch (error) {
       if (error instanceof DocumentPersistenceError) {
@@ -745,6 +840,11 @@ export function createPlaygroundApp(): PlaygroundApp {
     if (!reasonResult.ok) {
       return errorResponse(400, reasonResult.error, 'invalid_restore_request')
     }
+    const authorResult = parseOptionalAuthor(body.author)
+    if (!authorResult.ok) {
+      return errorResponse(400, authorResult.error, 'invalid_author')
+    }
+    const author = authorResult.value
     const expectedBaseRaw = body.expectedBaseVersionId
     let expectedBaseVersionId: string | undefined
     if (expectedBaseRaw !== undefined && expectedBaseRaw !== null) {
@@ -761,6 +861,7 @@ export function createPlaygroundApp(): PlaygroundApp {
       documentId,
       targetVersionId,
       reason: reasonResult.value,
+      ...authorFields(author),
       ...(expectedBaseVersionId === undefined ? {} : { expectedBaseVersionId }),
     })
     const headSnapshot = await adapter.loadVersion(

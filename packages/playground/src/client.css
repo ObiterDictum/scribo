@@ -425,6 +425,46 @@ body {
   background: var(--scribo-surface);
 }
 
+.pg-author-bar {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 7px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--scribo-line);
+  background: var(--scribo-surface);
+}
+
+.pg-author-dot {
+  flex-shrink: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.pg-author-label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--scribo-muted);
+  font-size: 10.5px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.pg-author-select {
+  padding: 4px 6px;
+  font-size: 11.5px;
+}
+
+.pg-author-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .pg-tabs {
   display: flex;
   flex-shrink: 0;
