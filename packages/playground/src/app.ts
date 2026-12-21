@@ -107,6 +107,17 @@ type ReadBytesResult =
   | { readonly ok: true; readonly bytes: Uint8Array }
   | { readonly ok: false; readonly tooLarge: boolean }
 
+type UploadResult =
+  | {
+      readonly ok: true
+      readonly bytes: Uint8Array
+      readonly filename: string | null
+      readonly author: AuthorIdentity | null
+      readonly baseVersionId: string | null
+      readonly document: OoxmlDocument
+    }
+  | { readonly ok: false; readonly response: Response }
+
 type JsonObjectResult =
   | { readonly ok: true; readonly value: Record<string, unknown> }
   | { readonly ok: false; readonly response: Response }
@@ -530,7 +541,8 @@ export function createPlaygroundApp(): PlaygroundApp {
     )
   }
 
-  async function handleUpload(request: Request) {
+  async function readUpload(request: Request): Promise<UploadResult> {
+    const refuse = (response: Response) => ({ ok: false, response }) as const
     const contentType = (
       request.headers.get('content-type') ?? ''
     ).toLowerCase()
@@ -538,6 +550,7 @@ export function createPlaygroundApp(): PlaygroundApp {
     let filename: string | null = request.headers.get('x-filename')
     let bytes: Uint8Array
     let author: AuthorIdentity | null = null
+    let baseVersionId = url.searchParams.get('baseVersionId')
 
     if (contentType.startsWith('multipart/form-data')) {
       const declaredHeader = request.headers.get('content-length')
@@ -547,10 +560,12 @@ export function createPlaygroundApp(): PlaygroundApp {
           Number.isFinite(declared) &&
           declared > MAX_UPLOAD_BYTES + 1024 * 1024
         ) {
-          return errorResponse(
-            413,
-            'Upload exceeds the 10 MB limit.',
-            'payload_too_large',
+          return refuse(
+            errorResponse(
+              413,
+              'Upload exceeds the 10 MB limit.',
+              'payload_too_large',
+            ),
           )
         }
       }
@@ -558,29 +573,37 @@ export function createPlaygroundApp(): PlaygroundApp {
       try {
         form = await request.formData()
       } catch {
-        return errorResponse(
-          400,
-          'Multipart upload form could not be parsed.',
-          'invalid_upload',
+        return refuse(
+          errorResponse(
+            400,
+            'Multipart upload form could not be parsed.',
+            'invalid_upload',
+          ),
         )
       }
       const entry = form.get('file')
       if (!entry || typeof entry === 'string') {
-        return errorResponse(400, 'A file field is required.', 'missing_file')
+        return refuse(
+          errorResponse(400, 'A file field is required.', 'missing_file'),
+        )
       }
       if (entry.size > MAX_UPLOAD_BYTES) {
-        return errorResponse(
-          413,
-          'Upload exceeds the 10 MB limit.',
-          'payload_too_large',
+        return refuse(
+          errorResponse(
+            413,
+            'Upload exceeds the 10 MB limit.',
+            'payload_too_large',
+          ),
         )
       }
       bytes = new Uint8Array(await entry.arrayBuffer())
       if (bytes.byteLength > MAX_UPLOAD_BYTES) {
-        return errorResponse(
-          413,
-          'Upload exceeds the 10 MB limit.',
-          'payload_too_large',
+        return refuse(
+          errorResponse(
+            413,
+            'Upload exceeds the 10 MB limit.',
+            'payload_too_large',
+          ),
         )
       }
       filename = entry.name || filename
@@ -589,49 +612,71 @@ export function createPlaygroundApp(): PlaygroundApp {
         form.get('authorName') ?? url.searchParams.get('authorName'),
       )
       if (!authorResult.ok) {
-        return errorResponse(400, authorResult.error, 'invalid_author')
+        return refuse(errorResponse(400, authorResult.error, 'invalid_author'))
       }
       author = authorResult.value
+      const baseField = form.get('baseVersionId')
+      if (typeof baseField === 'string') baseVersionId = baseField
     } else {
       const authorResult = validateAuthorFields(
         url.searchParams.get('authorId'),
         url.searchParams.get('authorName'),
       )
       if (!authorResult.ok) {
-        return errorResponse(400, authorResult.error, 'invalid_author')
+        return refuse(errorResponse(400, authorResult.error, 'invalid_author'))
       }
       author = authorResult.value
       const read = await readLimitedBytes(request, MAX_UPLOAD_BYTES)
       if (!read.ok) {
-        return read.tooLarge
-          ? errorResponse(
-              413,
-              'Upload exceeds the 10 MB limit.',
-              'payload_too_large',
-            )
-          : errorResponse(
-              400,
-              'Upload body could not be read.',
-              'invalid_upload',
-            )
+        return refuse(
+          read.tooLarge
+            ? errorResponse(
+                413,
+                'Upload exceeds the 10 MB limit.',
+                'payload_too_large',
+              )
+            : errorResponse(
+                400,
+                'Upload body could not be read.',
+                'invalid_upload',
+              ),
+        )
       }
       bytes = read.bytes
     }
 
     if (bytes.byteLength === 0) {
-      return errorResponse(400, 'The uploaded file is empty.', 'invalid_docx')
+      return refuse(
+        errorResponse(400, 'The uploaded file is empty.', 'invalid_docx'),
+      )
     }
 
     let document: OoxmlDocument
     try {
       document = await parseDocx(bytes)
     } catch {
-      return errorResponse(
-        400,
-        'The uploaded file is not a valid .docx package.',
-        'invalid_docx',
+      return refuse(
+        errorResponse(
+          400,
+          'The uploaded file is not a valid .docx package.',
+          'invalid_docx',
+        ),
       )
     }
+    return {
+      ok: true,
+      bytes,
+      filename,
+      author,
+      baseVersionId: baseVersionId || null,
+      document,
+    }
+  }
+
+  async function handleUpload(request: Request) {
+    const upload = await readUpload(request)
+    if (!upload.ok) return upload.response
+    const { bytes, filename, author, document } = upload
     const summary = summariseDocument(document)
     const title = deriveTitle(filename)
     const info: StoredDocumentInfo = {
@@ -656,6 +701,58 @@ export function createPlaygroundApp(): PlaygroundApp {
         versions,
         summary,
         document.model,
+      ),
+    )
+  }
+
+  async function handleReviewReturnedDraft(
+    documentId: string,
+    request: Request,
+  ) {
+    if (!requireDocumentInfo(documentId)) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const upload = await readUpload(request)
+    if (!upload.ok) return upload.response
+    const review = await tracker.reviewReturnedDraft({
+      documentId,
+      bytes: upload.bytes,
+      ...(upload.baseVersionId === null
+        ? {}
+        : { baseVersionId: upload.baseVersionId }),
+    })
+    return jsonResponse({ review })
+  }
+
+  async function handleSaveReturnedDraft(documentId: string, request: Request) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const upload = await readUpload(request)
+    if (!upload.ok) return upload.response
+    if (upload.baseVersionId === null) {
+      return errorResponse(
+        400,
+        'baseVersionId must be a non-empty string.',
+        'invalid_request',
+      )
+    }
+    const saved = await tracker.saveVersion({
+      documentId,
+      baseVersionId: upload.baseVersionId,
+      bytes: upload.bytes,
+      reason: `Returned draft: ${deriveTitle(upload.filename)}`,
+      ...authorFields(upload.author),
+    })
+    return jsonResponse(
+      buildDocumentPayload(
+        documentId,
+        info,
+        saved,
+        await adapter.listVersions(documentId),
+        summariseDocument(upload.document),
+        upload.document.model,
       ),
     )
   }
@@ -1213,6 +1310,14 @@ export function createPlaygroundApp(): PlaygroundApp {
         segments[3] === 'restore'
       ) {
         return handleRestoreDocument(segments[2]!, request)
+      }
+      if (method === 'POST' && segments[3] === 'returned-draft') {
+        if (segments.length === 4) {
+          return handleReviewReturnedDraft(segments[2]!, request)
+        }
+        if (segments.length === 5 && segments[4] === 'save') {
+          return handleSaveReturnedDraft(segments[2]!, request)
+        }
       }
       if (
         segments.length === 4 &&

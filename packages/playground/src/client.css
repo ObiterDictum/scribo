@@ -1468,3 +1468,39 @@ body {
     padding: 12px 12px 20px;
   }
 }
+
+/* Returned draft review */
+.pg-returned-head,
+.pg-returned-result {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+
+.pg-returned-title {
+  margin: 0;
+  color: var(--scribo-ink);
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pg-returned-base {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--scribo-muted);
+  font-size: 12px;
+}
+
+.pg-returned-headline {
+  margin: 0;
+  color: var(--scribo-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pg-returned-save {
+  padding-top: 12px;
+  border-top: 1px solid var(--scribo-line);
+}

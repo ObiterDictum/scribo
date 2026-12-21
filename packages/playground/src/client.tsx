@@ -30,6 +30,7 @@ import type {
   DocumentBlame,
   HistoryReceipt,
   Milestone,
+  ReturnedDraftReview,
   TrackerRefusal,
   VersionComparison,
 } from '@scribo/tracker'
@@ -43,6 +44,7 @@ import {
   relativeTime,
 } from './history-panel'
 import type { DocumentSummary } from './model-summary'
+import { ReturnedDraftView } from './returned-draft-view'
 
 type DocumentVersionMeta = {
   readonly versionId: string
@@ -85,6 +87,11 @@ type HistoryPayload = {
 type MilestonePayload = {
   readonly milestone: Milestone
   readonly milestones: readonly Milestone[]
+}
+
+type ReturnedDraft = {
+  readonly file: File
+  readonly review: ReturnedDraftReview
 }
 
 type ReceiptPayload = { readonly receipt: HistoryReceipt }
@@ -692,6 +699,7 @@ function App() {
     readonly text: string
   } | null>(null)
   const [receiptChecking, setReceiptChecking] = useState(false)
+  const [returnedDraft, setReturnedDraft] = useState<ReturnedDraft | null>(null)
 
   const activeDocRef = useRef<DocumentPayload | null>(null)
   const editorModelRef = useRef<DocumentModelWire | null>(null)
@@ -709,6 +717,7 @@ function App() {
   const busyRef = useRef(false)
   const initialLoadRef = useRef(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const returnedInputRef = useRef<HTMLInputElement | null>(null)
   const newMenuRef = useRef<HTMLDivElement | null>(null)
   const newButtonRef = useRef<HTMLButtonElement | null>(null)
 
@@ -870,6 +879,7 @@ function App() {
     setReceiptCheckOpen(false)
     setReceiptInput('')
     setReceiptCheckResult(null)
+    setReturnedDraft(null)
     void refreshDocumentsList()
   }
 
@@ -991,29 +1001,84 @@ function App() {
     }
   }
 
-  async function uploadFile(file: File) {
-    if (busyRef.current) return
-    if (!/\.docx$/iu.test(file.name)) {
-      setNotice({
-        kind: 'warn',
-        title: 'Choose a .docx file first',
-        detail: 'Only Word .docx files can be opened.',
-      })
-      return
+  function uploadForm(file: File) {
+    const form = new FormData()
+    form.append('file', file, file.name)
+    const persona = personaFor(authorId)
+    if (persona.id !== LOCAL_AUTHOR.id) {
+      form.append('authorId', persona.id)
+      form.append('authorName', persona.name)
     }
+    return form
+  }
+
+  function isWordFile(file: File) {
+    if (/\.docx$/iu.test(file.name)) return true
+    setNotice({
+      kind: 'warn',
+      title: 'Choose a .docx file first',
+      detail: 'Only Word .docx files can be opened.',
+    })
+    return false
+  }
+
+  async function reviewReturnedDraft(file: File, baseVersionId?: string) {
+    const doc = activeDocRef.current
+    if (!doc || busyRef.current || !isWordFile(file)) return
     markBusy(true)
     setNotice(null)
     try {
-      const form = new FormData()
-      form.append('file', file, file.name)
-      const persona = personaFor(authorId)
-      if (persona.id !== LOCAL_AUTHOR.id) {
-        form.append('authorId', persona.id)
-        form.append('authorName', persona.name)
-      }
+      const form = uploadForm(file)
+      if (baseVersionId) form.append('baseVersionId', baseVersionId)
+      const { review } = await api<{ readonly review: ReturnedDraftReview }>(
+        documentPath(doc.documentId, '/returned-draft'),
+        { method: 'POST', body: form },
+      )
+      setReturnedDraft({ file, review })
+    } catch (error) {
+      showError(error, 'Could not review this draft')
+    } finally {
+      if (returnedInputRef.current) returnedInputRef.current.value = ''
+      markBusy(false)
+    }
+  }
+
+  async function saveReturnedDraft({ file, review }: ReturnedDraft) {
+    const doc = activeDocRef.current
+    if (!doc || busyRef.current) return
+    markBusy(true)
+    setNotice(null)
+    try {
+      const form = uploadForm(file)
+      form.append('baseVersionId', review.base.versionId)
+      const data = await api<DocumentPayload>(
+        documentPath(doc.documentId, '/returned-draft/save'),
+        { method: 'POST', body: form },
+      )
+      applyDocumentResponse(data)
+      setHistoryNonce((value) => value + 1)
+      setNotice({
+        kind: 'ok',
+        title: `Saved as ${versionIndexLabel(data.versions, data.version.versionId).toLowerCase()}`,
+      })
+    } catch (error) {
+      const { code } = error as ApiError
+      if (code === 'document_final') await reloadAfterFinalRefusal()
+      else if (code === 'stale_base_version') showConflict()
+      else showError(error, 'Could not save this draft')
+    } finally {
+      markBusy(false)
+    }
+  }
+
+  async function uploadFile(file: File) {
+    if (busyRef.current || !isWordFile(file)) return
+    markBusy(true)
+    setNotice(null)
+    try {
       const data = await api<DocumentPayload>('/api/documents/upload', {
         method: 'POST',
-        body: form,
+        body: uploadForm(file),
       })
       applyDocumentResponse(data)
       setNotice({
@@ -1573,6 +1638,23 @@ function App() {
       versions.map((version) => version.authorName),
     )
     const formOpenVersionId = milestoneVersionId
+    if (returnedDraft) {
+      return (
+        <ReturnedDraftView
+          review={returnedDraft.review}
+          filename={returnedDraft.file.name}
+          versions={versions}
+          busy={busy}
+          documentFinal={documentFinal}
+          hasUnsavedEdits={hasPending}
+          onChooseVersion={(versionId) =>
+            void reviewReturnedDraft(returnedDraft.file, versionId)
+          }
+          onSave={() => void saveReturnedDraft(returnedDraft)}
+          onClose={() => setReturnedDraft(null)}
+        />
+      )
+    }
     return (
       <>
         {documentFinal ? (
@@ -1605,6 +1687,16 @@ function App() {
             </button>
           </p>
         ) : null}
+        <div>
+          <button
+            type="button"
+            className="pg-text-btn"
+            disabled={busy}
+            onClick={() => returnedInputRef.current?.click()}
+          >
+            Review a returned draft…
+          </button>
+        </div>
         <ol className="pg-version-list" aria-label="Version history">
           {newestFirst.map((version) => {
             const chronologicalIndex = versions.findIndex(
@@ -2393,6 +2485,17 @@ function App() {
           onChange={(event) => {
             const file = event.target.files?.[0]
             if (file) void uploadFile(file)
+          }}
+        />
+        <input
+          ref={returnedInputRef}
+          className="pg-file-input"
+          type="file"
+          aria-label="Returned draft"
+          accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            if (file) void reviewReturnedDraft(file)
           }}
         />
         {renderNewMenu()}

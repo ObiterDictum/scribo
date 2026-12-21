@@ -155,7 +155,7 @@ export function versionLabel(
   return index >= 0 ? `Version ${String(index + 1)}` : 'Version'
 }
 
-function changeKindLabel(kind: AttributedChange['kind']) {
+export function changeKindLabel(kind: AttributedChange['kind']) {
   switch (kind) {
     case 'insert':
       return 'Inserted'
@@ -196,7 +196,11 @@ function refusalTooltip(refusal: TrackerRefusal | undefined) {
   return refusal ? `${explanation} (${refusal.code})` : explanation
 }
 
-function Redline({ deltas }: { readonly deltas: readonly TextDeltaSegment[] }) {
+export function Redline({
+  deltas,
+}: {
+  readonly deltas: readonly TextDeltaSegment[]
+}) {
   if (deltas.length === 0) {
     return <p className="pg-redline pg-redline-empty">(empty paragraph)</p>
   }
