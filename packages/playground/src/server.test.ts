@@ -3,6 +3,12 @@ import { createHash } from 'node:crypto'
 
 import type { DocumentModelWire } from '@scribo/contracts'
 import type { DocumentVersionMeta } from '@scribo/core'
+import { createSyntheticDocx } from '@scribo/ooxml'
+import type {
+  DocumentBlame,
+  TrackerRefusal,
+  VersionComparison,
+} from '@scribo/tracker'
 
 import { buildConformanceCorpusFixture } from '../../ooxml/conformance/corpus-builder'
 import { conformanceCorpusManifest } from '../../ooxml/conformance/corpus-manifest'
@@ -34,6 +40,26 @@ type ErrorPayload = {
   code: string
   headVersionId?: string | null
   issues?: Array<{ path: string; message: string }>
+  refusal?: TrackerRefusal
+}
+
+type HistoryPayload = {
+  documentId: string
+  latestVersionId: string | null
+  rootVersionId: string | null
+  isValid: boolean
+  issues: TrackerRefusal[]
+  versions: DocumentVersionMeta[]
+}
+
+type RestorePayload = DocumentPayload & {
+  restore: {
+    targetVersionId: string
+    restoredFromVersionId: string
+    previousLatestVersionId: string | null
+    identical: boolean
+    identicalContent: boolean
+  }
 }
 
 type ProfileListPayload = {
@@ -612,6 +638,423 @@ describe('Scribo playground HTTP app', () => {
     const unknownRoute = await fetchJson<ErrorPayload>(app, '/api/nope')
     expect(unknownRoute.response.status).toBe(404)
     expect(unknownRoute.body.code).toBe('not_found')
+  })
+
+  it('exposes tracked history, semantic compare, and blame with restore provenance', async () => {
+    const app = createPlaygroundApp()
+    const bytes = await createSyntheticDocx([
+      { text: 'Alpha beta gamma.', paraId: 'AAAAAAAA' },
+      { text: 'Stable paragraph.', paraId: 'BBBBBBBB' },
+    ])
+    const uploadResponse = await app.fetch(
+      new Request(localUrl('/api/documents/upload'), {
+        method: 'POST',
+        headers: { 'X-Filename': 'History Panel.docx' },
+        body: exactBuffer(bytes),
+      }),
+    )
+    expect(uploadResponse.status).toBe(200)
+    const created = (await uploadResponse.json()) as DocumentPayload
+    const documentId = created.documentId
+    const v1 = created.version
+    const run = firstNonEmptyRun(created.summary)
+
+    const edited = await postJson<DocumentPayload>(
+      app,
+      `/api/documents/${documentId}/edits`,
+      editBody(v1.versionId, run.id, 'Alpha beta delta.'),
+    )
+    expect(edited.response.status).toBe(200)
+    const v2 = edited.body.version
+    expect(v2.parentVersionId).toBe(v1.versionId)
+
+    const comparison = await fetchJson<VersionComparison>(
+      app,
+      `/api/documents/${documentId}/semantic-compare?from=${v1.versionId}&to=${v2.versionId}`,
+    )
+    expect(comparison.response.status).toBe(200)
+    expect(comparison.body.equal).toBe(false)
+    const modified = comparison.body.paragraphs.find(
+      (paragraph) => paragraph.kind === 'modified',
+    )
+    expect(modified).toMatchObject({
+      kind: 'modified',
+      fromText: 'Alpha beta gamma.',
+      toText: 'Alpha beta delta.',
+      alignment: 'source_para_id',
+    })
+    expect(modified?.deltas).toEqual([
+      { kind: 'unchanged', text: 'Alpha beta ' },
+      { kind: 'removed', text: 'gamma' },
+      { kind: 'added', text: 'delta' },
+      { kind: 'unchanged', text: '.' },
+    ])
+
+    const blame = await fetchJson<DocumentBlame>(
+      app,
+      `/api/documents/${documentId}/blame?versionId=${v2.versionId}`,
+    )
+    expect(blame.response.status).toBe(200)
+    expect(blame.body.latestVersionId).toBe(v2.versionId)
+    const editedParagraph = blame.body.paragraphs.find(
+      (paragraph) => paragraph.text === 'Alpha beta delta.',
+    )
+    expect(editedParagraph).toMatchObject({
+      resolved: true,
+      versionId: v2.versionId,
+      changeSource: 'version_save',
+    })
+    const untouchedParagraph = blame.body.paragraphs.find(
+      (paragraph) => paragraph.text === 'Stable paragraph.',
+    )
+    expect(untouchedParagraph).toMatchObject({
+      resolved: true,
+      versionId: v1.versionId,
+      changeSource: 'initial_version',
+    })
+
+    const restored = await postJson<RestorePayload>(
+      app,
+      `/api/documents/${documentId}/restore`,
+      {
+        targetVersionId: v1.versionId,
+        expectedBaseVersionId: v2.versionId,
+        reason: 'Restore baseline',
+      },
+    )
+    expect(restored.response.status).toBe(200)
+    const v3 = restored.body.version
+    expect(v3.parentVersionId).toBe(v2.versionId)
+    expect(v3.restoredFromVersionId).toBe(v1.versionId)
+    expect(restored.body.restore).toEqual({
+      targetVersionId: v1.versionId,
+      restoredFromVersionId: v1.versionId,
+      previousLatestVersionId: v2.versionId,
+      identical: false,
+      identicalContent: false,
+    })
+
+    const history = await fetchJson<HistoryPayload>(
+      app,
+      `/api/documents/${documentId}/history`,
+    )
+    expect(history.response.status).toBe(200)
+    expect(history.body).toMatchObject({
+      documentId,
+      latestVersionId: v3.versionId,
+      rootVersionId: v1.versionId,
+      isValid: true,
+      issues: [],
+    })
+    expect(history.body.versions.map((version) => version.versionId)).toEqual([
+      v1.versionId,
+      v2.versionId,
+      v3.versionId,
+    ])
+    expect(history.body.versions[0]?.parentVersionId).toBeNull()
+    expect(history.body.versions[1]?.parentVersionId).toBe(v1.versionId)
+    expect(history.body.versions[2]?.parentVersionId).toBe(v2.versionId)
+    expect(history.body.versions[2]?.restoredFromVersionId).toBe(v1.versionId)
+
+    const equal = await fetchJson<VersionComparison>(
+      app,
+      `/api/documents/${documentId}/semantic-compare?from=${v1.versionId}&to=${v3.versionId}`,
+    )
+    expect(equal.response.status).toBe(200)
+    expect(equal.body.equal).toBe(true)
+    expect(equal.body.refusals).toEqual([])
+
+    const latestBlame = await fetchJson<DocumentBlame>(
+      app,
+      `/api/documents/${documentId}/blame`,
+    )
+    expect(latestBlame.response.status).toBe(200)
+    expect(latestBlame.body.latestVersionId).toBe(v3.versionId)
+  })
+
+  it('refuses stale restores and invalid history requests without appending versions', async () => {
+    const app = createPlaygroundApp()
+    const created = await postJson<DocumentPayload>(
+      app,
+      '/api/documents/from-profile',
+      { profileId: 'numbered-clauses-defined-terms' },
+    )
+    expect(created.response.status).toBe(200)
+    const documentId = created.body.documentId
+    const v1 = created.body.version
+    const run = firstNonEmptyRun(created.body.summary)
+    const edited = await postJson<DocumentPayload>(
+      app,
+      `/api/documents/${documentId}/edits`,
+      editBody(v1.versionId, run.id, 'Amended heading for restore checks'),
+    )
+    expect(edited.response.status).toBe(200)
+    const v2 = edited.body.version
+
+    const stale = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/restore`,
+      {
+        targetVersionId: v1.versionId,
+        expectedBaseVersionId: v1.versionId,
+        reason: 'Stale restore attempt',
+      },
+    )
+    expect(stale.response.status).toBe(409)
+    expect(stale.body.code).toBe('stale_base_version')
+    expect(stale.body.error.length).toBeGreaterThan(0)
+    expect(stale.body.refusal).toMatchObject({ code: 'stale_base_version' })
+
+    const afterStale = await fetchJson<HistoryPayload>(
+      app,
+      `/api/documents/${documentId}/history`,
+    )
+    expect(afterStale.response.status).toBe(200)
+    expect(afterStale.body.latestVersionId).toBe(v2.versionId)
+    expect(afterStale.body.versions).toHaveLength(2)
+
+    const invalidExpectedBase = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/restore`,
+      { targetVersionId: v1.versionId, expectedBaseVersionId: 42 },
+    )
+    expect(invalidExpectedBase.response.status).toBe(400)
+    expect(invalidExpectedBase.body.code).toBe('invalid_restore_request')
+
+    const missingCompareParams = await fetchJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/semantic-compare?to=${v2.versionId}`,
+    )
+    expect(missingCompareParams.response.status).toBe(400)
+    expect(missingCompareParams.body.code).toBe('invalid_compare_request')
+
+    const missingCompareBoth = await fetchJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/semantic-compare`,
+    )
+    expect(missingCompareBoth.response.status).toBe(400)
+    expect(missingCompareBoth.body.code).toBe('invalid_compare_request')
+
+    const unknownCompareVersion = await fetchJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/semantic-compare?from=${v1.versionId}&to=ver_missing`,
+    )
+    expect(unknownCompareVersion.response.status).toBe(404)
+    expect(unknownCompareVersion.body.code).toBe('version_not_found')
+    expect(unknownCompareVersion.body.refusal).toMatchObject({
+      code: 'version_not_found',
+    })
+
+    const unknownBlameVersion = await fetchJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/blame?versionId=ver_missing`,
+    )
+    expect(unknownBlameVersion.response.status).toBe(404)
+    expect(unknownBlameVersion.body.code).toBe('version_not_found')
+
+    for (const path of [
+      '/api/documents/missing/history',
+      '/api/documents/missing/semantic-compare?from=ver_1&to=ver_2',
+      '/api/documents/missing/blame',
+    ]) {
+      const missing = await fetchJson<ErrorPayload>(app, path)
+      expect(missing.response.status).toBe(404)
+      expect(missing.body.code).toBe('document_not_found')
+    }
+  })
+
+  it('records the acting author on versions and attributes blame to each author', async () => {
+    const app = createPlaygroundApp()
+    const bytes = await createSyntheticDocx([
+      { text: 'Alpha beta gamma.', paraId: 'AAAAAAAA' },
+      { text: 'Stable paragraph.', paraId: 'BBBBBBBB' },
+    ])
+    const uploadResponse = await app.fetch(
+      new Request(localUrl('/api/documents/upload'), {
+        method: 'POST',
+        headers: { 'X-Filename': 'Author Picker.docx' },
+        body: exactBuffer(bytes),
+      }),
+    )
+    expect(uploadResponse.status).toBe(200)
+    const created = (await uploadResponse.json()) as DocumentPayload
+    const documentId = created.documentId
+    const v1 = created.version
+    expect(v1.authorName).toBe('Local user')
+    const firstRun = firstNonEmptyRun(created.summary)
+    const secondParagraph = created.summary.paragraphs.find(
+      (paragraph) => paragraph.text === 'Stable paragraph.',
+    )
+    const secondRun = secondParagraph?.runs.find((run) => run.text.length > 0)
+    expect(secondRun).toBeDefined()
+
+    const elena = { id: 'u-elena', name: 'Elena Vance' }
+    const marcus = { id: 'u-marcus', name: 'Marcus Reid' }
+
+    const firstEdit = await postJson<DocumentPayload>(
+      app,
+      `/api/documents/${documentId}/edits`,
+      {
+        ...editBody(v1.versionId, firstRun.id, 'Alpha beta delta.'),
+        author: elena,
+      },
+    )
+    expect(firstEdit.response.status).toBe(200)
+    const v2 = firstEdit.body.version
+    expect(v2.authorId).toBe(elena.id)
+    expect(v2.authorName).toBe(elena.name)
+
+    const secondEdit = await postJson<DocumentPayload>(
+      app,
+      `/api/documents/${documentId}/edits`,
+      {
+        ...editBody(
+          v2.versionId,
+          secondRun?.id ?? '',
+          'Stable paragraph updated.',
+        ),
+        author: marcus,
+      },
+    )
+    expect(secondEdit.response.status).toBe(200)
+    const v3 = secondEdit.body.version
+    expect(v3.authorId).toBe(marcus.id)
+    expect(v3.authorName).toBe(marcus.name)
+
+    const history = await fetchJson<HistoryPayload>(
+      app,
+      `/api/documents/${documentId}/history`,
+    )
+    expect(history.response.status).toBe(200)
+    expect(history.body.versions.map((version) => version.authorName)).toEqual([
+      'Local user',
+      'Elena Vance',
+      'Marcus Reid',
+    ])
+
+    const blame = await fetchJson<DocumentBlame>(
+      app,
+      `/api/documents/${documentId}/blame?versionId=${v3.versionId}`,
+    )
+    expect(blame.response.status).toBe(200)
+    expect(
+      blame.body.paragraphs.find(
+        (paragraph) => paragraph.text === 'Alpha beta delta.',
+      ),
+    ).toMatchObject({
+      resolved: true,
+      authorId: elena.id,
+      authorName: elena.name,
+      versionId: v2.versionId,
+    })
+    expect(
+      blame.body.paragraphs.find(
+        (paragraph) => paragraph.text === 'Stable paragraph updated.',
+      ),
+    ).toMatchObject({
+      resolved: true,
+      authorId: marcus.id,
+      authorName: marcus.name,
+      versionId: v3.versionId,
+    })
+
+    const priya = { id: 'u-priya', name: 'Priya Nair' }
+    const restored = await postJson<RestorePayload>(
+      app,
+      `/api/documents/${documentId}/restore`,
+      {
+        targetVersionId: v1.versionId,
+        expectedBaseVersionId: v3.versionId,
+        reason: 'Restore baseline',
+        author: priya,
+      },
+    )
+    expect(restored.response.status).toBe(200)
+    expect(restored.body.version.authorId).toBe(priya.id)
+    expect(restored.body.version.authorName).toBe(priya.name)
+
+    const profile = await postJson<DocumentPayload>(
+      app,
+      '/api/documents/from-profile',
+      {
+        profileId: 'numbered-clauses-defined-terms',
+        author: { id: 'u-smith', name: 'A. Smith' },
+      },
+    )
+    expect(profile.response.status).toBe(200)
+    expect(profile.body.version.authorName).toBe('A. Smith')
+
+    const form = new FormData()
+    form.append(
+      'file',
+      new File([exactBuffer(bytes)], 'Multipart Author.docx', {
+        type: DOCX_MIME,
+      }),
+    )
+    form.append('authorId', 'u-priya')
+    form.append('authorName', 'Priya Nair')
+    const multipartResponse = await app.fetch(
+      new Request(localUrl('/api/documents/upload'), {
+        method: 'POST',
+        body: form,
+      }),
+    )
+    expect(multipartResponse.status).toBe(200)
+    const multipart = (await multipartResponse.json()) as DocumentPayload
+    expect(multipart.version.authorId).toBe('u-priya')
+    expect(multipart.version.authorName).toBe('Priya Nair')
+
+    const longName = 'x'.repeat(101)
+    const invalidProfile = await postJson<ErrorPayload>(
+      app,
+      '/api/documents/from-profile',
+      {
+        profileId: 'numbered-clauses-defined-terms',
+        author: { id: '', name: 'Elena Vance' },
+      },
+    )
+    expect(invalidProfile.response.status).toBe(400)
+    expect(invalidProfile.body.code).toBe('invalid_author')
+
+    const invalidEdit = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/edits`,
+      {
+        ...editBody(v1.versionId, firstRun.id, 'x'),
+        author: { id: 'u-elena', name: longName },
+      },
+    )
+    expect(invalidEdit.response.status).toBe(400)
+    expect(invalidEdit.body.code).toBe('invalid_author')
+
+    const invalidRestore = await postJson<ErrorPayload>(
+      app,
+      `/api/documents/${documentId}/restore`,
+      {
+        targetVersionId: v1.versionId,
+        author: 'u-elena',
+      },
+    )
+    expect(invalidRestore.response.status).toBe(400)
+    expect(invalidRestore.body.code).toBe('invalid_author')
+
+    const missingNameForm = new FormData()
+    missingNameForm.append(
+      'file',
+      new File([exactBuffer(bytes)], 'Missing Author.docx', {
+        type: DOCX_MIME,
+      }),
+    )
+    missingNameForm.append('authorId', 'u-priya')
+    const invalidUpload = await app.fetch(
+      new Request(localUrl('/api/documents/upload'), {
+        method: 'POST',
+        body: missingNameForm,
+      }),
+    )
+    expect(invalidUpload.status).toBe(400)
+    const invalidUploadBody = (await invalidUpload.json()) as ErrorPayload
+    expect(invalidUploadBody.code).toBe('invalid_author')
   })
 
   it('serves the playground over a live ephemeral Bun HTTP server', async () => {

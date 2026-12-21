@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type SVGProps,
+} from 'react'
 import { createRoot } from 'react-dom/client'
 
 import {
@@ -13,8 +19,27 @@ import {
   emptyEditorState,
   type EditorState,
 } from '@scribo/core'
-import { ScriboEditor, type ParagraphWordEdit } from '@scribo/react'
+import {
+  ScriboEditor,
+  clampSidePanelWidth,
+  SIDE_PANEL_DEFAULT_WIDTH,
+  type ParagraphWordEdit,
+  type ZoomMode,
+} from '@scribo/react'
+import type {
+  DocumentBlame,
+  TrackerRefusal,
+  VersionComparison,
+} from '@scribo/tracker'
 
+import {
+  AuthorshipView,
+  SemanticCompareView,
+  authorColor,
+  createAuthorPalette,
+  formatTimestamp,
+  relativeTime,
+} from './history-panel'
 import type { DocumentSummary } from './model-summary'
 
 type DocumentVersionMeta = {
@@ -25,6 +50,7 @@ type DocumentVersionMeta = {
   readonly authorName: string
   readonly createdAt: string
   readonly reason: string | null
+  readonly restoredFromVersionId?: string
 }
 
 type DocumentPayload = {
@@ -42,6 +68,25 @@ type VersionPayload = {
   readonly version: DocumentVersionMeta
   readonly summary: DocumentSummary
   readonly model: DocumentModelWire
+}
+
+type HistoryPayload = {
+  readonly documentId: string
+  readonly latestVersionId: string | null
+  readonly rootVersionId: string | null
+  readonly isValid: boolean
+  readonly issues: readonly TrackerRefusal[]
+  readonly versions: readonly DocumentVersionMeta[]
+}
+
+type RestorePayload = DocumentPayload & {
+  readonly restore: {
+    readonly targetVersionId: string
+    readonly restoredFromVersionId: string
+    readonly previousLatestVersionId: string | null
+    readonly identical: boolean
+    readonly identicalContent: boolean
+  }
 }
 
 type ProfileInfo = {
@@ -104,9 +149,10 @@ type Notice = {
   readonly kind: 'ok' | 'warn' | 'error' | 'info'
   readonly title: string
   readonly detail?: string
+  readonly action?: { readonly label: string; readonly run: () => void }
 }
 
-type PanelTab = 'history' | 'compare' | 'info'
+type PanelTab = 'history' | 'compare' | 'authorship' | 'info'
 
 type ShadowEditor = {
   model: DocumentModelWire | null
@@ -114,6 +160,94 @@ type ShadowEditor = {
 }
 
 const DEFAULT_PROFILE_ID = 'numbered-clauses-defined-terms'
+const AUTHOR_STORAGE_KEY = 'scribo.playground.author'
+const SIDEBAR_STORAGE_KEY = 'scribo.playground.sidebarExpanded'
+const SIDE_PANEL_STORAGE_KEY = 'scribo.playground.sidePanelOpen'
+const SIDE_PANEL_WIDTH_STORAGE_KEY = 'scribo.playground.sidePanelWidth'
+const SIDE_PANEL_WIDE_VIEWPORT = 1440
+
+type AuthorPersona = {
+  readonly id: string
+  readonly name: string
+  readonly role: string | null
+}
+
+const LOCAL_AUTHOR: AuthorPersona = {
+  id: 'local-user',
+  name: 'Local user',
+  role: null,
+}
+
+const AUTHOR_PERSONAS: readonly AuthorPersona[] = [
+  LOCAL_AUTHOR,
+  { id: 'u-elena', name: 'Elena Vance', role: 'Associate' },
+  { id: 'u-marcus', name: 'Marcus Reid', role: 'Partner' },
+  { id: 'u-smith', name: 'A. Smith', role: 'Opposing counsel' },
+  { id: 'u-priya', name: 'Priya Nair', role: 'Paralegal' },
+]
+
+function personaFor(id: string) {
+  return AUTHOR_PERSONAS.find((persona) => persona.id === id) ?? LOCAL_AUTHOR
+}
+
+function readStoredAuthorId() {
+  try {
+    const stored = window.localStorage.getItem(AUTHOR_STORAGE_KEY)
+    if (stored && AUTHOR_PERSONAS.some((persona) => persona.id === stored)) {
+      return stored
+    }
+  } catch {
+    // Ignore storage failures (private mode, disabled storage).
+  }
+  return LOCAL_AUTHOR.id
+}
+
+function readStoredFlag(key: string): boolean | null {
+  try {
+    const stored = window.localStorage.getItem(key)
+    if (stored === 'true') return true
+    if (stored === 'false') return false
+  } catch {
+    // Ignore storage failures (private mode, disabled storage).
+  }
+  return null
+}
+
+function writeStoredFlag(key: string, value: boolean) {
+  try {
+    window.localStorage.setItem(key, String(value))
+  } catch {
+    // Ignore storage failures (private mode, disabled storage).
+  }
+}
+
+function readStoredPanelWidth(): number {
+  try {
+    const stored = window.localStorage.getItem(SIDE_PANEL_WIDTH_STORAGE_KEY)
+    if (stored !== null) {
+      const value = Number(stored)
+      if (Number.isFinite(value)) return clampSidePanelWidth(value)
+    }
+  } catch {
+    // Ignore storage failures (private mode, disabled storage).
+  }
+  return SIDE_PANEL_DEFAULT_WIDTH
+}
+
+function writeStoredPanelWidth(value: number) {
+  try {
+    window.localStorage.setItem(SIDE_PANEL_WIDTH_STORAGE_KEY, String(value))
+  } catch {
+    // Ignore storage failures (private mode, disabled storage).
+  }
+}
+
+function defaultPanelOpen() {
+  return (
+    typeof window !== 'undefined' &&
+    window.innerWidth >= SIDE_PANEL_WIDE_VIEWPORT
+  )
+}
 
 function documentPath(documentId: string, suffix = '') {
   return `/api/documents/${encodeURIComponent(documentId)}${suffix}`
@@ -249,23 +383,143 @@ function shortHash(hash: string) {
   return hash.slice(0, 12)
 }
 
-function versionLabelFor(doc: DocumentPayload) {
-  const index = doc.versions.findIndex(
-    (version) => version.versionId === doc.version.versionId,
-  )
-  return index >= 0 ? `v${String(index + 1)}` : 'v1'
+function versionNumber(
+  versions: readonly DocumentVersionMeta[],
+  versionId: string | null | undefined,
+) {
+  if (!versionId) return null
+  const index = versions.findIndex((version) => version.versionId === versionId)
+  return index >= 0 ? index + 1 : null
 }
 
-function formatTimestamp(value: string) {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
+function versionIndexLabel(
+  versions: readonly DocumentVersionMeta[],
+  versionId: string | null | undefined,
+) {
+  if (!versionId) return '—'
+  const index = versions.findIndex((version) => version.versionId === versionId)
+  return index >= 0 ? `Version ${String(index + 1)}` : 'Version'
+}
+
+function errorMessage(error: unknown) {
+  const apiError = error as ApiError
+  return apiError.message || String(error)
+}
+
+function PgIcon({
+  size = 16,
+  children,
+  ...rest
+}: Omit<SVGProps<SVGSVGElement>, 'children'> & {
+  readonly size?: number
+  readonly children: ReactNode
+}) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+      {...rest}
+    >
+      {children}
+    </svg>
+  )
+}
+
+function IconPlus({ size = 16 }: { readonly size?: number }) {
+  return (
+    <PgIcon size={size}>
+      <path d="M12 5v14M5 12h14" />
+    </PgIcon>
+  )
+}
+
+function IconPanelLeft({ size = 16 }: { readonly size?: number }) {
+  return (
+    <PgIcon size={size}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M9 4v16" />
+    </PgIcon>
+  )
+}
+
+function IconUpload({ size = 16 }: { readonly size?: number }) {
+  return (
+    <PgIcon size={size}>
+      <path d="M12 16V4M8 8l4-4 4 4" />
+      <path d="M4 20h16" />
+    </PgIcon>
+  )
+}
+
+function IconX({ size = 14 }: { readonly size?: number }) {
+  return (
+    <PgIcon size={size}>
+      <path d="M6 6l12 12M18 6L6 18" />
+    </PgIcon>
+  )
+}
+
+function IconCheckCircle({ size = 16 }: { readonly size?: number }) {
+  return (
+    <PgIcon size={size}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M8 12l3 3 5-6" />
+    </PgIcon>
+  )
+}
+
+function IconAlert({ size = 16 }: { readonly size?: number }) {
+  return (
+    <PgIcon size={size}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 8v5M12 16h.01" />
+    </PgIcon>
+  )
+}
+
+function plural(count: number, singular: string, pluralForm = `${singular}s`) {
+  return `${String(count)} ${count === 1 ? singular : pluralForm}`
+}
+
+function describeCounts(counts: DocumentSummary['counts']) {
+  const items = [
+    plural(counts.paragraphs, 'paragraph'),
+    counts.tables > 0 ? plural(counts.tables, 'table') : null,
+    counts.comments > 0 ? plural(counts.comments, 'comment') : null,
+    counts.footnotes > 0 ? plural(counts.footnotes, 'footnote') : null,
+    counts.endnotes > 0 ? plural(counts.endnotes, 'endnote') : null,
+    counts.trackedChanges > 0
+      ? plural(counts.trackedChanges, 'tracked change')
+      : null,
+  ].filter((item): item is string => item !== null)
+  return items.join(' · ')
+}
+
+const STORY_NAMES: Record<string, readonly [string, string]> = {
+  header: ['header', 'headers'],
+  footer: ['footer', 'footers'],
+}
+
+function describeStories(stories: DocumentSummary['stories']) {
+  const counts = new Map<string, number>()
+  for (const story of stories) {
+    if (!(story.kind in STORY_NAMES)) continue
+    counts.set(story.kind, (counts.get(story.kind) ?? 0) + 1)
+  }
+  const items = [...counts].map(([kind, count]) => {
+    const [one, many] = STORY_NAMES[kind] ?? [kind, kind]
+    return count === 1 ? `1 ${one}` : `${String(count)} ${many}`
   })
+  return items.length > 0 ? `Also has ${items.join(' and ')}` : null
 }
 
 function CountGrid({ counts }: { counts: DocumentSummary['counts'] }) {
@@ -312,20 +566,52 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [saving, setSaving] = useState(false)
   const [zoom, setZoom] = useState(100)
+  const [zoomMode, setZoomMode] = useState<ZoomMode>('fit-width')
   const [showRuler, setShowRuler] = useState(true)
-  const [sidePanelOpen, setSidePanelOpen] = useState(true)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [sidePanelPreference, setSidePanelPreference] = useState<
+    boolean | null
+  >(() => readStoredFlag(SIDE_PANEL_STORAGE_KEY))
+  const [sidePanelWidth, setSidePanelWidth] = useState(() =>
+    readStoredPanelWidth(),
+  )
+  const [sidebarPreference, setSidebarPreference] = useState<boolean | null>(
+    () => readStoredFlag(SIDEBAR_STORAGE_KEY),
+  )
+  const [newMenuOpen, setNewMenuOpen] = useState(false)
+  const [newMenuAnchor, setNewMenuAnchor] = useState<{
+    readonly top: number
+    readonly left: number
+    readonly width: number
+    readonly side: 'inline' | 'rail'
+  } | null>(null)
   const [panelTab, setPanelTab] = useState<PanelTab>('history')
+  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(
+    null,
+  )
   const [reason, setReason] = useState('')
   const [compareLeft, setCompareLeft] = useState('')
   const [compareRight, setCompareRight] = useState('')
-  const [compareResult, setCompareResult] = useState<ComparePayload | null>(
+  const [packageCompare, setPackageCompare] = useState<ComparePayload | null>(
     null,
   )
+  const [semanticCompare, setSemanticCompare] =
+    useState<VersionComparison | null>(null)
+  const [compareLoading, setCompareLoading] = useState(false)
+  const [compareError, setCompareError] = useState<string | null>(null)
+  const [compareNonce, setCompareNonce] = useState(0)
+  const [historyData, setHistoryData] = useState<HistoryPayload | null>(null)
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const [historyNonce, setHistoryNonce] = useState(0)
+  const [blameData, setBlameData] = useState<DocumentBlame | null>(null)
+  const [blameLoading, setBlameLoading] = useState(false)
+  const [blameError, setBlameError] = useState<string | null>(null)
+  const [blameNonce, setBlameNonce] = useState(0)
+  const [technicalOpen, setTechnicalOpen] = useState(false)
   const [viewedVersion, setViewedVersion] = useState<VersionPayload | null>(
     null,
   )
-  const [activeProfileId, setActiveProfileId] = useState<string | null>(null)
+  const [authorId, setAuthorId] = useState<string>(() => readStoredAuthorId())
 
   const activeDocRef = useRef<DocumentPayload | null>(null)
   const editorModelRef = useRef<DocumentModelWire | null>(null)
@@ -343,42 +629,95 @@ function App() {
   const busyRef = useRef(false)
   const initialLoadRef = useRef(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const newMenuRef = useRef<HTMLDivElement | null>(null)
+  const newButtonRef = useRef<HTMLButtonElement | null>(null)
+
+  const sidebarExpanded = sidebarPreference ?? activeDoc === null
+  const sidePanelOpen = sidePanelPreference ?? defaultPanelOpen()
 
   function markBusy(value: boolean) {
     busyRef.current = value
     setBusy(value)
   }
 
+  function toggleSidebar() {
+    const next = !sidebarExpanded
+    setSidebarPreference(next)
+    writeStoredFlag(SIDEBAR_STORAGE_KEY, next)
+    setNewMenuOpen(false)
+  }
+
+  function setSidePanelOpen(next: boolean) {
+    setSidePanelPreference(next)
+    writeStoredFlag(SIDE_PANEL_STORAGE_KEY, next)
+  }
+
+  function toggleSidePanel() {
+    setSidePanelOpen(!sidePanelOpen)
+  }
+
+  function handleSidePanelWidthChange(width: number) {
+    const clamped = clampSidePanelWidth(width)
+    setSidePanelWidth(clamped)
+    writeStoredPanelWidth(clamped)
+  }
+
   function showError(error: unknown, prefix: string) {
     const apiError = error as ApiError
-    const status =
-      typeof apiError.status === 'number'
-        ? ` (HTTP ${String(apiError.status)})`
-        : ''
-    const code = apiError.code ? ` [${apiError.code}]` : ''
     setNotice({
       kind: 'error',
-      title: `${prefix}${status}`,
-      detail: `${apiError.message || String(error)}${code}`,
+      title: prefix,
+      detail: apiError.message || String(error),
     })
   }
 
-  function showConflict(error: ApiError, fallbackHead: string) {
-    const record =
-      typeof error.data === 'object' && error.data !== null
-        ? (error.data as Record<string, unknown>)
-        : null
-    const head =
-      typeof record?.headVersionId === 'string'
-        ? record.headVersionId
-        : fallbackHead
-    const code = error.code ?? 'stale_base_version'
-    setConflictBanner(`Conflict 409 ${code} — head remains ${head}`)
-    setNotice({
+  function conflictNotice(): Notice {
+    return {
       kind: 'error',
-      title: 'Stale edit refused — HTTP 409',
-      detail: `code: ${code} · ${error.message} · head remains ${head}`,
-    })
+      title: 'Someone saved a newer version',
+      detail: 'Reload to continue.',
+      action: { label: 'Reload', run: () => void reloadLatest() },
+    }
+  }
+
+  function showConflict() {
+    setConflictBanner('Someone saved a newer version — reload to continue')
+    setNotice(conflictNotice())
+  }
+
+  async function reloadLatest() {
+    const doc = activeDocRef.current
+    if (!doc || busyRef.current) return
+    markBusy(true)
+    try {
+      const data = await api<DocumentPayload>(documentPath(doc.documentId))
+      applyDocumentResponse(data)
+      setNotice(null)
+    } catch (error) {
+      showError(error, 'Could not reload document')
+    } finally {
+      markBusy(false)
+    }
+  }
+
+  function dismissNotice() {
+    if (notice?.kind === 'error') setConflictBanner(null)
+    setNotice(null)
+  }
+
+  function selectAuthor(nextId: string) {
+    setAuthorId(nextId)
+    try {
+      window.localStorage.setItem(AUTHOR_STORAGE_KEY, nextId)
+    } catch {
+      // Ignore storage failures (private mode, disabled storage).
+    }
+  }
+
+  function authorFields() {
+    const persona = personaFor(authorId)
+    if (persona.id === LOCAL_AUTHOR.id) return {}
+    return { author: { id: persona.id, name: persona.name } }
   }
 
   function refreshDocumentsList() {
@@ -406,9 +745,23 @@ function App() {
     setHistoryFuture([])
     setConflictBanner(null)
     setReason('')
-    setCompareLeft(data.versions[0]?.versionId ?? data.version.versionId)
+    setSelectedVersionId(data.version.versionId)
+    const headIndex = data.versions.findIndex(
+      (version) => version.versionId === data.version.versionId,
+    )
+    const previous =
+      headIndex > 0
+        ? data.versions[headIndex - 1]
+        : (data.versions[0] ?? data.version)
+    setCompareLeft(previous.versionId)
     setCompareRight(data.version.versionId)
-    setCompareResult(null)
+    setPackageCompare(null)
+    setSemanticCompare(null)
+    setCompareError(null)
+    setHistoryData(null)
+    setHistoryError(null)
+    setBlameData(null)
+    setBlameError(null)
     setViewedVersion(null)
     void refreshDocumentsList()
   }
@@ -517,14 +870,12 @@ function App() {
     try {
       const data = await api<DocumentPayload>(
         '/api/documents/from-profile',
-        jsonOptions({ profileId }),
+        jsonOptions({ profileId, ...authorFields() }),
       )
       applyDocumentResponse(data)
-      setActiveProfileId(profileId)
       setNotice({
         kind: 'ok',
-        title: 'Loaded synthetic corpus profile',
-        detail: `${data.title} · ${data.version.versionId} · ${String(data.summary.counts.paragraphs)} paragraphs`,
+        title: `Opened ${data.title}`,
       })
     } catch (error) {
       showError(error, 'Could not load profile')
@@ -539,7 +890,7 @@ function App() {
       setNotice({
         kind: 'warn',
         title: 'Choose a .docx file first',
-        detail: 'The playground only accepts Word .docx packages.',
+        detail: 'Only Word .docx files can be opened.',
       })
       return
     }
@@ -548,16 +899,19 @@ function App() {
     try {
       const form = new FormData()
       form.append('file', file, file.name)
+      const persona = personaFor(authorId)
+      if (persona.id !== LOCAL_AUTHOR.id) {
+        form.append('authorId', persona.id)
+        form.append('authorName', persona.name)
+      }
       const data = await api<DocumentPayload>('/api/documents/upload', {
         method: 'POST',
         body: form,
       })
       applyDocumentResponse(data)
-      setActiveProfileId(null)
       setNotice({
         kind: 'ok',
-        title: 'Uploaded .docx',
-        detail: `${data.title} · ${data.version.versionId}`,
+        title: `Opened ${data.title}`,
       })
     } catch (error) {
       showError(error, 'Upload failed')
@@ -574,11 +928,9 @@ function App() {
     try {
       const data = await api<DocumentPayload>(documentPath(documentId))
       applyDocumentResponse(data)
-      setActiveProfileId(null)
       setNotice({
         kind: 'ok',
-        title: 'Document opened',
-        detail: `${data.title} · ${data.version.versionId}`,
+        title: `Opened ${data.title}`,
       })
     } catch (error) {
       showError(error, 'Could not open document')
@@ -600,7 +952,7 @@ function App() {
       setNotice({
         kind: 'warn',
         title: 'Nothing to save',
-        detail: 'Edit some text or apply formatting in the document first.',
+        detail: 'Edit the document first.',
       })
       return
     }
@@ -610,6 +962,7 @@ function App() {
       const payload: Record<string, unknown> = {
         baseVersionId: doc.version.versionId,
         operations,
+        ...authorFields(),
       }
       const trimmedReason = reason.trim()
       if (trimmedReason) payload.reason = trimmedReason
@@ -618,15 +971,17 @@ function App() {
         jsonOptions(payload),
       )
       applyDocumentResponse(data)
+      const savedVersion =
+        versionNumber(data.versions, data.version.versionId) ??
+        data.versions.length
       setNotice({
         kind: 'ok',
-        title: 'Edit saved',
-        detail: `Created version ${data.version.versionId} from ${doc.version.versionId}.`,
+        title: `Saved as version ${String(savedVersion)}`,
       })
     } catch (error) {
       const apiError = error as ApiError
       if (apiError.status === 409 && apiError.code === 'stale_base_version') {
-        showConflict(apiError, doc.version.versionId)
+        showConflict()
       } else {
         showError(error, 'Save failed')
       }
@@ -658,21 +1013,45 @@ function App() {
     markBusy(true)
     setNotice(null)
     try {
-      const data = await api<DocumentPayload>(
+      const data = await api<RestorePayload>(
         documentPath(doc.documentId, '/restore'),
         jsonOptions({
           targetVersionId,
           reason: 'Restored from playground UI',
+          expectedBaseVersionId: doc.version.versionId,
+          ...authorFields(),
         }),
       )
+      const restoredVersion = versionNumber(data.versions, targetVersionId) ?? 1
+      const newVersion =
+        versionNumber(data.versions, data.version.versionId) ??
+        data.versions.length
       applyDocumentResponse(data)
+      setHistoryNonce((value) => value + 1)
       setNotice({
         kind: 'ok',
-        title: 'Restored as new version',
-        detail: `${targetVersionId} → ${data.version.versionId} (append-only history).`,
+        title: `Restored version ${String(restoredVersion)} as version ${String(newVersion)}`,
       })
     } catch (error) {
-      showError(error, 'Restore failed')
+      const apiError = error as ApiError
+      if (apiError.status === 409) {
+        showConflict()
+        setHistoryNonce((value) => value + 1)
+        if (Object.keys(pendingRef.current).length === 0) {
+          try {
+            const fresh = await api<DocumentPayload>(
+              documentPath(doc.documentId),
+            )
+            applyDocumentResponse(fresh)
+            setHistoryNonce((value) => value + 1)
+            showConflict()
+          } catch {
+            // Keep the conflict notice from the original 409 response.
+          }
+        }
+      } else {
+        showError(error, 'Restore failed')
+      }
     } finally {
       markBusy(false)
     }
@@ -694,32 +1073,6 @@ function App() {
     }
   }
 
-  async function compareVersions() {
-    const doc = activeDocRef.current
-    if (!doc || busyRef.current) return
-    if (!compareLeft || !compareRight) {
-      setNotice({
-        kind: 'warn',
-        title: 'Pick two versions',
-        detail: 'Choose a left and right version to compare.',
-      })
-      return
-    }
-    markBusy(true)
-    setNotice(null)
-    try {
-      const query = `?left=${encodeURIComponent(compareLeft)}&right=${encodeURIComponent(compareRight)}`
-      const data = await api<ComparePayload>(
-        documentPath(doc.documentId, '/compare') + query,
-      )
-      setCompareResult(data)
-    } catch (error) {
-      showError(error, 'Compare failed')
-    } finally {
-      markBusy(false)
-    }
-  }
-
   async function simulateStaleEdit() {
     const doc = activeDocRef.current
     if (!doc || busyRef.current) return
@@ -727,7 +1080,7 @@ function App() {
       setNotice({
         kind: 'warn',
         title: 'No stale version yet',
-        detail: 'Create a second version with an edit or restore first.',
+        detail: 'Create a second version first.',
       })
       return
     }
@@ -761,6 +1114,7 @@ function App() {
           },
         ],
         reason: `Simulated stale edit against ${oldest.versionId}`,
+        ...authorFields(),
       }
       const response = await fetch(
         documentPath(doc.documentId, '/edits'),
@@ -772,26 +1126,7 @@ function App() {
         ? await response.json().catch(() => null)
         : await response.text().catch(() => '')
       if (response.status === 409) {
-        const record =
-          typeof data === 'object' && data !== null
-            ? (data as Record<string, unknown>)
-            : null
-        const head =
-          typeof record?.headVersionId === 'string'
-            ? record.headVersionId
-            : doc.version.versionId
-        const code =
-          typeof record?.code === 'string' ? record.code : 'stale_base_version'
-        const message =
-          typeof record?.error === 'string'
-            ? record.error
-            : 'Stale base version refused.'
-        setConflictBanner(`Conflict 409 ${code} — head remains ${head}`)
-        setNotice({
-          kind: 'error',
-          title: 'Stale edit refused — HTTP 409',
-          detail: `code: ${code} · ${message} · head remains ${head}`,
-        })
+        showConflict()
         return
       }
       if (!response.ok) {
@@ -802,20 +1137,23 @@ function App() {
         const detail =
           typeof record?.error === 'string'
             ? record.error
-            : `HTTP ${String(response.status)}`
+            : 'The request did not succeed.'
         setNotice({
           kind: 'error',
-          title: `Unexpected response — HTTP ${String(response.status)}`,
+          title: 'Could not simulate a stale edit',
           detail,
         })
         return
       }
       const parsed = data as DocumentPayload
+      const createdVersion =
+        versionNumber(parsed.versions, parsed.version.versionId) ??
+        parsed.versions.length
       applyDocumentResponse(parsed)
       setNotice({
         kind: 'warn',
         title: 'Edit was not stale',
-        detail: `Version ${parsed.version.versionId} was created; later edits should now be stale.`,
+        detail: `Created version ${String(createdVersion)}. Later edits should now conflict.`,
       })
     } catch (error) {
       showError(error, 'Stale simulation failed')
@@ -842,6 +1180,130 @@ function App() {
     })()
   }, [])
 
+  useEffect(() => {
+    if (!notice || notice.kind === 'error') return undefined
+    const delay = notice.kind === 'warn' ? 4500 : 3000
+    const timer = window.setTimeout(() => {
+      setNotice((current) => (current === notice ? null : current))
+    }, delay)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+
+  useEffect(() => {
+    if (!newMenuOpen) return undefined
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null
+      if (!target) return
+      if (newMenuRef.current?.contains(target)) return
+      if (newButtonRef.current?.contains(target)) return
+      setNewMenuOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setNewMenuOpen(false)
+      newButtonRef.current?.focus()
+    }
+    const closeMenu = () => setNewMenuOpen(false)
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    window.addEventListener('resize', closeMenu)
+    window.addEventListener('scroll', closeMenu, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('resize', closeMenu)
+      window.removeEventListener('scroll', closeMenu, true)
+    }
+  }, [newMenuOpen])
+
+  const activeDocumentId = activeDoc?.documentId ?? null
+  const activeHeadVersionId = activeDoc?.version.versionId ?? null
+
+  useEffect(() => {
+    if (!activeDocumentId) {
+      setHistoryData(null)
+      setHistoryError(null)
+      return
+    }
+    let cancelled = false
+    setHistoryLoading(true)
+    setHistoryError(null)
+    api<HistoryPayload>(documentPath(activeDocumentId, '/history'))
+      .then((data) => {
+        if (cancelled) return
+        setHistoryData(data)
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setHistoryData(null)
+        setHistoryError(errorMessage(error))
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeDocumentId, activeHeadVersionId, historyNonce])
+
+  const compareActive = panelTab === 'compare' && activeDocumentId !== null
+
+  useEffect(() => {
+    if (!compareActive || !activeDocumentId || !compareLeft || !compareRight) {
+      return
+    }
+    let cancelled = false
+    setCompareLoading(true)
+    setCompareError(null)
+    setSemanticCompare(null)
+    setPackageCompare(null)
+    const semanticPath = `${documentPath(activeDocumentId, '/semantic-compare')}?from=${encodeURIComponent(compareLeft)}&to=${encodeURIComponent(compareRight)}`
+    const packagePath = `${documentPath(activeDocumentId, '/compare')}?left=${encodeURIComponent(compareLeft)}&right=${encodeURIComponent(compareRight)}`
+    void Promise.allSettled([
+      api<VersionComparison>(semanticPath),
+      api<ComparePayload>(packagePath),
+    ]).then(([semantic, pkg]) => {
+      if (cancelled) return
+      if (semantic.status === 'fulfilled') {
+        setSemanticCompare(semantic.value)
+      } else {
+        setCompareError(errorMessage(semantic.reason))
+      }
+      if (pkg.status === 'fulfilled') setPackageCompare(pkg.value)
+      setCompareLoading(false)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [compareActive, activeDocumentId, compareLeft, compareRight, compareNonce])
+
+  const blameActive = panelTab === 'authorship' && activeDocumentId !== null
+
+  useEffect(() => {
+    if (!blameActive || !activeDocumentId || !activeHeadVersionId) return
+    let cancelled = false
+    setBlameLoading(true)
+    setBlameError(null)
+    api<DocumentBlame>(
+      `${documentPath(activeDocumentId, '/blame')}?versionId=${encodeURIComponent(activeHeadVersionId)}`,
+    )
+      .then((data) => {
+        if (cancelled) return
+        setBlameData(data)
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setBlameData(null)
+        setBlameError(errorMessage(error))
+      })
+      .finally(() => {
+        if (!cancelled) setBlameLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [blameActive, activeDocumentId, activeHeadVersionId, blameNonce])
+
   const pendingCount = Object.keys(pendingDrafts).length
   const pendingFormatCount = pendingFormatOps.length
   const hasPending = pendingCount > 0 || pendingFormatCount > 0
@@ -854,302 +1316,470 @@ function App() {
         : hasPending
           ? `Unsaved changes · ${String(pendingCount)} run edit${pendingCount === 1 ? '' : 's'} · ${String(pendingFormatCount)} format edit${pendingFormatCount === 1 ? '' : 's'}`
           : activeDoc
-            ? `Base ${activeDoc.version.versionId} · ${String(activeDoc.versions.length)} immutable version${activeDoc.versions.length === 1 ? '' : 's'}`
+            ? `On ${versionIndexLabel(activeDoc.versions, activeDoc.version.versionId)} · ${String(activeDoc.versions.length)} version${activeDoc.versions.length === 1 ? '' : 's'}`
             : ''
 
   function renderHistoryTab(doc: DocumentPayload) {
+    const versions = historyData?.versions ?? doc.versions
+    const newestFirst = [...versions].reverse()
+    const authorPalette = createAuthorPalette(
+      versions.map((version) => version.authorName),
+    )
     return (
       <>
-        <div className="pg-panel-intro">
-          <div>
-            <h3 className="pg-section-title">Append-only history</h3>
-            <p className="pg-hint">
-              Every save creates a new immutable version. Oldest first.
-            </p>
-          </div>
-          <span className="pg-chip">
-            {doc.versions.length}{' '}
-            {doc.versions.length === 1 ? 'version' : 'versions'}
-          </span>
-        </div>
-        <div className="pg-history-actions">
-          <button
-            type="button"
-            className="pg-small-btn"
-            disabled={busy}
-            onClick={() => void simulateStaleEdit()}
-          >
-            Simulate stale edit
-          </button>
-          <span className="pg-hint">
-            Sends an edit from the oldest version to verify stale writers are
-            refused with HTTP 409.
-          </span>
-        </div>
         <label className="pg-field">
-          <span>Edit reason (optional)</span>
+          <span>Note for next save</span>
           <input
             className="pg-input"
             type="text"
             value={reason}
             maxLength={500}
-            placeholder="e.g. Tighten clause 2.1"
+            placeholder="Optional"
             onChange={(event) => setReason(event.target.value)}
           />
         </label>
-        <ol className="pg-timeline">
-          {doc.versions.map((version, index) => {
+        {historyError ? (
+          <p className="pg-error-line" role="alert" title={historyError}>
+            <span>Couldn&apos;t load history.</span>
+            <button
+              type="button"
+              className="pg-text-btn"
+              disabled={busy}
+              onClick={() => setHistoryNonce((value) => value + 1)}
+            >
+              Retry
+            </button>
+          </p>
+        ) : null}
+        <ol className="pg-version-list" aria-label="Version history">
+          {newestFirst.map((version) => {
+            const chronologicalIndex = versions.findIndex(
+              (entry) => entry.versionId === version.versionId,
+            )
             const isHead = version.versionId === doc.version.versionId
+            const isSelected = selectedVersionId === version.versionId
+            const restoredIndex = version.restoredFromVersionId
+              ? versions.findIndex(
+                  (entry) => entry.versionId === version.restoredFromVersionId,
+                )
+              : -1
+            const detailsTitle = `Version ID: ${version.versionId}\nParent: ${version.parentVersionId ?? 'none'}\nHash: ${version.contentHash}`
             return (
               <li
                 key={version.versionId}
-                className={isHead ? 'pg-version is-head' : 'pg-version'}
+                className={[
+                  'pg-version-item',
+                  isHead ? 'is-head' : '',
+                  isSelected ? 'is-selected' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
               >
-                <span className="pg-version-dot" aria-hidden="true" />
-                <div className="pg-version-card">
-                  <div className="pg-version-head">
-                    <code className="pg-version-id">{version.versionId}</code>
+                <button
+                  type="button"
+                  className="pg-version-row"
+                  aria-pressed={isSelected}
+                  onClick={() => setSelectedVersionId(version.versionId)}
+                >
+                  <span className="pg-version-row-top">
+                    <span className="pg-version-name" title={detailsTitle}>
+                      Version {String(chronologicalIndex + 1)}
+                    </span>
                     {isHead ? (
-                      <span className="pg-chip pg-chip--head">HEAD</span>
+                      <span className="pg-version-current">Current</span>
                     ) : null}
-                    <span className="pg-version-index">
-                      v{String(index + 1)}
-                    </span>
-                  </div>
-                  <div className="pg-version-meta">
-                    <span title={version.contentHash}>
-                      hash {shortHash(version.contentHash)}
-                    </span>
-                    <span>{version.authorName}</span>
-                    <span title={version.createdAt}>
-                      {formatTimestamp(version.createdAt)}
-                    </span>
-                  </div>
-                  <div className="pg-version-parent">
-                    parent {version.parentVersionId ?? '—'}
-                  </div>
-                  <p className="pg-version-reason">
-                    {version.reason ?? 'No reason recorded'}
-                  </p>
-                  <div className="pg-version-actions">
-                    <button
-                      type="button"
-                      className="pg-small-btn"
-                      onClick={() => void viewVersion(version.versionId)}
+                    <span
+                      className="pg-version-time"
+                      title={formatTimestamp(version.createdAt)}
                     >
-                      View
-                    </button>
+                      {relativeTime(version.createdAt)}
+                    </span>
+                  </span>
+                  <span className="pg-version-author">
+                    <span
+                      className="pg-author-dot"
+                      aria-hidden="true"
+                      style={{
+                        background: authorPalette.ink(version.authorName),
+                      }}
+                    />
+                    {version.authorName}
+                  </span>
+                  {restoredIndex >= 0 ? (
+                    <span className="pg-version-note">
+                      Restored from version {String(restoredIndex + 1)}
+                    </span>
+                  ) : null}
+                  {version.reason ? (
+                    <span className="pg-version-note">{version.reason}</span>
+                  ) : null}
+                </button>
+                <div className="pg-version-row-actions">
+                  <button
+                    type="button"
+                    className="pg-text-btn"
+                    onClick={() => void viewVersion(version.versionId)}
+                  >
+                    Preview
+                  </button>
+                  {!isHead ? (
                     <button
                       type="button"
-                      className="pg-small-btn"
+                      className="pg-text-btn"
                       disabled={busy}
                       onClick={() => void restoreVersion(version.versionId)}
                     >
-                      Restore as new version
+                      Restore
                     </button>
+                  ) : null}
+                  {!isHead ? (
                     <button
                       type="button"
-                      className="pg-small-btn"
-                      onClick={() => downloadVersion(version.versionId)}
+                      className="pg-text-btn"
+                      disabled={busy}
+                      onClick={() => {
+                        setCompareLeft(version.versionId)
+                        setCompareRight(doc.version.versionId)
+                        setPanelTab('compare')
+                      }}
                     >
-                      Download
+                      Compare with current
                     </button>
-                  </div>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="pg-text-btn"
+                    onClick={() => downloadVersion(version.versionId)}
+                  >
+                    Download
+                  </button>
                 </div>
               </li>
             )
           })}
         </ol>
+        {historyLoading ? (
+          <p className="pg-footnote">Checking history…</p>
+        ) : null}
+        {historyData && historyData.isValid ? (
+          <p className="pg-footnote" title="Version chain verified">
+            Verified
+          </p>
+        ) : null}
+        {historyData && !historyData.isValid ? (
+          <p
+            className="pg-warning-line"
+            role="alert"
+            title={historyData.issues.map((issue) => issue.code).join(', ')}
+          >
+            Version chain has {String(historyData.issues.length)} integrity{' '}
+            {historyData.issues.length === 1 ? 'issue' : 'issues'}:{' '}
+            {historyData.issues.map((issue) => issue.message).join('; ')}
+          </p>
+        ) : null}
       </>
     )
   }
 
   function renderCompareTab(doc: DocumentPayload) {
-    const result = compareResult
+    const versions = historyData?.versions ?? doc.versions
+    const packageNote = packageCompare
+      ? packageCompare.equivalent
+        ? 'Package equivalence (OOXML): equivalent'
+        : `Package equivalence (OOXML): different${
+            packageCompare.differences.length > 0
+              ? ` — ${packageCompare.differences
+                  .map(
+                    (difference) =>
+                      `${difference.reason}${difference.partName ? ` (${difference.partName})` : ''}`,
+                  )
+                  .join('; ')}`
+              : ''
+          }`
+      : null
     return (
       <>
-        <div className="pg-panel-intro">
-          <div>
-            <h3 className="pg-section-title">Compare versions</h3>
-            <p className="pg-hint">
-              Runs compareOoxmlPackages over both .docx packages.
-            </p>
-          </div>
+        <div className="pg-compare-controls">
+          <select
+            className="pg-compare-select"
+            aria-label="From version"
+            value={compareLeft}
+            onChange={(event) => setCompareLeft(event.target.value)}
+          >
+            {versions.map((version, index) => (
+              <option key={version.versionId} value={version.versionId}>
+                Version {String(index + 1)}
+              </option>
+            ))}
+          </select>
+          <span className="pg-compare-arrow" aria-hidden="true">
+            →
+          </span>
+          <select
+            className="pg-compare-select"
+            aria-label="To version"
+            value={compareRight}
+            onChange={(event) => setCompareRight(event.target.value)}
+          >
+            {versions.map((version, index) => (
+              <option key={version.versionId} value={version.versionId}>
+                Version {String(index + 1)}
+              </option>
+            ))}
+          </select>
         </div>
-        <div className="pg-compare-row">
-          <label className="pg-field">
-            <span>Left</span>
-            <select
-              className="pg-select"
-              value={compareLeft}
-              onChange={(event) => setCompareLeft(event.target.value)}
+        {compareLoading ? <p className="pg-footnote">Comparing…</p> : null}
+        {compareError ? (
+          <p className="pg-error-line" role="alert" title={compareError}>
+            <span>Couldn&apos;t compare versions.</span>
+            <button
+              type="button"
+              className="pg-text-btn"
+              disabled={busy}
+              onClick={() => setCompareNonce((value) => value + 1)}
             >
-              {doc.versions.map((version) => (
-                <option key={version.versionId} value={version.versionId}>
-                  {version.versionId}
-                  {version.versionId === doc.version.versionId ? ' (head)' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="pg-field">
-            <span>Right</span>
-            <select
-              className="pg-select"
-              value={compareRight}
-              onChange={(event) => setCompareRight(event.target.value)}
-            >
-              {doc.versions.map((version) => (
-                <option key={version.versionId} value={version.versionId}>
-                  {version.versionId}
-                  {version.versionId === doc.version.versionId ? ' (head)' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <button
-          type="button"
-          className="pg-primary-btn"
-          disabled={busy}
-          onClick={() => void compareVersions()}
-        >
-          Compare
-        </button>
-        {!result ? (
-          <p className="pg-hint">
-            Choose two versions and compare their OOXML packages.
+              Retry
+            </button>
           </p>
-        ) : (
-          <>
-            <div
-              className={
-                result.equivalent
-                  ? 'pg-compare-banner is-equal'
-                  : 'pg-compare-banner is-different'
-              }
-            >
-              <strong>{result.equivalent ? 'Equivalent' : 'Different'}</strong>
-              <span>
-                {result.left.versionId} ↔ {result.right.versionId}
-                {!result.equivalent && result.differences[0]
-                  ? ` · ${result.differences[0].reason}${result.differences[0].partName ? ` · ${result.differences[0].partName}` : ''}`
-                  : ''}
-              </span>
-            </div>
-            {result.differences.length > 0 ? (
-              <ul className="pg-diff-list">
-                {result.differences.map((difference, index) => (
-                  <li key={`${difference.reason}-${String(index)}`}>
-                    {difference.reason}
-                    {difference.partName ? ` — ${difference.partName}` : ''}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            <div className="pg-compare-counts">
-              <div className="pg-compare-count">
-                <h4 className="pg-section-title">
-                  {result.summary.left.versionId}
-                </h4>
-                <CountGrid counts={result.summary.left.counts} />
-              </div>
-              <div className="pg-compare-count">
-                <h4 className="pg-section-title">
-                  {result.summary.right.versionId}
-                </h4>
-                <CountGrid counts={result.summary.right.counts} />
-              </div>
-            </div>
-          </>
-        )}
+        ) : null}
+        {semanticCompare ? (
+          <SemanticCompareView
+            comparison={semanticCompare}
+            packageNote={packageNote}
+          />
+        ) : !compareLoading && !compareError ? (
+          <p className="pg-footnote">Choose two versions to compare.</p>
+        ) : null}
       </>
     )
   }
 
+  function renderAuthorshipTab() {
+    return (
+      <AuthorshipView
+        blame={blameData}
+        loading={blameLoading}
+        error={blameError}
+        busy={busy}
+        onRetry={() => setBlameNonce((value) => value + 1)}
+      />
+    )
+  }
+
   function renderInfoTab(doc: DocumentPayload) {
+    const { version, summary, versions } = doc
+    const restoredFrom = version.restoredFromVersionId
+      ? versionIndexLabel(versions, version.restoredFromVersionId)
+      : null
+    const contents = describeCounts(summary.counts)
+    const parts = describeStories(summary.stories)
     return (
       <>
-        <div className="pg-panel-intro">
-          <div>
-            <h3 className="pg-section-title">Document info</h3>
-            <p className="pg-hint">Parsed from the current OOXML package.</p>
-          </div>
+        <section className="pg-info-block">
+          <p className="pg-info-lead">
+            {versionIndexLabel(versions, version.versionId)} of{' '}
+            {String(versions.length)}
+          </p>
+          <p className="pg-info-line">
+            Saved by {version.authorName}{' '}
+            <span title={formatTimestamp(version.createdAt)}>
+              {relativeTime(version.createdAt)}
+            </span>
+          </p>
+          {restoredFrom ? (
+            <p className="pg-info-line">Restored from {restoredFrom}</p>
+          ) : null}
+          {version.reason ? (
+            <p className="pg-info-note">{version.reason}</p>
+          ) : null}
+        </section>
+
+        <section className="pg-info-block">
+          <h4 className="pg-subhead">Contents</h4>
+          <p className="pg-info-line">{contents}</p>
+          {parts ? <p className="pg-info-line pg-info-muted">{parts}</p> : null}
+        </section>
+
+        {summary.warnings.length > 0 ? (
+          <section className="pg-info-block">
+            <h4 className="pg-subhead">Import notes</h4>
+            <ul className="pg-warning-list">
+              {summary.warnings.map((warning) => (
+                <li key={warning}>{warning}</li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
+        <div className="pg-details pg-info-technical">
+          <button
+            type="button"
+            className="pg-disclosure"
+            aria-expanded={technicalOpen}
+            aria-controls="pg-info-technical"
+            onClick={() => setTechnicalOpen((value) => !value)}
+          >
+            Technical details
+          </button>
+          {technicalOpen ? (
+            <div id="pg-info-technical" className="pg-details-body">
+              <dl className="pg-info-list">
+                <div className="pg-info-row">
+                  <dt>Document ID</dt>
+                  <dd>{doc.documentId}</dd>
+                </div>
+                <div className="pg-info-row">
+                  <dt>Version ID</dt>
+                  <dd>{version.versionId}</dd>
+                </div>
+                <div className="pg-info-row">
+                  <dt>Previous version ID</dt>
+                  <dd>{version.parentVersionId ?? 'None'}</dd>
+                </div>
+                <div className="pg-info-row">
+                  <dt>Content hash</dt>
+                  <dd title={version.contentHash}>
+                    {shortHash(version.contentHash)}
+                  </dd>
+                </div>
+                {summary.stories.map((story) => (
+                  <div key={story.partName} className="pg-info-row">
+                    <dt>{story.partName}</dt>
+                    <dd>
+                      {String(story.paragraphCount)} ¶ ·{' '}
+                      {String(story.textLength)} chars
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <button
+                type="button"
+                className="pg-text-btn"
+                disabled={busy}
+                title="Send an edit from the oldest version to check that stale saves are refused."
+                onClick={() => void simulateStaleEdit()}
+              >
+                Simulate stale edit
+              </button>
+            </div>
+          ) : null}
         </div>
-        <CountGrid counts={doc.summary.counts} />
-        <dl className="pg-info-list">
-          <div className="pg-info-row">
-            <dt>Document</dt>
-            <dd>{doc.documentId}</dd>
-          </div>
-          <div className="pg-info-row">
-            <dt>Title</dt>
-            <dd>{doc.title}</dd>
-          </div>
-          <div className="pg-info-row">
-            <dt>Head</dt>
-            <dd>{doc.version.versionId}</dd>
-          </div>
-          <div className="pg-info-row">
-            <dt>Parent</dt>
-            <dd>{doc.version.parentVersionId ?? '—'}</dd>
-          </div>
-          <div className="pg-info-row">
-            <dt>Hash</dt>
-            <dd title={doc.version.contentHash}>
-              {shortHash(doc.version.contentHash)}
-            </dd>
-          </div>
-          <div className="pg-info-row">
-            <dt>Author</dt>
-            <dd>{doc.version.authorName}</dd>
-          </div>
-          <div className="pg-info-row">
-            <dt>Created</dt>
-            <dd>{formatTimestamp(doc.version.createdAt)}</dd>
-          </div>
-          <div className="pg-info-row">
-            <dt>Reason</dt>
-            <dd>{doc.version.reason ?? '—'}</dd>
-          </div>
-          <div className="pg-info-row">
-            <dt>Stories</dt>
-            <dd>{doc.summary.stories.length}</dd>
-          </div>
-        </dl>
-        {doc.summary.stories.length > 0 ? (
-          <div className="pg-story-list">
-            {doc.summary.stories.map((story) => (
-              <div key={story.partName} className="pg-story-row">
-                <span className="pg-story-kind">{story.kind}</span>
-                <span className="pg-story-part">{story.partName}</span>
-                <span className="pg-story-meta">
-                  {story.paragraphCount} ¶ · {story.textLength} chars
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : null}
-        {doc.summary.warnings.length > 0 ? (
-          <ul className="pg-warning-list">
-            {doc.summary.warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
-            ))}
-          </ul>
-        ) : null}
       </>
+    )
+  }
+
+  function toggleNewMenu() {
+    if (newMenuOpen) {
+      setNewMenuOpen(false)
+      return
+    }
+    const button = newButtonRef.current
+    if (!button) return
+    const rect = button.getBoundingClientRect()
+    const width = 276
+    const rawLeft = sidebarExpanded ? rect.left : rect.right + 8
+    const left = Math.max(8, Math.min(rawLeft, window.innerWidth - width - 8))
+    const top = sidebarExpanded ? rect.bottom + 6 : rect.top
+    setNewMenuAnchor({
+      top,
+      left,
+      width,
+      side: sidebarExpanded ? 'inline' : 'rail',
+    })
+    setNewMenuOpen(true)
+  }
+
+  function renderNewMenu() {
+    if (!newMenuOpen || !newMenuAnchor) return null
+    return (
+      <div
+        ref={newMenuRef}
+        className={`pg-new-menu pg-new-menu--${newMenuAnchor.side}`}
+        role="menu"
+        aria-label="New document"
+        style={{
+          top: newMenuAnchor.top,
+          left: newMenuAnchor.left,
+          width: newMenuAnchor.width,
+        }}
+      >
+        <p className="pg-menu-label">From a sample</p>
+        {profiles.length === 0 ? (
+          <p className="pg-hint pg-menu-empty">Loading samples…</p>
+        ) : null}
+        {profiles.map((profile) => (
+          <button
+            key={profile.id}
+            type="button"
+            role="menuitem"
+            className="pg-menu-item"
+            disabled={busy}
+            title={`${profile.description}\n${profile.features.join(' · ')}`}
+            onClick={() => {
+              setNewMenuOpen(false)
+              void openProfile(profile.id)
+            }}
+          >
+            <span className="pg-menu-title">{profile.title}</span>
+            <span className="pg-menu-desc">{profile.description}</span>
+          </button>
+        ))}
+        <div className="pg-menu-divider" role="separator" />
+        <button
+          type="button"
+          role="menuitem"
+          className="pg-menu-item pg-menu-item-row"
+          disabled={busy}
+          onClick={() => {
+            setNewMenuOpen(false)
+            fileInputRef.current?.click()
+          }}
+        >
+          <IconUpload size={15} />
+          <span className="pg-menu-title">Upload .docx…</span>
+        </button>
+      </div>
     )
   }
 
   function renderSidePanel() {
     if (!activeDoc) return undefined
+    const persona = personaFor(authorId)
     return (
       <div className="pg-sidepanel">
+        <div className="pg-author-bar">
+          <label className="pg-author-picker">
+            <span className="pg-author-label">Acting as</span>
+            <span
+              className="pg-author-dot"
+              aria-hidden="true"
+              style={{ background: authorColor(persona.name) }}
+            />
+            <select
+              className="pg-author-select"
+              aria-label="Acting as author"
+              title={persona.role ?? undefined}
+              value={persona.id}
+              onChange={(event) => selectAuthor(event.target.value)}
+            >
+              {AUTHOR_PERSONAS.map((option) => (
+                <option
+                  key={option.id}
+                  value={option.id}
+                  title={option.role ?? undefined}
+                >
+                  {option.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
         <div className="pg-tabs" role="tablist" aria-label="Document panel">
           {(
             [
               ['history', 'History'],
               ['compare', 'Compare'],
+              ['authorship', 'Authorship'],
               ['info', 'Info'],
             ] as const
           ).map(([tab, label]) => (
@@ -1168,6 +1798,7 @@ function App() {
         <div className="pg-panel-body">
           {panelTab === 'history' ? renderHistoryTab(activeDoc) : null}
           {panelTab === 'compare' ? renderCompareTab(activeDoc) : null}
+          {panelTab === 'authorship' ? renderAuthorshipTab() : null}
           {panelTab === 'info' ? renderInfoTab(activeDoc) : null}
         </div>
       </div>
@@ -1177,149 +1808,122 @@ function App() {
   return (
     <div className="pg-app">
       <aside
-        className={sidebarCollapsed ? 'pg-sidebar is-collapsed' : 'pg-sidebar'}
+        className={sidebarExpanded ? 'pg-sidebar' : 'pg-sidebar is-collapsed'}
         aria-label="Documents sidebar"
       >
-        <div className="pg-brand">
-          <span className="pg-brand-mark" aria-hidden="true">
-            S
-          </span>
-          {!sidebarCollapsed ? (
-            <span className="pg-brand-text">
-              <span className="pg-brand-name">Scribo</span>
-              <span className="pg-brand-sub">Editor playground</span>
-            </span>
-          ) : null}
-          <button
-            type="button"
-            className="pg-sidebar-toggle"
-            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-label={
-              sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
-            }
-            onClick={() => setSidebarCollapsed((value) => !value)}
-          >
-            {sidebarCollapsed ? '›' : '‹'}
-          </button>
-        </div>
-        {!sidebarCollapsed ? (
-          <div className="pg-sidebar-scroll">
-            <section aria-labelledby="pg-profiles-heading">
-              <h2 id="pg-profiles-heading" className="pg-section-title">
-                Open profile
-              </h2>
-              <div className="pg-profile-list">
-                {profiles.length === 0 ? (
-                  <p className="pg-hint">Loading corpus profiles…</p>
-                ) : null}
-                {profiles.map((profile) => (
-                  <button
-                    key={profile.id}
-                    type="button"
-                    className={
-                      activeProfileId === profile.id
-                        ? 'pg-profile-btn is-active'
-                        : 'pg-profile-btn'
-                    }
-                    disabled={busy}
-                    title={profile.description}
-                    onClick={() => void openProfile(profile.id)}
-                  >
-                    <span className="pg-profile-title">{profile.title}</span>
-                    <span className="pg-profile-id">{profile.id}</span>
-                    <span className="pg-profile-features">
-                      {profile.features.slice(0, 2).join(' · ')}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </section>
-            <section aria-labelledby="pg-upload-heading">
-              <h2 id="pg-upload-heading" className="pg-section-title">
-                Upload .docx
-              </h2>
-              <input
-                ref={fileInputRef}
-                className="pg-file-input"
-                type="file"
-                accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  if (file) void uploadFile(file)
-                }}
-              />
+        {sidebarExpanded ? (
+          <>
+            <div className="pg-brand">
+              <span className="pg-brand-mark" aria-hidden="true">
+                S
+              </span>
+              <span className="pg-brand-text">
+                <span className="pg-brand-name">Scribo</span>
+                <span className="pg-brand-sub">Playground</span>
+              </span>
               <button
                 type="button"
-                className="pg-upload-btn"
-                disabled={busy}
-                onClick={() => fileInputRef.current?.click()}
+                className="pg-sidebar-toggle"
+                title="Collapse documents sidebar"
+                aria-label="Collapse documents sidebar"
+                aria-expanded={sidebarExpanded}
+                onClick={toggleSidebar}
               >
-                Upload .docx
+                <IconPanelLeft size={16} />
               </button>
-              <p className="pg-hint">
-                Parsed with parseDocx and stored as version 1 in memory.
-              </p>
-            </section>
-            <section aria-labelledby="pg-documents-heading">
-              <h2 id="pg-documents-heading" className="pg-section-title">
-                Open documents
-              </h2>
-              <div className="pg-doc-list">
-                {documentsList.length === 0 ? (
-                  <p className="pg-hint">No documents opened yet.</p>
-                ) : null}
-                {documentsList.map((item) => (
-                  <button
-                    key={item.documentId}
-                    type="button"
-                    className={
-                      activeDoc?.documentId === item.documentId
-                        ? 'pg-doc-btn is-active'
-                        : 'pg-doc-btn'
-                    }
-                    disabled={busy}
-                    onClick={() => void openDocument(item.documentId)}
-                  >
-                    <span className="pg-doc-title">{item.title}</span>
-                    <span className="pg-doc-meta">
-                      {item.documentId} · {item.versionCount}{' '}
-                      {item.versionCount === 1 ? 'version' : 'versions'}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </section>
+            </div>
+            <div className="pg-sidebar-scroll">
+              <button
+                ref={newButtonRef}
+                type="button"
+                className="pg-new-btn"
+                aria-haspopup="menu"
+                aria-expanded={newMenuOpen}
+                disabled={busy}
+                onClick={toggleNewMenu}
+              >
+                <IconPlus size={15} />
+                <span>New from sample…</span>
+              </button>
+              <section aria-labelledby="pg-documents-heading">
+                <h2 id="pg-documents-heading" className="pg-section-title">
+                  Documents
+                </h2>
+                <div className="pg-doc-list">
+                  {documentsList.length === 0 ? (
+                    <p className="pg-hint">No documents yet.</p>
+                  ) : null}
+                  {documentsList.map((item) => (
+                    <button
+                      key={item.documentId}
+                      type="button"
+                      className={
+                        activeDoc?.documentId === item.documentId
+                          ? 'pg-doc-btn is-active'
+                          : 'pg-doc-btn'
+                      }
+                      disabled={busy}
+                      title={item.documentId}
+                      onClick={() => void openDocument(item.documentId)}
+                    >
+                      <span className="pg-doc-title">{item.title}</span>
+                      <span className="pg-doc-meta">
+                        {item.versionCount}
+                        {item.versionCount === 1 ? ' version' : ' versions'}
+                        {item.headVersion
+                          ? ` · edited ${relativeTime(item.headVersion.createdAt)}`
+                          : ''}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            </div>
+          </>
+        ) : (
+          <div className="pg-rail">
+            <span className="pg-brand-mark" aria-hidden="true">
+              S
+            </span>
+            <button
+              ref={newButtonRef}
+              type="button"
+              className="pg-rail-btn"
+              title="New document"
+              aria-label="New document"
+              aria-haspopup="menu"
+              aria-expanded={newMenuOpen}
+              disabled={busy}
+              onClick={toggleNewMenu}
+            >
+              <IconPlus size={18} />
+            </button>
+            <button
+              type="button"
+              className="pg-rail-btn"
+              title="Documents"
+              aria-label="Expand documents sidebar"
+              aria-expanded={sidebarExpanded}
+              onClick={toggleSidebar}
+            >
+              <IconPanelLeft size={18} />
+            </button>
           </div>
-        ) : null}
+        )}
+        <input
+          ref={fileInputRef}
+          className="pg-file-input"
+          type="file"
+          accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            if (file) void uploadFile(file)
+          }}
+        />
+        {renderNewMenu()}
       </aside>
 
       <main className="pg-main">
-        {notice ? (
-          <div
-            className={`pg-notice pg-notice--${notice.kind}`}
-            role="status"
-            aria-live="polite"
-          >
-            <div className="pg-notice-text">
-              <strong>{notice.title}</strong>
-              {notice.detail ? (
-                <span className="pg-notice-detail">{notice.detail}</span>
-              ) : null}
-            </div>
-            <button
-              type="button"
-              className="pg-notice-close"
-              aria-label="Dismiss notice"
-              onClick={() => {
-                setNotice(null)
-                if (notice.kind === 'error') setConflictBanner(null)
-              }}
-            >
-              ×
-            </button>
-          </div>
-        ) : null}
-
         <div className="pg-editor-wrap">
           {activeDoc && editorModel ? (
             <ScriboEditor
@@ -1328,6 +1932,8 @@ function App() {
               title={activeDoc.title}
               zoom={zoom}
               onZoomChange={setZoom}
+              zoomMode={zoomMode}
+              onZoomModeChange={setZoomMode}
               showRuler={showRuler}
               onToggleRuler={() => setShowRuler((value) => !value)}
               onWordEdit={handleWordEdit}
@@ -1341,9 +1947,10 @@ function App() {
               onRedo={() => stepHistory('redo')}
               canRedo={historyFuture.length > 0}
               onDownload={() => downloadVersion()}
-              versionLabel={versionLabelFor(activeDoc)}
               sidePanelOpen={sidePanelOpen}
-              onToggleSidePanel={() => setSidePanelOpen((value) => !value)}
+              onToggleSidePanel={toggleSidePanel}
+              sidePanelWidth={sidePanelWidth}
+              onSidePanelWidthChange={handleSidePanelWidthChange}
               infoOpen={sidePanelOpen && panelTab === 'info'}
               onToggleInfo={() => {
                 setSidePanelOpen(true)
@@ -1368,6 +1975,44 @@ function App() {
             </div>
           )}
         </div>
+        {notice ? (
+          <div
+            className={`pg-toast pg-toast--${notice.kind}`}
+            role={notice.kind === 'error' ? 'alert' : 'status'}
+            aria-live={notice.kind === 'error' ? 'assertive' : 'polite'}
+          >
+            <span className="pg-toast-icon" aria-hidden="true">
+              {notice.kind === 'error' || notice.kind === 'warn' ? (
+                <IconAlert size={16} />
+              ) : (
+                <IconCheckCircle size={16} />
+              )}
+            </span>
+            <div className="pg-toast-text">
+              <span className="pg-toast-title">{notice.title}</span>
+              {notice.detail ? (
+                <span className="pg-toast-detail">{notice.detail}</span>
+              ) : null}
+              {notice.action ? (
+                <button
+                  type="button"
+                  className="pg-toast-action"
+                  onClick={() => notice.action?.run()}
+                >
+                  {notice.action.label}
+                </button>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              className="pg-toast-close"
+              aria-label="Dismiss notification"
+              onClick={dismissNotice}
+            >
+              <IconX size={14} />
+            </button>
+          </div>
+        ) : null}
       </main>
 
       {viewedVersion ? (
@@ -1382,13 +2027,19 @@ function App() {
             className="pg-modal"
             role="dialog"
             aria-modal="true"
-            aria-label={`Version ${viewedVersion.version.versionId} preview`}
+            aria-label={`${versionIndexLabel(
+              activeDoc?.versions ?? [viewedVersion.version],
+              viewedVersion.version.versionId,
+            )} preview`}
           >
             <div className="pg-modal-head">
               <div>
                 <p className="pg-eyebrow">{viewedVersion.title}</p>
                 <h2 className="pg-modal-title">
-                  Version {viewedVersion.version.versionId}
+                  {versionIndexLabel(
+                    activeDoc?.versions ?? [viewedVersion.version],
+                    viewedVersion.version.versionId,
+                  )}
                 </h2>
               </div>
               <button
@@ -1401,21 +2052,18 @@ function App() {
               </button>
             </div>
             <div className="pg-modal-body">
-              <div className="pg-version-meta">
-                <span title={viewedVersion.version.contentHash}>
-                  hash {shortHash(viewedVersion.version.contentHash)}
-                </span>
-                <span>
-                  parent {viewedVersion.version.parentVersionId ?? '—'}
-                </span>
+              <div
+                className="pg-modal-meta"
+                title={`Version ID: ${viewedVersion.version.versionId}\nParent: ${viewedVersion.version.parentVersionId ?? 'none'}\nHash: ${viewedVersion.version.contentHash}`}
+              >
                 <span>{viewedVersion.version.authorName}</span>
                 <span title={viewedVersion.version.createdAt}>
                   {formatTimestamp(viewedVersion.version.createdAt)}
                 </span>
+                {viewedVersion.version.reason ? (
+                  <span>{viewedVersion.version.reason}</span>
+                ) : null}
               </div>
-              <p className="pg-hint">
-                {viewedVersion.version.reason ?? 'No reason recorded'}
-              </p>
               <CountGrid counts={viewedVersion.summary.counts} />
               <div className="pg-preview-paragraphs">
                 {viewedVersion.summary.paragraphs

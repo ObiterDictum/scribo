@@ -22,6 +22,26 @@ export { EditorCommandPalette } from './editor/editor-command-palette'
 export { editorMenus, editorCommandList } from './editor/editor-commands'
 export { useToolbarLayout } from './editor/toolbar-layout'
 export type { ToolbarLayout } from './editor/toolbar-layout'
+export {
+  clampZoom,
+  computeFitLayout,
+  computeFitZoom,
+  formatZoom,
+  MAX_ZOOM,
+  MIN_ZOOM,
+  type FitLayout,
+  type FitLayoutInput,
+  type FitZoomInput,
+  type ZoomMode,
+} from './editor/zoom'
+export {
+  clampSidePanelWidth,
+  sidePanelWidthForKey,
+  SIDE_PANEL_DEFAULT_WIDTH,
+  SIDE_PANEL_KEYBOARD_STEP,
+  SIDE_PANEL_MAX_WIDTH,
+  SIDE_PANEL_MIN_WIDTH,
+} from './editor/side-panel-width'
 export type {
   CitationStyle,
   EditorChromeActions,

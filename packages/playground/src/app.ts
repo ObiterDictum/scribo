@@ -12,6 +12,11 @@ import {
   type DocumentVersionMeta,
 } from '@scribo/core'
 import {
+  createHistoryTracker,
+  isTrackerRefusalError,
+  type TrackerRefusalError,
+} from '@scribo/tracker'
+import {
   OoxmlError,
   applyDocumentEdits,
   compareOoxmlPackages,
@@ -30,6 +35,7 @@ import { PLAYGROUND_HTML } from './ui'
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 const MAX_JSON_BYTES = 1024 * 1024
 const MAX_REASON_LENGTH = 500
+const MAX_AUTHOR_FIELD_LENGTH = 100
 const DOCX_CONTENT_TYPE =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 
@@ -107,12 +113,22 @@ type ReasonResult =
   | { readonly ok: true; readonly value: string | null }
   | { readonly ok: false; readonly error: string }
 
+type AuthorIdentity = {
+  readonly id: string
+  readonly name: string
+}
+
+type AuthorResult =
+  | { readonly ok: true; readonly value: AuthorIdentity | null }
+  | { readonly ok: false; readonly error: string }
+
 export type PlaygroundApp = {
   fetch(request: Request): Promise<Response>
 }
 
 export function createPlaygroundApp(): PlaygroundApp {
   const adapter = createInMemoryDocumentPersistenceAdapter()
+  const tracker = createHistoryTracker(adapter)
   const documents = new Map<string, StoredDocumentInfo>()
   let nextDocumentNumber = 1
 
@@ -150,6 +166,28 @@ export function createPlaygroundApp(): PlaygroundApp {
   function persistenceErrorResponse(error: DocumentPersistenceError) {
     const status = error.code === 'stale_base_version' ? 409 : 404
     return errorResponse(status, error.message, error.code)
+  }
+
+  function trackerRefusalStatus(error: TrackerRefusalError) {
+    switch (error.code) {
+      case 'stale_base_version':
+      case 'version_id_conflict':
+        return 409
+      case 'document_not_found':
+      case 'version_not_found':
+        return 404
+      default:
+        return 422
+    }
+  }
+
+  function trackerRefusalResponse(error: TrackerRefusalError) {
+    return errorResponse(
+      trackerRefusalStatus(error),
+      error.message,
+      error.code,
+      { refusal: error.toRefusal() },
+    )
   }
 
   function htmlResponse() {
@@ -304,6 +342,60 @@ export function createPlaygroundApp(): PlaygroundApp {
     return { ok: true, value: trimmed }
   }
 
+  function validateAuthorFields(
+    idValue: unknown,
+    nameValue: unknown,
+  ): AuthorResult {
+    const idMissing = idValue === undefined || idValue === null
+    const nameMissing = nameValue === undefined || nameValue === null
+    if (idMissing && nameMissing) return { ok: true, value: null }
+    if (idMissing || nameMissing) {
+      return {
+        ok: false,
+        error: 'authorId and authorName must both be provided.',
+      }
+    }
+    if (typeof idValue !== 'string' || typeof nameValue !== 'string') {
+      return {
+        ok: false,
+        error: 'authorId and authorName must be strings.',
+      }
+    }
+    const id = idValue.trim()
+    const name = nameValue.trim()
+    if (id.length === 0 || name.length === 0) {
+      return {
+        ok: false,
+        error: 'authorId and authorName must be non-empty.',
+      }
+    }
+    if (
+      id.length > MAX_AUTHOR_FIELD_LENGTH ||
+      name.length > MAX_AUTHOR_FIELD_LENGTH
+    ) {
+      return {
+        ok: false,
+        error: `authorId and authorName must be at most ${String(MAX_AUTHOR_FIELD_LENGTH)} characters.`,
+      }
+    }
+    return { ok: true, value: { id, name } }
+  }
+
+  function parseOptionalAuthor(value: unknown): AuthorResult {
+    if (value === undefined || value === null) return { ok: true, value: null }
+    if (typeof value !== 'object' || Array.isArray(value)) {
+      return { ok: false, error: 'author must be an object with id and name.' }
+    }
+    const record = value as Record<string, unknown>
+    return validateAuthorFields(record.id, record.name)
+  }
+
+  function authorFields(author: AuthorIdentity | null) {
+    return author === null
+      ? {}
+      : { authorId: author.id, authorName: author.name }
+  }
+
   function stripControlCharacters(value: string) {
     let result = ''
     for (const character of value) {
@@ -389,6 +481,11 @@ export function createPlaygroundApp(): PlaygroundApp {
         'invalid_request',
       )
     }
+    const authorResult = parseOptionalAuthor(parsedBody.value.author)
+    if (!authorResult.ok) {
+      return errorResponse(400, authorResult.error, 'invalid_author')
+    }
+    const author = authorResult.value
     const profile = conformanceCorpusManifest.find(
       (entry) => entry.id === profileId,
     )
@@ -407,7 +504,8 @@ export function createPlaygroundApp(): PlaygroundApp {
       documentId,
       baseVersionId: null,
       bytes,
-      reason: `Initial import from synthetic corpus profile ${profile.id}`,
+      reason: `Created from the ${profile.title} sample`,
+      ...authorFields(author),
     })
     documents.set(documentId, info)
     const versions = await adapter.listVersions(documentId)
@@ -427,8 +525,10 @@ export function createPlaygroundApp(): PlaygroundApp {
     const contentType = (
       request.headers.get('content-type') ?? ''
     ).toLowerCase()
+    const url = new URL(request.url)
     let filename: string | null = request.headers.get('x-filename')
     let bytes: Uint8Array
+    let author: AuthorIdentity | null = null
 
     if (contentType.startsWith('multipart/form-data')) {
       const declaredHeader = request.headers.get('content-length')
@@ -475,7 +575,23 @@ export function createPlaygroundApp(): PlaygroundApp {
         )
       }
       filename = entry.name || filename
+      const authorResult = validateAuthorFields(
+        form.get('authorId') ?? url.searchParams.get('authorId'),
+        form.get('authorName') ?? url.searchParams.get('authorName'),
+      )
+      if (!authorResult.ok) {
+        return errorResponse(400, authorResult.error, 'invalid_author')
+      }
+      author = authorResult.value
     } else {
+      const authorResult = validateAuthorFields(
+        url.searchParams.get('authorId'),
+        url.searchParams.get('authorName'),
+      )
+      if (!authorResult.ok) {
+        return errorResponse(400, authorResult.error, 'invalid_author')
+      }
+      author = authorResult.value
       const read = await readLimitedBytes(request, MAX_UPLOAD_BYTES)
       if (!read.ok) {
         return read.tooLarge
@@ -519,6 +635,7 @@ export function createPlaygroundApp(): PlaygroundApp {
       baseVersionId: null,
       bytes,
       reason: 'Uploaded from a local .docx file',
+      ...authorFields(author),
     })
     documents.set(documentId, info)
     const versions = await adapter.listVersions(documentId)
@@ -641,6 +758,11 @@ export function createPlaygroundApp(): PlaygroundApp {
     if (!reasonResult.ok) {
       return errorResponse(400, reasonResult.error, 'invalid_edit_request')
     }
+    const authorResult = parseOptionalAuthor(body.author)
+    if (!authorResult.ok) {
+      return errorResponse(400, authorResult.error, 'invalid_author')
+    }
+    const author = authorResult.value
 
     const baseSnapshot = await adapter.loadVersion(documentId, baseVersionId)
     let editedBytes: Uint8Array
@@ -667,6 +789,7 @@ export function createPlaygroundApp(): PlaygroundApp {
         baseVersionId,
         bytes: editedBytes,
         reason: reasonResult.value,
+        ...authorFields(author),
       })
     } catch (error) {
       if (error instanceof DocumentPersistenceError) {
@@ -717,28 +840,102 @@ export function createPlaygroundApp(): PlaygroundApp {
     if (!reasonResult.ok) {
       return errorResponse(400, reasonResult.error, 'invalid_restore_request')
     }
-    const restored = await adapter.restoreVersion({
+    const authorResult = parseOptionalAuthor(body.author)
+    if (!authorResult.ok) {
+      return errorResponse(400, authorResult.error, 'invalid_author')
+    }
+    const author = authorResult.value
+    const expectedBaseRaw = body.expectedBaseVersionId
+    let expectedBaseVersionId: string | undefined
+    if (expectedBaseRaw !== undefined && expectedBaseRaw !== null) {
+      if (typeof expectedBaseRaw !== 'string' || expectedBaseRaw.length === 0) {
+        return errorResponse(
+          400,
+          'expectedBaseVersionId must be a non-empty string.',
+          'invalid_restore_request',
+        )
+      }
+      expectedBaseVersionId = expectedBaseRaw
+    }
+    const restored = await tracker.restoreVersion({
       documentId,
       targetVersionId,
       reason: reasonResult.value,
+      ...authorFields(author),
+      ...(expectedBaseVersionId === undefined ? {} : { expectedBaseVersionId }),
     })
     const headSnapshot = await adapter.loadVersion(
       documentId,
-      restored.versionId,
+      restored.meta.versionId,
     )
     const versions = await adapter.listVersions(documentId)
     const restoredDocument = await parseDocx(headSnapshot.bytes)
     const summary = summariseDocument(restoredDocument)
-    return jsonResponse(
-      buildDocumentPayload(
+    return jsonResponse({
+      ...buildDocumentPayload(
         documentId,
         info,
-        restored,
+        restored.meta,
         versions,
         summary,
         restoredDocument.model,
       ),
-    )
+      restore: {
+        targetVersionId: restored.targetVersionId,
+        restoredFromVersionId: restored.restoredFromVersionId,
+        previousLatestVersionId: restored.previousLatestVersionId,
+        identical: restored.identical,
+        identicalContent: restored.identicalContent,
+      },
+    })
+  }
+
+  async function handleGetHistory(documentId: string) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const listing = await tracker.listHistory(documentId)
+    return jsonResponse({
+      documentId: listing.documentId,
+      latestVersionId: listing.latestVersionId,
+      rootVersionId: listing.rootVersionId,
+      isValid: listing.isValid,
+      issues: listing.issues,
+      versions: listing.versions,
+    })
+  }
+
+  async function handleSemanticCompare(documentId: string, url: URL) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const from = url.searchParams.get('from')
+    const to = url.searchParams.get('to')
+    if (!from || !to) {
+      return errorResponse(
+        400,
+        'Both from and to query parameters are required.',
+        'invalid_compare_request',
+      )
+    }
+    const comparison = await tracker.compareVersions(documentId, from, to)
+    return jsonResponse(comparison)
+  }
+
+  async function handleBlameDocument(documentId: string, url: URL) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const versionIdParam = url.searchParams.get('versionId')
+    const versionId =
+      versionIdParam === null || versionIdParam.length === 0
+        ? undefined
+        : versionIdParam
+    const blame = await tracker.blameVersion(documentId, versionId)
+    return jsonResponse(blame)
   }
 
   async function comparablePackage(bytes: Uint8Array) {
@@ -919,6 +1116,27 @@ export function createPlaygroundApp(): PlaygroundApp {
       ) {
         return handleCompareDocument(segments[2]!, url)
       }
+      if (
+        segments.length === 4 &&
+        method === 'GET' &&
+        segments[3] === 'history'
+      ) {
+        return handleGetHistory(segments[2]!)
+      }
+      if (
+        segments.length === 4 &&
+        method === 'GET' &&
+        segments[3] === 'semantic-compare'
+      ) {
+        return handleSemanticCompare(segments[2]!, url)
+      }
+      if (
+        segments.length === 4 &&
+        method === 'GET' &&
+        segments[3] === 'blame'
+      ) {
+        return handleBlameDocument(segments[2]!, url)
+      }
     }
 
     return errorResponse(404, 'Not found.', 'not_found')
@@ -929,6 +1147,9 @@ export function createPlaygroundApp(): PlaygroundApp {
       try {
         return await route(request)
       } catch (error) {
+        if (isTrackerRefusalError(error)) {
+          return trackerRefusalResponse(error)
+        }
         if (error instanceof DocumentPersistenceError) {
           return persistenceErrorResponse(error)
         }

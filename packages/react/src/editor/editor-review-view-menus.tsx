@@ -27,6 +27,7 @@ import {
   type EditorChromeProps,
   type EditorMenu,
 } from './editor-command-types'
+import { MAX_ZOOM, MIN_ZOOM } from './zoom'
 
 const REVIEW_ABSENT = 'Change review is not available for this document.'
 
@@ -259,9 +260,10 @@ export function buildViewMenu(
             id: 'zoom-out',
             label: 'Zoom out',
             icon: <MagnifyingGlassMinus size={16} aria-hidden />,
-            disabled: props.zoom <= 50,
+            disabled: props.zoom <= MIN_ZOOM,
             disabledReason: 'Already at the smallest zoom.',
-            run: () => props.onZoom(Math.max(50, props.zoom - 10)),
+            run: () =>
+              props.onZoom(Math.max(MIN_ZOOM, Math.round(props.zoom - 10))),
           },
           {
             id: 'zoom-reset',
@@ -273,9 +275,18 @@ export function buildViewMenu(
             id: 'zoom-in',
             label: 'Zoom in',
             icon: <MagnifyingGlassPlus size={16} aria-hidden />,
-            disabled: props.zoom >= 200,
+            disabled: props.zoom >= MAX_ZOOM,
             disabledReason: 'Already at the largest zoom.',
-            run: () => props.onZoom(Math.min(200, props.zoom + 10)),
+            run: () =>
+              props.onZoom(Math.min(MAX_ZOOM, Math.round(props.zoom + 10))),
+          },
+          {
+            id: 'zoom-fit-width',
+            label: 'Fit width',
+            pressed: props.zoomMode === 'fit-width',
+            disabled: props.onZoomMode === undefined,
+            disabledReason: 'Zoom mode cannot be changed here.',
+            run: () => props.onZoomMode?.('fit-width'),
           },
         ],
       },

@@ -48,8 +48,22 @@ import {
   TextUnderline,
 } from '../ui/icons'
 import { useLatestCallback } from '../use-latest-callback'
+import { useBrowserLayoutEffect } from '../use-browser-layout-effect'
 import { DocumentDesk, DocumentPage, DocumentPrintStyle } from './document-page'
 import { DocumentRuler, DocumentVerticalRuler } from './document-ruler'
+import { EditorSidePanel } from './editor-side-panel'
+import {
+  clampSidePanelWidth,
+  SIDE_PANEL_DEFAULT_WIDTH,
+} from './side-panel-width'
+import {
+  clampZoom,
+  computeFitLayout,
+  formatZoom,
+  MAX_ZOOM,
+  MIN_ZOOM,
+  type ZoomMode,
+} from './zoom'
 import { FootnoteNavigation } from './footnote-navigation'
 import type { ParagraphWordEdit } from './model-paragraph'
 import { DocumentModelPage } from './model-view'
@@ -100,8 +114,13 @@ type FindMatch = {
 const EMPTY_EDITOR_STATE = emptyEditorState()
 const EMPTY_FORMAT = emptyFormatDrafts
 const EMPTY_IMAGE_URLS: Record<string, string> = {}
-const MIN_ZOOM = 50
-const MAX_ZOOM = 200
+// Horizontal desk padding per side. Fit-to-width gives this up, down to the
+// minimum, before it reduces the zoom.
+const DESK_PADDING_X = 12
+const DESK_MIN_PADDING_X = 4
+// The 20px vertical ruler and the 8px gap beside it. The horizontal ruler
+// uses a matching 28px inset.
+const RULER_CHROME_WIDTH = 28
 
 function newDraftId() {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
@@ -116,14 +135,69 @@ function useElementWidth(ref: RefObject<HTMLElement | null>, active: boolean) {
     if (!active) return undefined
     const node = ref.current
     if (!node) return undefined
-    const update = () => setWidth(node.clientWidth)
-    update()
-    if (typeof ResizeObserver === 'undefined') return undefined
-    const observer = new ResizeObserver(update)
-    observer.observe(node)
-    return () => observer.disconnect()
+    let frame: number | null = null
+    const measure = () => {
+      frame = null
+      const next = node.clientWidth
+      setWidth((current) => (current === next ? current : next))
+    }
+    const schedule = () => {
+      if (typeof requestAnimationFrame !== 'function') {
+        measure()
+        return
+      }
+      if (frame !== null) return
+      frame = requestAnimationFrame(measure)
+    }
+    measure()
+    const onResize = () => schedule()
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', onResize)
+    }
+    let observer: ResizeObserver | undefined
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(schedule)
+      observer.observe(node)
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('resize', onResize)
+      }
+      observer?.disconnect()
+      if (frame !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(frame)
+      }
+    }
   }, [ref, active])
   return width
+}
+
+function useZoomScrollAnchor(
+  deskRef: RefObject<HTMLElement | null>,
+  zoom: number,
+) {
+  const anchor = useRef({ zoom, scrollTop: 0 })
+  useEffect(() => {
+    const desk = deskRef.current
+    if (!desk) return undefined
+    anchor.current.scrollTop = desk.scrollTop
+    const onScroll = () => {
+      anchor.current.scrollTop = desk.scrollTop
+    }
+    desk.addEventListener('scroll', onScroll, { passive: true })
+    return () => desk.removeEventListener('scroll', onScroll)
+  }, [deskRef])
+  useBrowserLayoutEffect(() => {
+    const desk = deskRef.current
+    if (!desk) return
+    const previous = anchor.current
+    if (previous.zoom !== zoom && previous.scrollTop > 0) {
+      // Print layout scales linearly with zoom; preserving the ratio keeps the
+      // same document position visible as the effective zoom changes.
+      desk.scrollTop = previous.scrollTop * (zoom / previous.zoom)
+    }
+    anchor.current = { zoom, scrollTop: desk.scrollTop }
+  }, [deskRef, zoom])
 }
 
 function safeCssEscape(value: string) {
@@ -174,6 +248,8 @@ export interface ScriboEditorProps {
   title?: string
   zoom?: number
   onZoomChange?: (zoom: number) => void
+  zoomMode?: ZoomMode
+  onZoomModeChange?: (mode: ZoomMode) => void
   readOnly?: boolean
   showRuler?: boolean
   onToggleRuler?: () => void
@@ -193,6 +269,8 @@ export interface ScriboEditorProps {
   sidePanel?: ReactNode
   sidePanelOpen?: boolean
   onToggleSidePanel?: () => void
+  sidePanelWidth?: number
+  onSidePanelWidthChange?: (width: number) => void
   infoOpen?: boolean
   onToggleInfo?: () => void
   statusBarText?: string
@@ -203,6 +281,8 @@ export function ScriboEditor({
   title,
   zoom,
   onZoomChange,
+  zoomMode,
+  onZoomModeChange,
   readOnly = false,
   showRuler,
   onToggleRuler,
@@ -222,6 +302,8 @@ export function ScriboEditor({
   sidePanel,
   sidePanelOpen,
   onToggleSidePanel,
+  sidePanelWidth,
+  onSidePanelWidthChange,
   infoOpen,
   onToggleInfo,
   statusBarText,
@@ -246,6 +328,11 @@ export function ScriboEditor({
   const [editingKind, setEditingKind] = useState<EditingKind>('document')
   const [internalRuler, setInternalRuler] = useState(true)
   const [internalZoom, setInternalZoom] = useState(100)
+  const [internalZoomMode, setInternalZoomMode] =
+    useState<ZoomMode>('fit-width')
+  const [internalPanelWidth, setInternalPanelWidth] = useState(
+    SIDE_PANEL_DEFAULT_WIDTH,
+  )
   const [trackChanges, setTrackChanges] = useState(false)
   const [view, setView] = useState<'print' | 'web'>('print')
   const [spelling, setSpelling] = useState(false)
@@ -267,7 +354,7 @@ export function ScriboEditor({
     useState<SelectionToolbarPosition | null>(null)
   const [toolbarLayout, setToolbarLayout] = useToolbarLayout()
   const deskRef = useRef<HTMLDivElement | null>(null)
-  const deskWidth = useElementWidth(deskRef, view === 'web')
+  const deskWidth = useElementWidth(deskRef, true)
 
   // When the parent supplies a new model, its content supersedes local drafts.
   const currentSession =
@@ -281,9 +368,13 @@ export function ScriboEditor({
   const editorState = currentSession.editor
   const formatDrafts = currentSession.format
 
-  const currentZoom = clampZoom(zoom ?? internalZoom)
+  const requestedZoom = clampZoom(zoom ?? internalZoom)
+  const activeZoomMode = zoomMode ?? internalZoomMode
   const rulerShown = showRuler ?? internalRuler
   const navOpen = sidePanelOpen ?? internalNavOpen
+  const resolvedPanelWidth = clampSidePanelWidth(
+    sidePanelWidth ?? internalPanelWidth,
+  )
 
   useEffect(() => {
     setSelectedParagraphId((current) => {
@@ -331,10 +422,39 @@ export function ScriboEditor({
     },
   )
 
-  const setZoom = useLatestCallback((next: number) => {
+  const applyZoom = useLatestCallback((next: number) => {
     const clamped = clampZoom(next)
     if (zoom === undefined) setInternalZoom(clamped)
     onZoomChange?.(clamped)
+  })
+
+  const applyZoomMode = useLatestCallback((mode: ZoomMode) => {
+    if (mode === 'fit-width') {
+      if (activeZoomMode !== 'fit-width') {
+        if (zoomMode === undefined) setInternalZoomMode('fit-width')
+        onZoomModeChange?.('fit-width')
+      }
+      if ((zoom ?? internalZoom) !== 100) applyZoom(100)
+      return
+    }
+    if (activeZoomMode !== 'fixed') {
+      if (zoomMode === undefined) setInternalZoomMode('fixed')
+      onZoomModeChange?.('fixed')
+    }
+  })
+
+  // An explicit zoom choice switches to fixed zoom; View > Zoom > Fit width
+  // switches back to fit-width. This keeps the zoom controls predictable while
+  // the default fit-width mode always prevents horizontal overflow.
+  const setZoom = useLatestCallback((next: number) => {
+    applyZoom(next)
+    applyZoomMode('fixed')
+  })
+
+  const changePanelWidth = useLatestCallback((next: number) => {
+    const clamped = clampSidePanelWidth(next)
+    if (sidePanelWidth === undefined) setInternalPanelWidth(clamped)
+    onSidePanelWidthChange?.(clamped)
   })
 
   const toggleRuler = useLatestCallback(() => {
@@ -532,6 +652,36 @@ export function ScriboEditor({
       flow,
     ],
   )
+
+  const widestPageWidth = useMemo(
+    () => pages.reduce((widest, page) => Math.max(widest, page.box.widthPx), 0),
+    [pages],
+  )
+  const fitRulerWidth = rulerShown && view === 'print' ? RULER_CHROME_WIDTH : 0
+  const fitLayout = useMemo(() => {
+    if (
+      activeZoomMode !== 'fit-width' ||
+      deskWidth === null ||
+      deskWidth <= 0 ||
+      widestPageWidth <= 0
+    ) {
+      return null
+    }
+    return computeFitLayout({
+      availableWidth: deskWidth,
+      pageWidth: widestPageWidth,
+      requestedZoom,
+      fixedChromeWidth: fitRulerWidth,
+      paddingX: DESK_PADDING_X,
+      minPaddingX: DESK_MIN_PADDING_X,
+      minZoom: MIN_ZOOM,
+      maxZoom: MAX_ZOOM,
+    })
+  }, [activeZoomMode, deskWidth, fitRulerWidth, requestedZoom, widestPageWidth])
+  const currentZoom = fitLayout?.zoom ?? requestedZoom
+  const deskPaddingX = fitLayout?.paddingX ?? DESK_PADDING_X
+
+  useZoomScrollAnchor(deskRef, currentZoom)
 
   const pageReferences = useMemo(
     () => pageReferenceMap(painted, pages),
@@ -827,6 +977,7 @@ export function ScriboEditor({
     canEdit: !readOnly,
     trackChanges,
     zoom: currentZoom,
+    zoomMode: activeZoomMode,
     commentsOpen: false,
     changesOpen,
     authoritiesOpen: false,
@@ -839,6 +990,7 @@ export function ScriboEditor({
     onToggleInfo,
     onToggleTrackChanges: () => setTrackChanges((value) => !value),
     onZoom: setZoom,
+    onZoomMode: applyZoomMode,
     onExportText: exportText,
     onDownload,
     onPrint: print,
@@ -935,6 +1087,8 @@ export function ScriboEditor({
         <DocumentDesk
           deskRef={deskRef}
           paperWidth={pages[0]?.box.widthPx ?? null}
+          horizontalScroll={activeZoomMode !== 'fit-width'}
+          paddingX={deskPaddingX}
         >
           <div className="flex w-full min-w-0 flex-col items-center gap-6">
             {rulerShown && ruler && view === 'print' ? (
@@ -1025,17 +1179,12 @@ export function ScriboEditor({
           </div>
         </DocumentDesk>
         {activeSidePanel ? (
-          <aside
-            className="scribo-panel overflow-hidden"
-            data-print-hide
-            aria-label="Side panel"
-            style={{
-              borderLeft: '1px solid var(--scribo-line)',
-              maxHeight: '100%',
-            }}
+          <EditorSidePanel
+            width={resolvedPanelWidth}
+            onWidthChange={changePanelWidth}
           >
             {activeSidePanel}
-          </aside>
+          </EditorSidePanel>
         ) : null}
       </div>
 
@@ -1096,7 +1245,7 @@ export function ScriboEditor({
         <span
           className={statusBarText ? 'tabular-nums' : 'ms-auto tabular-nums'}
         >
-          {currentZoom}%
+          {formatZoom(currentZoom)}%
         </span>
       </footer>
     </section>
@@ -1320,9 +1469,4 @@ function renderChangesPanel(
       )}
     </div>
   )
-}
-
-function clampZoom(value: number) {
-  if (!Number.isFinite(value)) return 100
-  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value)))
 }
