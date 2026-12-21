@@ -44,5 +44,6 @@ describe('wordRangeAt', () => {
     expect(wordRangeAt(text, 3)).toEqual({ from: 3, to: 4 })
     expect(wordRangeAt(text, 16)).toEqual({ from: 16, to: 17 })
     expect(wordRangeAt(text, 17)).toEqual({ from: 17, to: 17 })
+    expect(wordRangeAt('of £1,850.', 6)).toEqual({ from: 4, to: 9 })
   })
 })

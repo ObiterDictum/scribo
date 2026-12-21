@@ -110,7 +110,7 @@ export function wordRangeAt(
   offset: number,
 ): { from: number; to: number } {
   for (const match of text.matchAll(
-    /[\p{L}\p{N}\p{M}_'’]+|\s+|[^\p{L}\p{N}\p{M}_\s]+/gu,
+    /(?:[\p{L}\p{N}\p{M}_'’]|(?<=\p{N})[.,](?=\p{N}))+|\s+|[^\p{L}\p{N}\p{M}_\s]+/gu,
   )) {
     const to = match.index + match[0].length
     if (offset < to) return { from: match.index, to }

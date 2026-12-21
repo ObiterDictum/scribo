@@ -1002,7 +1002,6 @@ function App() {
         documentPath(doc.documentId, '/restore'),
         jsonOptions({
           targetVersionId,
-          reason: 'Restored from playground UI',
           expectedBaseVersionId: doc.version.versionId,
           ...authorFields(),
         }),
