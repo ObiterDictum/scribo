@@ -3026,6 +3026,11 @@ button:disabled {
 }
 
 /* The caret and selection drawn over text the typing field cannot match. */
+/* Browsers leave the marks they have already made when checking stops. */
+[spellcheck='false'] textarea::spelling-error {
+  text-decoration: none;
+}
+
 .scribo-painted-field {
   caret-color: transparent;
 }

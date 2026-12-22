@@ -123,6 +123,7 @@ import {
 } from './editor-selection-toolbar'
 import { EditorIconButton, EditorSelect } from './editor-controls'
 import { refocusCaret, revealParagraph } from './document-actions'
+import { useSpelling } from './spelling'
 import { useToolbarLayout } from './toolbar-layout'
 import { useDocumentSelection } from './use-document-selection'
 import { useEditorInsertions } from './use-editor-insertions'
@@ -440,7 +441,7 @@ export function ScriboEditor({
     SIDE_PANEL_DEFAULT_WIDTH,
   )
   const [view, setView] = useState<'print' | 'web'>('print')
-  const [spelling, setSpelling] = useState(false)
+  const [spelling, setSpelling] = useSpelling()
   const [internalNavOpen, setInternalNavOpen] = useState(true)
   const [changesOpen, setChangesOpen] = useState(false)
   const [findOpen, setFindOpen] = useState(false)
@@ -1655,7 +1656,7 @@ export function ScriboEditor({
     navOpen,
     onToggleNavPane: toggleNavPane,
     spelling,
-    onToggleSpelling: () => setSpelling((value) => !value),
+    onToggleSpelling: () => setSpelling(!spelling),
     onSave: () => onSave?.(),
     canSave: Boolean(onSave) && canSave && !saving,
     saveReason: saving
@@ -1734,6 +1735,7 @@ export function ScriboEditor({
           paddingX={deskPaddingX}
         >
           <div
+            spellCheck={spelling}
             className="flex w-full min-w-0 flex-col items-center gap-6"
             onMouseDownCapture={documentSelection.onMouseDownCapture}
             onPasteCapture={handlePasteCapture}
