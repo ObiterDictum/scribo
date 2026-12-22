@@ -6,6 +6,8 @@ import type {
 import {
   citationUpdates,
   documentCitations,
+  refreshCitationTables,
+  tablesIn,
   editWorkingCopy,
   openWorkingCopy,
   type EditBatch,
@@ -34,7 +36,7 @@ export type WorkingCopyState = EditorWorkingCopy & {
   /** The insertions, in order. Each batch applies to the result of the last. */
   batches: readonly EditBatch[]
   /** What `pending` leaves to put right in the citations before saving. */
-  refreshCitations: (pending: EditBatch) => Promise<EditBatch>
+  refreshCitations: (pending: EditBatch) => Promise<EditBatch[]>
 }
 
 const NO_BATCHES: readonly EditBatch[] = []
@@ -106,10 +108,15 @@ export function useWorkingCopy(
   })
 
   const refreshCitations = useLatestCallback(async (pending: EditBatch) => {
-    if (!model || pending.length === 0 || !documentCitations(model).length) {
-      return []
-    }
-    return citationUpdates(await stage(model, pending))
+    const cites =
+      model &&
+      (documentCitations(model).length > 0 || tablesIn(model).length > 0)
+    if (!cites || pending.length === 0) return []
+    let next = await stage(model, pending)
+    const updates = citationUpdates(next)
+    if (updates.length > 0) next = await stage(next, updates)
+    const { batches } = await refreshCitationTables(next, stage)
+    return updates.length > 0 ? [updates, ...batches] : batches
   })
 
   const imageUrls = useImageUrls(model, () =>

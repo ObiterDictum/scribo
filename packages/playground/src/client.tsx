@@ -963,7 +963,10 @@ function App() {
     return {
       baseVersionId: doc.version.versionId,
       ...(refresh.length > 0
-        ? { stages: [...batches, pending], operations: refresh }
+        ? {
+            stages: [...batches, pending, ...refresh.slice(0, -1)],
+            operations: refresh.at(-1),
+          }
         : { stages: batches, operations: pending }),
       trackChanges,
       ...authorFields(),

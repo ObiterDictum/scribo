@@ -45,15 +45,27 @@ export type PlacedCitation = {
   mixed: boolean
 }
 
-const citationsByModel = new WeakMap<DocumentModelWire, PlacedCitation[]>()
+type Found = { cited: PlacedCitation[]; tabled: PlacedCitation[] }
+const citationsByModel = new WeakMap<DocumentModelWire, Found>()
 
 /** Every citation in the document, in the order a reader comes to them. */
 export function documentCitations(
   model: DocumentModelWire,
 ): readonly PlacedCitation[] {
+  return findCitations(model).cited
+}
+
+/** The lines of any tables of what the document cites, headings included. */
+export function tabledCitations(
+  model: DocumentModelWire,
+): readonly PlacedCitation[] {
+  return findCitations(model).tabled
+}
+
+function findCitations(model: DocumentModelWire): Found {
   const known = citationsByModel.get(model)
   if (known) return known
-  const placed: PlacedCitation[] = []
+  const found: Found = { cited: [], tabled: [] }
   const notes = new Map(
     documentNotes(model)
       .filter((note) => note.kind === 'footnote')
@@ -64,7 +76,8 @@ export function documentCitations(
       if ('citation' in item) {
         // Clearing its words is how a citation is taken out of a sentence.
         if (item.text.trim()) {
-          placed.push({ ...item, paragraphId: paragraph.id, note })
+          const list = item.citation.table ? found.tabled : found.cited
+          list.push({ ...item, paragraphId: paragraph.id, note })
         }
         continue
       }
@@ -76,8 +89,8 @@ export function documentCitations(
   }
   const story = model.stories.find((item) => item.kind === 'document')
   for (const paragraph of story?.paragraphs ?? []) visit(paragraph, null)
-  citationsByModel.set(model, placed)
-  return placed
+  citationsByModel.set(model, found)
+  return found
 }
 
 type FieldCitation = Omit<PlacedCitation, 'paragraphId' | 'note'>
@@ -304,7 +317,7 @@ export function citationUpdates(
   if (current.length === 0) return []
   const placed = current.map((item) => ({ ...item, citation: change(item) }))
   const places = citationPlaces(placed)
-  const occurrences = citationOccurrences(model)
+  const occurrences = citationOccurrences(model, current)
   return placed.flatMap((item, index): DocumentEditOperation[] => {
     const before = current[index]
     const occurrence = before && occurrences.get(before)
@@ -334,9 +347,12 @@ export function citationUpdates(
 }
 
 /** Counts citations with the same id in the order the file stores them. */
-function citationOccurrences(model: DocumentModelWire) {
+export function citationOccurrences(
+  model: DocumentModelWire,
+  citations: readonly PlacedCitation[],
+) {
   const byParagraph = new Map<string, PlacedCitation[]>()
-  for (const item of documentCitations(model)) {
+  for (const item of citations) {
     const list = byParagraph.get(item.paragraphId) ?? []
     list.push(item)
     byParagraph.set(item.paragraphId, list)

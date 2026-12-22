@@ -8,6 +8,8 @@ import {
   citationAt,
   citationChange,
   citationInsertion,
+  citationTableInsertion,
+  CITATION_TABLES,
   definedTermInsertion,
   documentCitations,
   documentCitationStyle,
@@ -41,6 +43,7 @@ import {
   tableOfAuthoritiesInsertion,
   tableOfContentsHeadingsBlock,
   tableOfContentsInsertion,
+  tablesIn,
   type EditorCaret,
   type EditorState,
   type FormatDrafts,
@@ -546,6 +549,16 @@ export function useEditorInsertions(context: InsertContext): {
       style,
       automatic,
       onAutomaticOff: () => setAutomatic(false),
+      tables: CITATION_TABLES.map(({ value, label }) => ({
+        value,
+        label,
+        unavailable:
+          outsideTable('This') ??
+          (tablesIn(model).includes(value)
+            ? 'The document has one, which keeps itself up to date.'
+            : undefined),
+        onInsert: insert(citationTableInsertion(value, style, context.newId)),
+      })),
       onStyle: (next) => {
         setAutomatic(true)
         setPreferredStyle(next)

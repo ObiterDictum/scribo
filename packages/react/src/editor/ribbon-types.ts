@@ -176,6 +176,12 @@ export type DocumentCitationsToolbar = {
   onEdit?: () => void
   style: DocumentCitationStyle
   onStyle: (style: DocumentCitationStyle) => void
+  tables: ReadonlyArray<{
+    value: string
+    label: string
+    unavailable?: string
+    onInsert: () => void
+  }>
   /** Citations typed or pasted take the style on their own. */
   automatic: boolean
   onAutomaticOff: () => void
