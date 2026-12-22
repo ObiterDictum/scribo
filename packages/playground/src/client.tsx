@@ -35,7 +35,6 @@ import type {
 import {
   AuthorshipView,
   SemanticCompareView,
-  authorColor,
   createAuthorPalette,
   formatTimestamp,
   relativeTime,
@@ -56,6 +55,7 @@ import {
 import type { DocumentSummary } from './model-summary'
 import { ReturnedDraftView } from './returned-draft-view'
 import { DraftOf, SeparateDrafts, type DraftSummary } from './separate-drafts'
+import { YourName } from './your-name'
 import {
   keepUnsavedEdits,
   unsavedEditsOf,
@@ -203,47 +203,12 @@ type NoticeAction = { readonly label: string; readonly run: () => void }
 
 type PanelTab = 'history' | 'compare' | 'authorship' | 'info'
 
-const AUTHOR_STORAGE_KEY = 'scribo.playground.author'
 const SIDEBAR_STORAGE_KEY = 'scribo.playground.sidebarExpanded'
 const SIDE_PANEL_STORAGE_KEY = 'scribo.playground.sidePanelOpen'
 const SIDE_PANEL_WIDTH_STORAGE_KEY = 'scribo.playground.sidePanelWidth'
 const SIDE_PANEL_WIDE_VIEWPORT = 1440
 
-type AuthorPersona = {
-  readonly id: string
-  readonly name: string
-  readonly role: string | null
-}
-
-const LOCAL_AUTHOR: AuthorPersona = {
-  id: 'local-user',
-  name: 'Local user',
-  role: null,
-}
-
-const AUTHOR_PERSONAS: readonly AuthorPersona[] = [
-  LOCAL_AUTHOR,
-  { id: 'u-elena', name: 'Elena Vance', role: 'Associate' },
-  { id: 'u-marcus', name: 'Marcus Reid', role: 'Partner' },
-  { id: 'u-smith', name: 'A. Smith', role: 'Opposing counsel' },
-  { id: 'u-priya', name: 'Priya Nair', role: 'Paralegal' },
-]
-
-function personaFor(id: string) {
-  return AUTHOR_PERSONAS.find((persona) => persona.id === id) ?? LOCAL_AUTHOR
-}
-
-function readStoredAuthorId() {
-  try {
-    const stored = window.localStorage.getItem(AUTHOR_STORAGE_KEY)
-    if (stored && AUTHOR_PERSONAS.some((persona) => persona.id === stored)) {
-      return stored
-    }
-  } catch {
-    // Ignore storage failures (private mode, disabled storage).
-  }
-  return LOCAL_AUTHOR.id
-}
+type Person = { readonly id: string; readonly name: string }
 
 function readStoredFlag(key: string): boolean | null {
   try {
@@ -620,7 +585,7 @@ function App() {
   const [viewedVersion, setViewedVersion] = useState<VersionPayload | null>(
     null,
   )
-  const [authorId, setAuthorId] = useState<string>(() => readStoredAuthorId())
+  const [person, setPerson] = useState<Person | null>(null)
   const [milestoneVersionId, setMilestoneVersionId] = useState<string | null>(
     null,
   )
@@ -782,19 +747,20 @@ function App() {
     setNotice(null)
   }
 
-  function selectAuthor(nextId: string) {
-    setAuthorId(nextId)
+  async function changeName(name: string) {
     try {
-      window.localStorage.setItem(AUTHOR_STORAGE_KEY, nextId)
-    } catch {
-      // Ignore storage failures (private mode, disabled storage).
+      const saved = await api<{ person: Person }>(
+        '/api/person',
+        jsonOptions({ name }),
+      )
+      setPerson(saved.person)
+    } catch (error) {
+      showError(error, 'Could not save your name')
     }
   }
 
   function authorFields() {
-    const persona = personaFor(authorId)
-    if (persona.id === LOCAL_AUTHOR.id) return {}
-    return { author: { id: persona.id, name: persona.name } }
+    return person ? { author: person } : {}
   }
 
   function refreshDocumentsList() {
@@ -1003,10 +969,9 @@ function App() {
   function uploadForm(file: File) {
     const form = new FormData()
     form.append('file', file, file.name)
-    const persona = personaFor(authorId)
-    if (persona.id !== LOCAL_AUTHOR.id) {
-      form.append('authorId', persona.id)
-      form.append('authorName', persona.name)
+    if (person) {
+      form.append('authorId', person.id)
+      form.append('authorName', person.name)
     }
     return form
   }
@@ -1887,10 +1852,12 @@ function App() {
     void (async () => {
       let latest: DocumentListItem | undefined
       try {
-        const [profileData, documentData] = await Promise.all([
+        const [profileData, documentData, personData] = await Promise.all([
           api<ProfilesPayload>('/api/profiles'),
           api<DocumentsListPayload>('/api/documents'),
+          api<{ person: Person | null }>('/api/person'),
         ])
+        setPerson(personData.person)
         setProfiles(profileData.profiles)
         setDocumentsList(documentData.documents)
         for (const item of documentData.documents) {
@@ -2888,35 +2855,10 @@ function App() {
 
   function renderSidePanel() {
     if (!activeDoc) return undefined
-    const persona = personaFor(authorId)
     return (
       <div className="pg-sidepanel">
         <div className="pg-author-bar">
-          <label className="pg-author-picker">
-            <span className="pg-author-label">Acting as</span>
-            <span
-              className="pg-author-dot"
-              aria-hidden="true"
-              style={{ background: authorColor(persona.name) }}
-            />
-            <select
-              className="pg-author-select"
-              aria-label="Acting as author"
-              title={persona.role ?? undefined}
-              value={persona.id}
-              onChange={(event) => selectAuthor(event.target.value)}
-            >
-              {AUTHOR_PERSONAS.map((option) => (
-                <option
-                  key={option.id}
-                  value={option.id}
-                  title={option.role ?? undefined}
-                >
-                  {option.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <YourName person={person} onChange={changeName} />
         </div>
         <div className="pg-tabs" role="tablist" aria-label="Document panel">
           {(
@@ -3106,7 +3048,7 @@ function App() {
               initialDraft={initialDraft}
               trackChanges={trackChanges}
               onTrackChangesChange={setTrackChanges}
-              author={personaFor(authorId).name}
+              author={person?.name ?? 'Local user'}
               onSave={() => void saveEdit()}
               canSave={canSave}
               saving={saving}

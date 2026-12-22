@@ -1,12 +1,23 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createBlankDocx, createSyntheticDocx } from '@scribo/ooxml'
 
+import { openLibrary } from 'stet'
+import { createFolderFiles } from 'stet/node'
+
 import { createPlaygroundApp, type PlaygroundApp } from './app'
 import { onlyFromHere } from './local-requests'
+import { bringOverOldDocuments } from './old-library'
 
 const changedDocx = () => createSyntheticDocx([{ text: 'Changed in Word.' }])
 
@@ -23,6 +34,16 @@ afterEach(() => {
     rmSync(folder, { recursive: true, force: true })
   }
 })
+
+const homeOf = (folder: string, documentId: string) =>
+  join(
+    folder,
+    'documents',
+    createHash('sha256').update(documentId).digest('hex').slice(0, 32),
+  )
+
+const appIn = async (folder: string) =>
+  createPlaygroundApp(await openLibrary(createFolderFiles(folder)))
 
 type Payload = {
   documentId: string
@@ -62,17 +83,22 @@ async function open(app: PlaygroundApp, bytes: Uint8Array) {
 describe('documents kept on this computer', () => {
   it('brings back documents, versions and milestones after a restart', async () => {
     const folder = newFolder()
-    const first = createPlaygroundApp(folder)
+    const first = await appIn(folder)
     const doc = await open(first, await createBlankDocx())
-    await send(first, `/${doc.documentId}/file`, file(await changedDocx()))
+    const changed = await send(
+      first,
+      `/${doc.documentId}/file`,
+      file(await changedDocx()),
+    )
+    const latest = changed.body.version.versionId
     await send(
       first,
       `/${doc.documentId}/milestones`,
-      post({ versionId: 'ver_2', type: 'sent', label: 'Sent' }),
+      post({ versionId: latest, type: 'sent', label: 'Sent' }),
     )
     const before = await send(first, `/${doc.documentId}/history`)
 
-    const second = createPlaygroundApp(folder)
+    const second = await appIn(folder)
     const after = await send(second, `/${doc.documentId}/history`)
 
     expect(after.body).toEqual(before.body)
@@ -87,57 +113,119 @@ describe('documents kept on this computer', () => {
       `/${doc.documentId}/file`,
       file(await createBlankDocx()),
     )
-    expect(next.body.version.versionId).toBe('ver_3')
+    expect(next.body.version.parentVersionId).toBe(latest)
   })
 
   it('leaves a damaged document alone and still opens the others', async () => {
     const folder = newFolder()
-    const first = createPlaygroundApp(folder)
+    const first = await appIn(folder)
     const good = await open(first, await createBlankDocx())
     const bad = await open(first, await createBlankDocx())
-    writeFileSync(join(folder, bad.documentId, '1.json'), '{')
+    const home = homeOf(folder, bad.documentId)
+    writeFileSync(join(home, 'versions/1.json'), '{')
 
+    const second = await appIn(folder)
     const warn = console.warn
     console.warn = () => undefined
-    const second = createPlaygroundApp(folder)
-    console.warn = warn
-
     const { body } = await send(second, '')
+    console.warn = warn
     expect(body.documents.map((item: Payload) => item.documentId)).toEqual([
       good.documentId,
     ])
-    expect(readdirSync(join(folder, bad.documentId))).toContain('1.docx')
+    expect(readdirSync(join(home, 'content'))).toHaveLength(1)
   })
 
-  it('will not overwrite a version saved by another copy of the app', async () => {
+  it('carries on from what another app saved', async () => {
     const folder = newFolder()
-    const first = createPlaygroundApp(folder)
+    const [first, second] = [await appIn(folder), await appIn(folder)]
     const doc = await open(first, await createBlankDocx())
-    const second = createPlaygroundApp(folder)
-    const changed = file(await changedDocx())
-    const saved = await send(first, `/${doc.documentId}/file`, changed)
-    const refused = await send(second, `/${doc.documentId}/file`, changed)
-
-    expect(saved.status).toBe(200)
-    expect(refused.status).toBe(500)
+    await send(first, `/${doc.documentId}/file`, file(await changedDocx()))
     const { body } = await send(second, `/${doc.documentId}`)
-    expect(body.versions).toHaveLength(1)
+    expect(body.versions).toHaveLength(2)
+    const stale = await send(
+      second,
+      `/${doc.documentId}/edits`,
+      post({
+        baseVersionId: doc.version.versionId,
+        operations: [],
+        stages: [],
+      }),
+    )
+    expect(stale.status).toBeGreaterThanOrEqual(400)
   })
 
   it('removes a document and its versions', async () => {
     const folder = newFolder()
-    const app = createPlaygroundApp(folder)
+    const app = await appIn(folder)
     const doc = await open(app, await createBlankDocx())
     await send(app, `/${doc.documentId}`, { method: 'DELETE' })
 
-    expect(readdirSync(folder)).toEqual([])
+    expect(readdirSync(join(folder, 'documents'))).toEqual([])
     expect((await send(app, `/${doc.documentId}`)).status).toBe(404)
+  })
+})
+
+describe('documents from before there was a library', () => {
+  async function oldFolder() {
+    const folder = newFolder()
+    const home = join(folder, 'doc_0a1b')
+    mkdirSync(home)
+    const write = (name: string, value: unknown) =>
+      writeFileSync(join(home, name), JSON.stringify(value))
+    const contents = [await createBlankDocx(), await changedDocx()]
+    for (const [index, bytes] of contents.entries()) {
+      const number = index + 1
+      writeFileSync(join(home, `${String(number)}.docx`), bytes)
+      write(`${String(number)}.json`, {
+        versionId: `ver_${String(number)}`,
+        parentVersionId: index === 0 ? null : `ver_${String(index)}`,
+        contentHash: createHash('sha256').update(bytes).digest('hex'),
+        authorId: 'local-user',
+        authorName: 'Local user',
+        createdAt: '2026-01-02T03:04:05.000Z',
+        reason: null,
+      })
+    }
+    write('document.json', { title: 'Lease', downloadName: 'Lease.docx' })
+    return { folder, home, contents }
+  }
+
+  it('are copied to it once, and left where they were', async () => {
+    const { folder, home, contents } = await oldFolder()
+    const before = readdirSync(home)
+    const library = await openLibrary(createFolderFiles(newFolder()))
+    expect(await bringOverOldDocuments(folder, library)).toBe(1)
+    const app = await createPlaygroundApp(library)
+    const { body } = await send(app, '/doc_0a1b')
+    expect(body).toMatchObject({ title: 'Lease' })
+    expect(body.versions).toHaveLength(2)
+    expect((await library.store.loadVersion('doc_0a1b')).bytes).toEqual(
+      new Uint8Array(contents[1]!),
+    )
+    expect(readdirSync(home)).toEqual(before)
+
+    await send(app, '/doc_0a1b', { method: 'DELETE' })
+    expect(await bringOverOldDocuments(folder, library)).toBe(0)
+    expect((await send(app, '/doc_0a1b')).status).toBe(404)
+  })
+
+  it('are tried again if they could not be copied', async () => {
+    const { folder, home, contents } = await oldFolder()
+    const library = await openLibrary(createFolderFiles(newFolder()))
+    writeFileSync(join(home, '1.docx'), 'damaged')
+    const warn = console.warn
+    console.warn = () => undefined
+    expect(await bringOverOldDocuments(folder, library)).toBe(0)
+    console.warn = warn
+    writeFileSync(join(home, '1.docx'), contents[0]!)
+    expect(await bringOverOldDocuments(folder, library)).toBe(1)
+    expect(await bringOverOldDocuments(join(folder, 'none'), library)).toBe(0)
   })
 })
 
 describe('opening a file again', () => {
   it('adds a version only if the file was changed', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const bytes = await createBlankDocx()
     const doc = await open(app, bytes)
     const same = await send(app, `/${doc.documentId}/file`, file(bytes))
@@ -153,7 +241,7 @@ describe('opening a file again', () => {
   })
 
   it('names a document after the file it is saved as', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const { body: doc } = await send(app, '/blank', post({}))
     const renamed = await send(
       app,
@@ -173,20 +261,20 @@ describe('opening a file again', () => {
       'The term is two years from signature.',
     ]
     const main = await open(
-      createPlaygroundApp(folder),
+      await appIn(folder),
       await createSyntheticDocx(terms),
     )
     const author = { id: 'dana', name: 'Dana' }
     const start = async (app: PlaygroundApp) =>
       (await send(app, `/${main.documentId}/drafts`, post({ author })))
         .body as Payload
-    const draft = await start(createPlaygroundApp(folder))
+    const draft = await start(await appIn(folder))
     expect(draft.title).toBe('Lease (Dana’s draft)')
-    expect((await start(createPlaygroundApp(folder))).title).toBe(
+    expect((await start(await appIn(folder))).title).toBe(
       'Lease (Dana’s draft 2)',
     )
 
-    const app = createPlaygroundApp(folder)
+    const app = await appIn(folder)
     const change = async (id: string, from: string, to: string) => {
       const bytes = await createSyntheticDocx(
         terms.map((line) => line.replace(from, to)),
@@ -238,7 +326,7 @@ describe('opening a file again', () => {
     ])
     expect((await save({})).status).toBe(409)
 
-    const again = createPlaygroundApp(folder)
+    const again = await appIn(folder)
     const listed = (await send(again, `/${main.documentId}/history`)).body
     expect(listed.drafts[0]).toMatchObject({
       combinedInto: 3,

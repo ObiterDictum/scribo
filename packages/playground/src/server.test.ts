@@ -178,7 +178,7 @@ function editBody(baseVersionId: string, runId: string, text: string) {
 
 describe('Scribo playground HTTP app', () => {
   it('serves offline-safe HTML with nosniff and reports six profiles', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const htmlResponse = await app.fetch(new Request(localUrl('/')))
     expect(htmlResponse.status).toBe(200)
     expect(htmlResponse.headers.get('content-type')).toContain('text/html')
@@ -212,7 +212,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('serves the editor stylesheet and bundles the React client on first request', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const htmlResponse = await app.fetch(new Request(localUrl('/')))
     const html = await htmlResponse.text()
     expect(html).toContain('/assets/editor.css')
@@ -237,7 +237,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('returns the parsed document model alongside the legacy summary fields', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const created = await postJson<DocumentPayload>(
       app,
       '/api/documents/from-profile',
@@ -272,7 +272,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('loads all six synthetic legal .docx profiles and downloads them matching manifest sha256', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     for (const entry of conformanceCorpusManifest) {
       const created = await postJson<DocumentPayload>(
         app,
@@ -328,7 +328,7 @@ describe('Scribo playground HTTP app', () => {
       expect(download.headers.get('x-content-type-options')).toBe('nosniff')
       const disposition = download.headers.get('content-disposition') ?? ''
       expect(disposition).toContain('attachment; filename="')
-      expect(disposition).toContain(`${entry.id}.docx`)
+      expect(disposition).toMatch(/filename="[\w.-]+\.docx"$/u)
       const bytes = new Uint8Array(await download.arrayBuffer())
       expect(bytes[0]).toBe(0x50)
       expect(bytes[1]).toBe(0x4b)
@@ -337,7 +337,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('saves insertions in stages, then what was typed after them', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const created = await postJson<DocumentPayload>(
       app,
       '/api/documents/from-profile',
@@ -376,7 +376,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('records edits as tracked changes by their author when asked to', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const created = await postJson<DocumentPayload>(
       app,
       '/api/documents/from-profile',
@@ -411,7 +411,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('applies typed edits, refuses stale writers, restores append-only history and compares versions', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const created = await postJson<DocumentPayload>(
       app,
       '/api/documents/from-profile',
@@ -533,7 +533,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('uploads valid .docx bytes via raw and multipart requests and rejects invalid bytes', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const fixtureBytes = await buildConformanceCorpusFixture(
       'comments-and-replies',
     )
@@ -601,12 +601,12 @@ describe('Scribo playground HTTP app', () => {
     ])
     for (const entry of list.body.documents) {
       expect(entry.versionCount).toBe(1)
-      expect(entry.headVersion?.versionId).toBe('ver_1')
+      expect(entry.headVersion?.parentVersionId).toBeNull()
     }
   })
 
   it('returns 400 for invalid edits and 404 for missing documents or versions', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
 
     const missingDoc = await fetchJson<ErrorPayload>(
       app,
@@ -732,7 +732,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('exposes tracked history, semantic compare, and blame with restore provenance', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const bytes = await createSyntheticDocx([
       { text: 'Alpha beta gamma.', paraId: 'AAAAAAAA' },
       { text: 'Stable paragraph.', paraId: 'BBBBBBBB' },
@@ -864,7 +864,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('refuses stale restores and invalid history requests without appending versions', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const created = await postJson<DocumentPayload>(
       app,
       '/api/documents/from-profile',
@@ -955,7 +955,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('records the acting author on versions and attributes blame to each author', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const bytes = await createSyntheticDocx([
       { text: 'Alpha beta gamma.', paraId: 'AAAAAAAA' },
       { text: 'Stable paragraph.', paraId: 'BBBBBBBB' },
@@ -1149,7 +1149,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('records milestones, refuses conflicts and invalid input, and locks the document on a final milestone', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const created = await postJson<DocumentPayload>(
       app,
       '/api/documents/from-profile',
@@ -1287,7 +1287,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('issues history receipts and verifies them before and after later saves', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const created = await postJson<DocumentPayload>(
       app,
       '/api/documents/from-profile',
@@ -1406,7 +1406,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('reviews a returned draft and saves it onto the version it came from', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const send = (
       path: string,
       bytes: Uint8Array<ArrayBuffer>,
@@ -1477,7 +1477,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('combines a returned draft with versions saved since', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const send = (
       path: string,
       bytes: Uint8Array<ArrayBuffer>,
@@ -1555,7 +1555,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('names a blank document from its first line and saves hundreds of new paragraphs at once', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const blank = await postJson<DocumentPayload>(
       app,
       '/api/documents/blank',
@@ -1592,7 +1592,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('keeps edits that can no longer be saved as a separate copy', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const created = await postJson<DocumentPayload>(
       app,
       '/api/documents/from-profile',
@@ -1626,7 +1626,7 @@ describe('Scribo playground HTTP app', () => {
   })
 
   it('serves the playground over a live ephemeral Bun HTTP server', async () => {
-    const app = createPlaygroundApp()
+    const app = await createPlaygroundApp()
     const server = Bun.serve({
       port: 0,
       hostname: '127.0.0.1',
@@ -1698,5 +1698,23 @@ describe('Scribo playground HTTP app', () => {
     } finally {
       server.stop(true)
     }
+  })
+
+  it('remembers who is using it', async () => {
+    const app = await createPlaygroundApp()
+    const person = async (init?: RequestInit) => {
+      const response = await app.fetch(
+        new Request('http://localhost/api/person', init),
+      )
+      return { status: response.status, body: await response.json() }
+    }
+    const rename = (name: unknown) =>
+      person({ method: 'POST', body: JSON.stringify({ name }) })
+    expect((await person()).body).toEqual({ person: null })
+    expect((await rename(' ')).status).toBe(400)
+    expect((await rename('x'.repeat(101))).status).toBe(400)
+    const { body } = await rename(' A. Smith ')
+    expect(body).toMatchObject({ person: { name: 'A. Smith' } })
+    expect((await person()).body).toEqual(body)
   })
 })

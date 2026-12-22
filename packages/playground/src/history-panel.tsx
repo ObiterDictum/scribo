@@ -63,14 +63,6 @@ const AUTHOR_PALETTE: readonly AuthorColorStyle[] = [
   { ink: '#3f7b7d', surface: 'rgba(63, 123, 125, 0.12)' }, // teal
 ]
 
-const FIXED_AUTHOR_INDEX: Readonly<Record<string, number>> = {
-  'Elena Vance': 0,
-  'Marcus Reid': 2,
-  'A. Smith': 3,
-  'Priya Nair': 5,
-  'Local user': 1,
-}
-
 function normaliseAuthorName(name: string | null | undefined) {
   if (!name) return null
   const trimmed = name.trim()
@@ -91,8 +83,7 @@ export type AuthorPalette = {
 }
 
 /*
- * Known personas keep fixed colours; everyone else is assigned the next
- * palette slot in first-appearance order so a document's colours stay stable.
+ * Everyone is assigned the next palette slot in first-appearance order so a document's colours stay stable.
  */
 export function createAuthorPalette(
   names: readonly (string | null | undefined)[],
@@ -104,12 +95,6 @@ export function createAuthorPalette(
   for (const raw of names) {
     const name = normaliseAuthorName(raw)
     if (!name || assigned.has(name)) continue
-    const fixed = FIXED_AUTHOR_INDEX[name]
-    if (fixed !== undefined) {
-      assigned.set(name, fixed)
-      used.add(fixed)
-      continue
-    }
     while (cursor < AUTHOR_PALETTE.length && used.has(cursor)) cursor += 1
     const index =
       cursor < AUTHOR_PALETTE.length
@@ -122,9 +107,7 @@ export function createAuthorPalette(
   function entry(name: string | null | undefined) {
     const key = normaliseAuthorName(name)
     if (!key) return null
-    const fixed = FIXED_AUTHOR_INDEX[key]
-    const index =
-      assigned.get(key) ?? fixed ?? nameHash(key) % AUTHOR_PALETTE.length
+    const index = assigned.get(key) ?? nameHash(key) % AUTHOR_PALETTE.length
     return AUTHOR_PALETTE[index] ?? AUTHOR_PALETTE[0] ?? null
   }
 
@@ -136,14 +119,6 @@ export function createAuthorPalette(
       return entry(name)?.surface ?? 'rgba(120, 115, 106, 0.12)'
     },
   }
-}
-
-export function authorColor(name: string | null | undefined) {
-  const key = normaliseAuthorName(name)
-  if (!key) return 'var(--scribo-line-strong)'
-  const fixed = FIXED_AUTHOR_INDEX[key]
-  const index = fixed ?? nameHash(key) % AUTHOR_PALETTE.length
-  return (AUTHOR_PALETTE[index] ?? AUTHOR_PALETTE[0])?.ink ?? '#4f6d8a'
 }
 
 export function versionLabel(
