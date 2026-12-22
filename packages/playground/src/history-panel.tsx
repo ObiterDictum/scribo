@@ -231,6 +231,49 @@ function paragraphKey(paragraph: ParagraphComparison, index: number) {
   return `${paragraph.storyPartName}::${paragraph.paragraphId}::${String(index)}`
 }
 
+/** Where a moved clause went, by its number or else by what it now follows. */
+function movedNote(
+  paragraph: ParagraphComparison,
+  paragraphs: readonly ParagraphComparison[],
+) {
+  const { fromNumber, toNumber } = paragraph
+  if (paragraph.renumbered) {
+    return `Moved from ${numberText(fromNumber)} to ${numberText(toNumber)}`
+  }
+  const before = paragraphs
+    .slice(0, paragraphs.indexOf(paragraph))
+    .filter(
+      ({ kind, storyPartName, toText }) =>
+        kind !== 'removed' &&
+        storyPartName === paragraph.storyPartName &&
+        toText.trim() !== '',
+    )
+    .at(-1)
+  if (!before) return 'Moved to the start'
+  const words = before.toText.trim().split(/\s+/u)
+  const start = words.slice(0, 6).join(' ')
+  return `Moved, now after “${start}${words.length > 6 ? '…' : ''}”`
+}
+
+/** A number as it reads in a sentence, without its closing full stop. */
+function numberText(number: string | undefined) {
+  return number?.replace(/\.$/u, '') ?? ''
+}
+
+function changeNote(
+  paragraph: ParagraphComparison,
+  paragraphs: readonly ParagraphComparison[],
+) {
+  if (paragraph.moved) return movedNote(paragraph, paragraphs)
+  // A typed number is part of the wording, where the change already shows.
+  const typed = paragraph.toText
+    .trimStart()
+    .startsWith(paragraph.toNumber ?? '\0')
+  return paragraph.renumbered && !typed
+    ? `Renumbered from ${numberText(paragraph.fromNumber)} to ${numberText(paragraph.toNumber)}`
+    : null
+}
+
 function compareSummarySentence(comparison: VersionComparison) {
   if (comparison.equal) return 'No differences'
   const { summary } = comparison
@@ -240,6 +283,12 @@ function compareSummarySentence(comparison: VersionComparison) {
   if (summary.removed > 0) parts.push(`${String(summary.removed)} removed`)
   if (summary.reformatted > 0)
     parts.push(`${String(summary.reformatted)} reformatted`)
+  if (summary.moved > 0) parts.push(`${String(summary.moved)} moved`)
+  // The note on a moved clause already gives its new number.
+  const renumbered = comparison.paragraphs.filter(
+    (paragraph) => paragraph.renumbered && !paragraph.moved,
+  ).length
+  if (renumbered > 0) parts.push(`${String(renumbered)} renumbered`)
   const tableChanges =
     summary.tables.added + summary.tables.removed + summary.tables.modified
   if (tableChanges > 0) {
@@ -268,7 +317,11 @@ export function SemanticCompareView({
 }) {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const changedParagraphs = comparison.paragraphs.filter(
-    (paragraph) => paragraph.kind !== 'unchanged',
+    ({ kind, moved }) => kind !== 'unchanged' || moved,
+  )
+  const onlyRenumbered = comparison.paragraphs.filter(
+    ({ kind, moved, renumbered }) =>
+      kind === 'unchanged' && !moved && renumbered,
   )
   const changedTables = comparison.tables.filter(
     (table) => table.kind !== 'unchanged',
@@ -294,21 +347,42 @@ export function SemanticCompareView({
       ) : null}
       {changedParagraphs.length > 0 ? (
         <ul className="pg-diff-paragraphs">
-          {changedParagraphs.map((paragraph, index) => (
-            <li
-              key={paragraphKey(paragraph, index)}
-              className={`pg-diff-paragraph is-${paragraph.kind}`}
-              title={paragraph.storyPartName}
-            >
-              <Redline deltas={paragraph.deltas} />
-              {paragraph.formatChanged &&
-              paragraph.kind === 'reformatted' &&
-              paragraph.deltas.length > 0 ? (
-                <span className="pg-diff-note">Formatting changed</span>
-              ) : null}
-            </li>
-          ))}
+          {changedParagraphs.map((paragraph, index) => {
+            const note = changeNote(paragraph, comparison.paragraphs)
+            return (
+              <li
+                key={paragraphKey(paragraph, index)}
+                className={`pg-diff-paragraph is-${paragraph.kind}`}
+                title={paragraph.storyPartName}
+              >
+                <Redline deltas={paragraph.deltas} />
+                {note ? <span className="pg-diff-note">{note}</span> : null}
+                {paragraph.formatChanged &&
+                paragraph.kind === 'reformatted' &&
+                paragraph.deltas.length > 0 ? (
+                  <span className="pg-diff-note">Formatting changed</span>
+                ) : null}
+              </li>
+            )
+          })}
         </ul>
+      ) : null}
+      {onlyRenumbered.length > 0 ? (
+        <div className="pg-section">
+          <h4 className="pg-subhead">Renumbered</h4>
+          <ul className="pg-plain-list">
+            {onlyRenumbered.map((paragraph, index) => (
+              <li
+                key={paragraphKey(paragraph, index)}
+                className="pg-renumbered"
+                title={paragraph.toText}
+              >
+                {numberText(paragraph.fromNumber)} →{' '}
+                {numberText(paragraph.toNumber)} · {paragraph.toText}
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
       {changedTables.length > 0 ? (
         <div className="pg-section">
