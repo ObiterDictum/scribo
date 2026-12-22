@@ -64,19 +64,34 @@ export function stripInsertedMark(properties: string) {
   )}${properties.slice(mark.start + mark.xml.length)}`
 }
 
-/** What a paragraph looks like, without its mark, section or history. */
-export function paragraphLook(properties: string, prefix: string) {
-  if (properties === '' || /^<[^>]*\/\s*>$/u.test(properties)) return ''
+function lookRange(properties: string, prefix: string) {
   const kept = [
     child(properties, prefix, 'rPr'),
     child(properties, prefix, 'sectPr'),
   ].flatMap((item) => (item ? [item.start] : []))
-  return properties
-    .slice(
-      properties.indexOf('>') + 1,
-      Math.min(activeEnd(properties, prefix), ...kept),
-    )
-    .trim()
+  return {
+    start: properties.indexOf('>') + 1,
+    end: Math.min(activeEnd(properties, prefix), ...kept),
+  }
+}
+
+/** What a paragraph looks like, without its mark, section or history. */
+export function paragraphLook(properties: string, prefix: string) {
+  if (properties === '' || /^<[^>]*\/\s*>$/u.test(properties)) return ''
+  const { start, end } = lookRange(properties, prefix)
+  return properties.slice(start, end).trim()
+}
+
+/** Gives a paragraph another look. Its mark, section and history stay. */
+export function withParagraphLook(
+  properties: string,
+  prefix: string,
+  look: string,
+) {
+  if (/^<[^>]*\/\s*>$/u.test(properties))
+    return expandSelfClosingProperties(properties, prefix, 'pPr', look)
+  const { start, end } = lookRange(properties, prefix)
+  return `${properties.slice(0, start)}${look}${properties.slice(end)}`
 }
 
 /** Puts a change to the mark in a paragraph whose properties are `source`. */

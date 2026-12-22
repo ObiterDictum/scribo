@@ -298,6 +298,130 @@ describe('join_paragraph and split_paragraph', () => {
   })
 })
 
+// Each expected look is what Word 16 gives for the same join.
+describe('the look of paragraphs joined with changes tracked', () => {
+  const right = '<w:jc w:val="right"/>'
+  const center = '<w:jc w:val="center"/>'
+  const heading = '<w:pStyle w:val="Heading1"/>'
+  const looks = ({ xml }: { xml: string }) =>
+    [...xml.matchAll(/<w:p[ >].*?<\/w:p>/gsu)].map(([paragraph]) => [
+      [...paragraph.matchAll(/<w:t[ >][^<]*/gu)]
+        .map(([text]) => text.slice(text.indexOf('>') + 1))
+        .join(''),
+      /<w:(?:jc|pStyle) w:val="(\w+)"/u.exec(paragraph)?.[1] ?? '',
+    ])
+  /** Joins the paragraphs at these places onto the ones before them. */
+  const join = async (body: string, ...at: number[]) => {
+    let next = await open(body)
+    for (const index of at) {
+      const paragraphId = main(next)[index]?.id ?? ''
+      applyDocumentEdits(
+        next,
+        [{ type: 'join_paragraph', paragraphId }],
+        tracked,
+      )
+      next = (await saved(next)).document
+    }
+    return next
+  }
+  const three = p(run('One '), right) + p(run('Two'), center) + p(run('Three'))
+
+  it.each([
+    [
+      'the first',
+      three,
+      [1],
+      [
+        ['One Two', 'right'],
+        ['Three', ''],
+      ],
+    ],
+    [
+      'the second, when the first is empty',
+      p('', right) + p(run('Two'), center) + p(run('Three')),
+      [1],
+      [
+        ['Two', 'center'],
+        ['Three', ''],
+      ],
+    ],
+    [
+      'the first, when the second is empty',
+      p(run('One '), right) + p('', center) + p(run('Three')),
+      [1],
+      [
+        ['One ', 'right'],
+        ['Three', ''],
+      ],
+    ],
+    [
+      'a heading',
+      p(run('One '), heading) + p(run('Two')),
+      [1],
+      [['One Two', 'Heading1']],
+    ],
+    [
+      'plain text before a heading',
+      p(run('One ')) + p(run('Two'), heading),
+      [1],
+      [['One Two', '']],
+    ],
+    ['the first of several', three, [1, 2], [['One TwoThree', 'right']]],
+    [
+      'the first, past a deleted paragraph',
+      p(run('One '), right) +
+        p(
+          `<w:del w:id="8" ${by}>${run('Two').replaceAll('w:t>', 'w:delText>')}</w:del>`,
+          center,
+          `<w:del w:id="9" ${by}/>`,
+        ) +
+        p(run('Three')),
+      [1],
+      [['One Three', 'right']],
+    ],
+  ] as [string, string, number[], string[][]][])(
+    'is that of %s',
+    async (_, body, at, accepted) => {
+      const before = await open(body)
+      const original = looks(
+        before.model.changes.length > 0
+          ? await decide(before, 'reject')
+          : await saved(before),
+      )
+      expect(looks(await decide(await join(body, ...at), 'accept'))).toEqual(
+        accepted,
+      )
+      const rejected = await decide(await join(body, ...at), 'reject')
+      expect(looks(rejected)).toEqual(original)
+      expect(rejected.xml).not.toContain('Change')
+    },
+  )
+
+  it('goes back to the look before an earlier change', async () => {
+    const changed = `<w:jc w:val="both"/><w:pPrChange w:id="5" ${by}><w:pPr>${center}</w:pPr></w:pPrChange>`
+    const document = await join(
+      p(run('One '), right) + p(run('Two'), changed),
+      1,
+    )
+    const { xml } = await saved(document)
+    expect(xml.match(/<w:pPrChange /gu)).toHaveLength(1)
+    expect(looks(await decide(document, 'reject'))).toEqual([
+      ['One ', 'right'],
+      ['Two', 'center'],
+    ])
+  })
+
+  it('leaves a paragraph that ends a section as it was', async () => {
+    const { xml } = await saved(
+      await join(
+        p(run('One '), right) + p(run('Two'), `${center}<w:sectPr/>`),
+        1,
+      ),
+    )
+    expect(xml).not.toContain('pPrChange')
+  })
+})
+
 const del = (id: number, inner = '') =>
   inner
     ? `<w:del w:id="${id}" ${by}>${inner}</w:del>`

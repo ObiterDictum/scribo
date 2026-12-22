@@ -36,14 +36,17 @@ import { granularRunEdit } from './tracked-edit-granular'
 import {
   paragraphLook,
   paragraphMarkReplacement,
+  withParagraphLook,
   withParagraphMark,
 } from './paragraph-mark'
+import { paragraphsJoinedTo } from './paragraph-join-look'
 import { canGoWhole, followingParagraph } from './paragraph-mark-joins'
 import {
   setTrackedProperties,
   setTrackedStyleProperties,
 } from './tracked-edit-properties'
 import {
+  appendPropertyChange,
   foldRprIntoRun,
   renameTextElements,
   replaceRunText,
@@ -221,6 +224,36 @@ export function createTrackedEditWriter(
         prefix,
         `<${prefix}:del ${attributes(prefix, 'del')}/>`,
       )
+      // As in Word, what is joined on takes the look of the words before it.
+      const joined = paragraphsJoinedTo(document, anchor)
+      for (const paragraph of joined?.paragraphs ?? []) {
+        const range = paragraph.paragraphPropertiesRange
+        const at = paragraph.paragraphRange.startTagEnd
+        const properties = range
+          ? overlay.source.slice(range.start, range.end)
+          : `<${prefix}:pPr/>`
+        const look = paragraphLook(properties, prefix)
+        if (!joined || look === joined.look) continue
+        const changed = withParagraphLook(properties, prefix, joined.look)
+        setOverlayReplacement(
+          overlay,
+          `${paragraph.wire.id}:tracked-properties`,
+          {
+            start: range?.start ?? at,
+            end: range?.end ?? at,
+            // A record of an earlier look is the one to go back to.
+            value: changed.includes(`<${prefix}:pPrChange`)
+              ? changed
+              : appendPropertyChange(
+                  changed,
+                  prefix,
+                  'pPr',
+                  attributes(prefix, 'pPrChange'),
+                  `<${prefix}:pPr>${look}</${prefix}:pPr>`,
+                ),
+          },
+        )
+      }
       part.dirty = true
     },
 
