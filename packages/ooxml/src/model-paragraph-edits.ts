@@ -13,6 +13,7 @@ import {
 } from './document-lineage'
 import { requireEditablePart } from './model-edit-overlay'
 import type { ParagraphFormat } from './model-property-edits'
+import { withParagraphMark } from './paragraph-mark'
 import { resolveParagraphNumbering } from './numbering-edits'
 import { escapeXmlAttribute, setOverlayReplacement } from './parts/overlay'
 import { wordRunInnerTextXml } from './text-run-edit'
@@ -29,6 +30,8 @@ export function insertParagraphAfter(
     wrapRun?: (run: string) => string
     paragraphFormat?: ParagraphFormat
     position?: 'after' | 'before'
+    /** Records that the paragraph's mark was added. */
+    mark?: string
   } = { prefix: 'w' },
   lineage?: {
     recorder: LineageRecorder
@@ -53,11 +56,15 @@ export function insertParagraphAfter(
   const index = story.paragraphs.indexOf(anchor.wire)
   const at = xml.position === 'before' ? index + offset : index + 1 + offset
   story.paragraphs.splice(at, 0, paragraph)
-  const properties = insertParagraphPropertiesXml(
+  const look = insertParagraphPropertiesXml(
     xml.prefix,
     styleId,
     resolvedInsertFormat(document, xml.paragraphFormat),
   )
+  const properties =
+    xml.mark === undefined
+      ? look
+      : withParagraphMark(look || `<${xml.prefix}:pPr/>`, xml.prefix, xml.mark)
   const runFragment = runs
     .map((run) => {
       const propertiesXml = insertRunPropertiesXml(xml.prefix, run)

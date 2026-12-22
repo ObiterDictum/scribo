@@ -29,6 +29,7 @@ import {
   pageBreakInsertion,
   pageNumberInsertion,
   paragraphPlainText,
+  paragraphJoin,
   paragraphSplit,
   pastedCitationInsertion,
   pictureInsertion,
@@ -74,6 +75,7 @@ type InsertContext = {
   workingCopy: EditorWorkingCopy | undefined
   readOnly: boolean
   trackChanges: boolean
+  author: string
   place: InsertionPlace | null
   /** The words selected, when they are all in one paragraph. */
   selectedText: string
@@ -115,6 +117,9 @@ const ATTEMPTS = 5
 
 const REFUSED = 'That can’t go here. Nothing was changed.'
 
+const JOIN_RECORDED =
+  'The break between these paragraphs is marked as deleted. They join when that change is accepted.'
+
 function failureMessage(error: unknown) {
   return error instanceof OoxmlError ? REFUSED : 'That didn’t work. Try again.'
 }
@@ -143,7 +148,9 @@ export function useEditorInsertions(context: InsertContext): {
   openTable: () => void
   openLink: () => void
   citations: DocumentCitationsToolbar
+  /** These can be recorded as tracked changes. */
   splitParagraph: (at: EditorCaret) => void
+  joinParagraph: (paragraphId: string) => void
   /** Reads a paste as citations, when it is one and could go here. */
   readPaste: (data: string) => PastedCitations | undefined
   /** Styles a paste once it is in the document as plain words. */
@@ -173,6 +180,7 @@ export function useEditorInsertions(context: InsertContext): {
       at?: InsertionPlace,
       /** For a change nobody asked for by name, which gives up quietly. */
       stillApplies?: (now: InsertContext) => boolean,
+      recordable = false,
     ) => {
       if (running.current) return false
       running.current = true
@@ -200,6 +208,9 @@ export function useEditorInsertions(context: InsertContext): {
               ...(away ? [working] : []),
               ...others.map((item) => ({ ...item, offset: item.to })),
             ],
+            recordable && start.trackChanges
+              ? { author: start.author, date: new Date().toISOString() }
+              : undefined,
           )
           const now = latest.current
           if (now.readOnly) break
@@ -568,7 +579,16 @@ export function useEditorInsertions(context: InsertContext): {
         )
       },
     },
-    splitParagraph: (at) => void run(paragraphSplit(), at),
+    splitParagraph: (at) => void run(paragraphSplit(), at, undefined, true),
+    joinParagraph: (paragraphId) =>
+      void run(
+        paragraphJoin(),
+        { paragraphId, offset: 0 },
+        undefined,
+        true,
+      ).then((joined) => {
+        if (joined && trackChanges) context.onNotice(JOIN_RECORDED)
+      }),
     readPaste,
     stylePaste: setPasted,
     onTyped,

@@ -32,6 +32,7 @@ export {
 } from './package-loader'
 export { getActiveInflateCount, mapWithConcurrency } from './inflate-pool'
 export { serialiseDocxWithCommentEdit } from './comment-edits'
+export { movedTogether, movesAsEdits } from './moves-as-edits'
 export { validateCommentAnchor } from './comment-anchors'
 export {
   isPackageImagePartName,

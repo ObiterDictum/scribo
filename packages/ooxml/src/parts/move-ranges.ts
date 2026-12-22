@@ -3,6 +3,7 @@ import {
   attributeValue,
   elementRange,
   isWord,
+  nearestWordAncestor,
   WORD_NAMESPACE,
   type XmlElement,
 } from './xml-elements'
@@ -237,7 +238,36 @@ export function resolveMoveRanges(
     }
   }
 
-  return { member }
+  /**
+   * Which move an element is part of. The mark of a moved paragraph is written
+   * before the range that covers its words, so it goes by its paragraph.
+   */
+  function groupOf(element: XmlElement) {
+    const place = isParagraphMarkMove(element)
+      ? (nearestWordAncestor(element, 'p') ?? element)
+      : element
+    const side = element.localName === 'moveFrom' ? 'from' : 'to'
+    // The last to start before the place ends; ranges of a side don't nest.
+    let low = 0
+    let high = innermostOrder.length
+    while (low < high) {
+      const middle = (low + high) >> 1
+      const container = innermostOrder[middle]
+      if (container !== undefined && container.start.start >= place.end)
+        low = middle + 1
+      else high = middle
+    }
+    let name: string | undefined
+    for (let index = low; index < innermostOrder.length; index += 1) {
+      const container = innermostOrder[index]
+      if (container?.side !== side) continue
+      if (container.end.end > place.start) name = container.name
+      break
+    }
+    return name === undefined ? undefined : `${partName}:${name}`
+  }
+
+  return { member, groupOf }
 }
 
 function pairRangeMarkers(elements: readonly XmlElement[]) {

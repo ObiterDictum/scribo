@@ -1,5 +1,8 @@
 import { childrenByParent, isWord, type XmlElement } from './xml-elements'
-import { isTrackedChange } from './tracked-change-nodes'
+import {
+  isParagraphMarkInsertion,
+  isTrackedChange,
+} from './tracked-change-nodes'
 
 const NO_ELEMENTS: readonly XmlElement[] = []
 
@@ -61,7 +64,8 @@ export class PartIndex {
     }
     for (let index = elements.length - 1; index >= 0; index -= 1) {
       const element = elements[index]
-      if (isTrackedChange(element)) {
+      // An added mark leaves the paragraph itself free to be edited.
+      if (isTrackedChange(element) && !isParagraphMarkInsertion(element)) {
         this.trackedSubtree.add(element)
         continue
       }

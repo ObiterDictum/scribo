@@ -2,6 +2,7 @@ import type { CommentEdit, DocumentComment } from '@scribo/contracts'
 
 import { appendCommentsExtended } from './comments-package'
 import {
+  commentBodyXml,
   commentParaIds,
   highestForeignCommentId,
   paraIdAllocator,
@@ -241,6 +242,45 @@ function reply(
   ])
 }
 
+/** The new words take the place of the old, in the paragraph Word knows. */
+function reword(
+  document: OoxmlDocument,
+  edit: Extract<CommentEdit, { comment: 'edit' }>,
+) {
+  const { ooxmlId, bodyTruncated } = commentNumbered(document, edit.commentId)
+  const comments = commentsPart(document)
+  const paragraphs = commentParagraphs(
+    comments,
+    commentElement(comments, ooxmlId),
+  )
+  const first = paragraphs[0]
+  const last = paragraphs.at(-1)
+  if (!first || !last || bodyTruncated) throw commentExportError()
+  const { source } = comments.overlay
+  const listed = new Set(
+    extendedEntries(document).flatMap((entry) => entryParaId(entry) ?? []),
+  )
+  const kept =
+    paragraphs.find((item) => listed.has(paraIdOf(item) ?? '')) ?? last
+  const properties = comments.elements.find(
+    (item) => isWord(item, 'pPr') && item.parent === kept,
+  )
+  // Word shows the number of the comment here.
+  const number = comments.elements.find(
+    (item) =>
+      isWord(item, 'annotationRef') &&
+      paragraphs.some((paragraph) => item.parent?.parent === paragraph),
+  )?.parent
+  const written = (element: XmlElement | undefined) =>
+    element ? source.slice(element.start, element.end) : ''
+  replace(
+    comments,
+    first.start,
+    last.end,
+    `${source.slice(kept.start, kept.startTagEnd).replace(/\s*\/\s*>$/u, '>')}${written(properties)}${written(number)}<w:r>${commentBodyXml(edit.body)}</w:r></w:p>`,
+  )
+}
+
 function resolve(
   document: OoxmlDocument,
   edit: Extract<CommentEdit, { comment: 'resolve' }>,
@@ -382,6 +422,7 @@ export async function serialiseDocxWithCommentEdit(
     return serialiseDocxWithComments(document, [newComment(edit)])
   const edited = cloneDocument(document)
   if (edit.comment === 'reply') reply(edited, edit)
+  else if (edit.comment === 'edit') reword(edited, edit)
   else if (edit.comment === 'resolve') resolve(edited, edit)
   else remove(edited, edit.commentId)
   return serialiseDocx(edited)

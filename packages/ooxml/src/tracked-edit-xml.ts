@@ -1,9 +1,4 @@
-import {
-  OoxmlError,
-  type ParagraphAnchor,
-  type TextRunAnchor,
-  type XmlElementRange,
-} from './model'
+import { OoxmlError, type TextRunAnchor, type XmlElementRange } from './model'
 import { expandSelfClosingProperties } from './model-properties'
 import {
   applyFragmentReplacements,
@@ -285,56 +280,4 @@ export function mergeTrackedProperties(
   return patched.endsWith(closing)
     ? `${patched.slice(0, patched.length - closing.length)}${tail}`
     : `${patched}${tail}`
-}
-
-export function paragraphMarkDeletionReplacement(
-  source: string,
-  anchor: ParagraphAnchor,
-  prefix: string,
-  changeAttributes: string,
-) {
-  const del = `<${prefix}:del ${changeAttributes}/>`
-  const mark = `<${prefix}:rPr>${del}</${prefix}:rPr>`
-  const properties = anchor.paragraphPropertiesRange
-  if (!properties) {
-    return {
-      start: anchor.paragraphRange.startTagEnd,
-      end: anchor.paragraphRange.startTagEnd,
-      value: `<${prefix}:pPr>${mark}</${prefix}:pPr>`,
-    }
-  }
-  return {
-    start: properties.start,
-    end: properties.end,
-    value: insertParagraphMarkDeletion(
-      source.slice(properties.start, properties.end),
-      prefix,
-      del,
-      mark,
-    ),
-  }
-}
-
-function insertParagraphMarkDeletion(
-  fragment: string,
-  prefix: string,
-  del: string,
-  mark: string,
-) {
-  const closeRunProperties = `</${prefix}:rPr>`
-  const closeIndex = fragment.lastIndexOf(closeRunProperties)
-  if (closeIndex !== -1) {
-    return fragment.slice(0, closeIndex) + del + fragment.slice(closeIndex)
-  }
-  const selfClosingRun = new RegExp(`<${prefix}:rPr([^>]*?)/\\s*>`, 'u')
-  if (selfClosingRun.test(fragment)) {
-    return fragment.replace(
-      selfClosingRun,
-      `<${prefix}:rPr$1>${del}</${prefix}:rPr>`,
-    )
-  }
-  if (/\/\s*>$/u.test(fragment)) {
-    return expandSelfClosingProperties(fragment, prefix, 'pPr', mark)
-  }
-  return fragment.replace(/(<\/[^>]+>)$/u, `${mark}$1`)
 }

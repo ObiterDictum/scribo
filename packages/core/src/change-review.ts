@@ -4,7 +4,7 @@ import {
   type DocumentChangeWire,
   type DocumentModelWire,
 } from '@scribo/contracts'
-import { OoxmlError } from '@scribo/ooxml'
+import { movedTogether, OoxmlError } from '@scribo/ooxml'
 
 import {
   keptParagraph,
@@ -40,6 +40,10 @@ function sideOf(change: DocumentChangeWire): Side {
   if (change.kind === 'delete') return 'deleted'
   return undefined
 }
+
+/** An added paragraph mark, rather than words. */
+const isAddedMark = (change: DocumentChangeWire) =>
+  change.kind === 'insert' && !change.inlinePosition
 
 /** Whether two changes sit together, with no unchanged words between them. */
 function together(left: DocumentChangeWire, right: DocumentChangeWire) {
@@ -82,32 +86,52 @@ function reviewItem(
       .join('')
   const added = words('added')
   const deleted = words('deleted')
+  const moved = first.kind === 'move'
+  const sides = new Set(
+    changes.map((change) =>
+      change.kind === 'move' ? change.direction : undefined,
+    ),
+  )
   const kind =
-    first.kind === 'move'
+    moved && sides.size > 1
       ? 'moved'
-      : first.kind === 'property'
-        ? 'formatted'
-        : added && deleted
-          ? 'replaced'
-          : changes.some((change) => change.kind === 'insert')
-            ? 'added'
-            : 'deleted'
+      : moved
+        ? // The file has lost the other side, so this is all there is.
+          sides.has('from')
+          ? 'deleted'
+          : 'added'
+        : first.kind === 'property'
+          ? 'formatted'
+          : added && deleted
+            ? 'replaced'
+            : changes.some((change) => change.kind === 'insert')
+              ? 'added'
+              : 'deleted'
   return [
     {
       id: first.id,
       changeIds: changes.map((change) => change.id),
       kind,
-      text:
-        first.kind === 'move'
-          ? first.text
-          : first.kind === 'property'
-            ? formattedWords(first, model)
-            : added || deleted,
+      text: moved
+        ? changes
+            .filter(
+              (change) =>
+                change.kind === 'move' &&
+                change.text !== '' &&
+                change.direction === (sides.has('to') ? 'to' : 'from'),
+            )
+            .map((change) => change.text)
+            .join(' ')
+        : first.kind === 'property'
+          ? formattedWords(first, model)
+          : added || deleted,
       ...(kind === 'replaced' ? { replaced: deleted } : {}),
       ...(first.author ? { author: first.author } : {}),
       ...(first.date ? { date: first.date } : {}),
       ...(first.paragraphId ? { paragraphId: first.paragraphId } : {}),
-      undecidable: changes.some((change) => change.undecidable !== undefined),
+      undecidable: changes.some(
+        (change) => change.undecidable === 'missing-property-snapshot',
+      ),
     },
   ]
 }
@@ -115,17 +139,50 @@ function reviewItem(
 /** The tracked changes to decide on, in the order they are in the document. */
 export function reviewItems(model: DocumentModelWire): ReviewItem[] {
   const groups: DocumentChangeWire[][] = []
-  const pairs = new Map<string, DocumentChangeWire[]>()
+  const moves = new Map<string, DocumentChangeWire[]>()
+  const paragraphs = new Map(
+    model.stories
+      .flatMap((story) => story.paragraphs)
+      .map((paragraph, index) => [paragraph.id, { paragraph, index }]),
+  )
+  const place = (change: DocumentChangeWire) =>
+    paragraphs.get(change.paragraphId ?? '')
+  /** Enter at the end of a paragraph, and what was then typed after it. */
+  const startedBy = (group: DocumentChangeWire[], next: DocumentChangeWire) => {
+    const [mark, last] = [group[0], group.at(-1)]
+    const from = mark && place(mark)
+    return (
+      !!mark &&
+      !!last &&
+      !!from &&
+      isAddedMark(mark) &&
+      from.paragraph.runs.length > 0 &&
+      (last === mark || last.kind === 'property') &&
+      (next.kind === 'insert' ||
+        (next.elementName === 'pPrChange' && last === mark)) &&
+      !(next.kind === 'insert' && !next.inlinePosition) &&
+      next.author === mark.author &&
+      next.date === mark.date &&
+      place(next)?.index === from.index + 1 &&
+      place(next)?.paragraph.runs.length === 0
+    )
+  }
   for (const change of model.changes) {
-    const pair = change.pairId === undefined ? undefined : pairs.get(change.id)
+    const key = change.moveId ?? change.pairId
+    const move = moves.get(change.moveId ?? change.id)
     const previous = groups.at(-1)
     const last = previous?.at(-1)
-    if (pair) pair.push(change)
-    else if (previous && last && together(last, change)) previous.push(change)
+    if (move) move.push(change)
+    else if (
+      previous &&
+      last &&
+      (together(last, change) || startedBy(previous, change))
+    )
+      previous.push(change)
     else {
       const group = [change]
       groups.push(group)
-      if (change.pairId !== undefined) pairs.set(change.pairId, group)
+      if (key !== undefined) moves.set(key, group)
     }
   }
   return groups.flatMap((group) => reviewItem(group, model))
@@ -184,10 +241,25 @@ export async function stageDecision(
   let model = before
   const found = sameChanges(draft.model, before, changeIds)
   if (!found) throw new OoxmlError('invalid-tracked-change-decision')
-  // Later changes first, so that each part leaves the numbers before it alone.
-  for (let end = found.length; end > 0; end -= TRACKED_DECISION_MAX_IDS) {
-    const part = found.slice(Math.max(0, end - TRACKED_DECISION_MAX_IDS), end)
-    model = await stage(model, { decision, changeIds: part })
+  // Later changes first, so that each part leaves the ones before it alone.
+  for (let left = found; left.length > 0;) {
+    const part = left.slice(-TRACKED_DECISION_MAX_IDS)
+    const decided = new Set(part)
+    const { changes } = model
+    const parts = changes.filter(({ id }) => decided.has(id))
+    // The rest of a move is decided with the part of it that is here.
+    const rest = left.slice(0, -TRACKED_DECISION_MAX_IDS).filter((id) => {
+      const change = changes.find((item) => item.id === id)
+      return (
+        change?.kind !== 'move' ||
+        !parts.some((other) => movedTogether(change, other))
+      )
+    })
+    const next = await stage(model, { decision, changeIds: part })
+    const later = sameChanges(model, next, rest)
+    if (!later) throw new OoxmlError('invalid-tracked-change-decision')
+    model = next
+    left = later
   }
   if (!tracked) model = await stageCitations(model, stage)
   if (!caret) return { model, caret: undefined }

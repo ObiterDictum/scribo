@@ -35,6 +35,10 @@ export type TrackedChangeNode = {
   paragraphMarkRange?: XmlElementRange
   /** The paragraph a deleted mark ends, when its content must be kept. */
   joinParagraphRange?: XmlElementRange
+  /** The paragraph an added mark ends. */
+  insertedMarkRange?: XmlElementRange
+  /** The look a change to a paragraph's properties replaced, in place. */
+  lookRange?: { start: number; end: number }
   /** Moved by a paragraph join, so its range is stale until a new parse. */
   relocated?: boolean
   absorbed?: boolean

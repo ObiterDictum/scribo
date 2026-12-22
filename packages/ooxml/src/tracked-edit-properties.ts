@@ -1,5 +1,6 @@
 import type { OoxmlDocument, XmlElementRange } from './model'
 import { requireEditablePart } from './model-edit-overlay'
+import { paragraphLook } from './paragraph-mark'
 import { setOverlayReplacement } from './parts/overlay'
 import {
   appendPropertyChange,
@@ -25,12 +26,18 @@ export function setTrackedProperties(
   },
 ) {
   const part = requireEditablePart(document, input.partName)
-  const previous = input.propertiesRange
+  const stored = input.propertiesRange
     ? part.overlay.source.slice(
         input.propertiesRange.start,
         input.propertiesRange.end,
       )
     : `<${input.prefix}:${input.propertiesName}/>`
+
+  // A record of a paragraph's look leaves out its mark and its section.
+  const previous =
+    input.propertiesName === 'pPr'
+      ? `<${input.prefix}:pPr>${paragraphLook(stored, input.prefix)}</${input.prefix}:pPr>`
+      : stored
 
   const trackedText = part.overlay.replacements.get(`${input.id}:tracked-text`)
   if (trackedText) {
@@ -93,7 +100,7 @@ export function setTrackedProperties(
   }
 
   const current = appendPropertyChange(
-    input.patch(previous),
+    input.patch(stored),
     input.prefix,
     input.propertiesName,
     input.attributes(),

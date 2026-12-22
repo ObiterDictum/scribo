@@ -3,12 +3,12 @@ import type {
   DocumentEditOperation,
   DocumentModelWire,
 } from '@scribo/contracts'
-import { createSyntheticDocx } from '@scribo/ooxml'
+import { createSyntheticDocx, parseDocx, serialiseDocx } from '@scribo/ooxml'
 
 import { reviewItems, stageDecision, type ReviewItem } from './change-review'
 import { emptyFormatDrafts } from './document-format-types'
 import { documentStory } from './document-model-text'
-import { emptyEditorState } from './document-word-edits'
+import { emptyEditorState, holdsTrackedChanges } from './document-word-edits'
 import {
   applyEditBatch,
   editWorkingCopy,
@@ -126,6 +126,57 @@ describe('the changes to review', () => {
 })
 
 describe('deciding on a change', () => {
+  it('takes back a paragraph typed at the end as one change', async () => {
+    const { copy } = await edited((paragraphs) => [
+      {
+        type: 'insert_paragraph_after',
+        paragraphId: paragraphs[2]?.id ?? '',
+        text: 'Fourth.',
+        alignment: 'center',
+      },
+    ])
+    expect(summary(copy.model)).toEqual([['added', 'Fourth.', undefined]])
+    // The paragraph before it can still be edited as a whole.
+    const third = documentStory(copy.model)?.paragraphs[2]?.id ?? ''
+    expect(holdsTrackedChanges(copy.model, third)).toBe(false)
+    const rejected = await decide(copy, 'reject')
+    expect(texts(rejected)?.[2]).toBe('Third.')
+    expect(documentStory(rejected)?.paragraphs[2]?.id).toBe(third)
+    expect(texts(rejected)).toHaveLength(3)
+    expect(reviewItems(rejected)).toEqual([])
+    expect(texts(await decide(copy, 'accept'))?.at(-1)).toBe('Fourth.')
+  })
+
+  it('shows a moved paragraph once and decides all of it', async () => {
+    const by = 'w:author="Ann" w:date="2026-01-01T00:00:00Z"'
+    const side = (name: 'From' | 'To', id: number) =>
+      `<w:p><w:pPr><w:rPr><w:move${name} w:id="${id}" ${by}/></w:rPr></w:pPr><w:move${name}RangeStart w:id="${id + 1}" w:name="m" ${by}/><w:move${name} w:id="${id + 2}" ${by}><w:r><w:t>Second.</w:t></w:r></w:move${name}></w:p><w:move${name}RangeEnd w:id="${id + 1}"/>`
+    const kept = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`
+    const document = await parseDocx(await createSyntheticDocx([{ text: '' }]))
+    const part = document.sourceParts.get('word/document.xml')
+    if (!part) throw new Error('No document part.')
+    part.overlay = {
+      source: `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${kept('First.')}${side('From', 1)}${kept('Third.')}${side('To', 11)}${kept('Fourth.')}</w:body></w:document>`,
+      replacements: new Map(),
+    }
+    part.dirty = true
+    const copy = await openWorkingCopy(await serialiseDocx(document))
+    expect(summary(copy.model)).toEqual([['moved', 'Second.', undefined]])
+    expect(reviewItems(copy.model)[0]?.undecidable).toBe(false)
+    expect(texts(await decide(copy, 'accept'))).toEqual([
+      'First.',
+      'Third.',
+      'Second.',
+      'Fourth.',
+    ])
+    expect(texts(await decide(copy, 'reject'))).toEqual([
+      'First.',
+      'Second.',
+      'Third.',
+      'Fourth.',
+    ])
+  })
+
   it('leaves no empty paragraph behind', async () => {
     const added = await edited(([first]) => [
       {

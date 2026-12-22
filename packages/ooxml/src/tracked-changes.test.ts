@@ -152,6 +152,7 @@ describe('typed tracked changes', () => {
       ['del', '16'],
       ['ins', '17'],
       ['ins', '18'],
+      ['ins', '19'],
     ])
     expect(generated.every(({ date }) => date === changeContext.date)).toBe(
       true,

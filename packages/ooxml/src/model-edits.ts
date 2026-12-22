@@ -111,5 +111,14 @@ export function applyDocumentEdits(
         dropTrackedChanges(lineage, trackedWriter.takeConsumedChanges())
       }
     }
+    trackedWriter.finishInsertions((operationIndex) => {
+      const created = trackedWriter.takeChanges()
+      if (!lineage || created.length === 0) return
+      recordTrackedChanges(lineage, created, {
+        operationIndex,
+        fromParagraphId: null,
+        fromRunId: null,
+      })
+    })
   }
 }

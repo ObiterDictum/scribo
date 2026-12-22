@@ -133,9 +133,8 @@ function nearestEnclosing(ordered: readonly ParagraphAnchor[]): number[] {
   return enclosing
 }
 
-function isParagraphMarkDeletion(element: XmlElement) {
+function isOnParagraphMark(element: XmlElement) {
   return (
-    isWord(element, 'del') &&
     !!element.parent &&
     isWord(element.parent, 'rPr') &&
     !!element.parent.parent &&
@@ -143,15 +142,33 @@ function isParagraphMarkDeletion(element: XmlElement) {
   )
 }
 
+export function isParagraphMarkInsertion(element: XmlElement) {
+  return isWord(element, 'ins') && isOnParagraphMark(element)
+}
+
 export function isParagraphMarkMove(element: XmlElement) {
   return (
     (isWord(element, 'moveFrom') || isWord(element, 'moveTo')) &&
-    !!element.parent &&
-    isWord(element.parent, 'rPr') &&
-    !!element.parent.parent &&
-    isWord(element.parent.parent, 'pPr')
+    isOnParagraphMark(element)
   )
 }
+
+/** The properties a paragraph has now, when a record of others follows them. */
+function currentLook(properties: XmlElement, children: readonly XmlElement[]) {
+  const kept = children.findIndex(
+    (child) =>
+      isWord(child, 'rPr') ||
+      isWord(child, 'sectPr') ||
+      isWord(child, 'pPrChange'),
+  )
+  const first = children[kept]
+  return first && kept + 3 >= children.length
+    ? { start: properties.startTagEnd, end: first.start }
+    : undefined
+}
+
+const movedTogether = (moveId: string | undefined) =>
+  moveId === undefined ? {} : { moveId }
 
 type ChangeWireCommon = Pick<
   DocumentChangeWire,
@@ -160,7 +177,7 @@ type ChangeWireCommon = Pick<
   Partial<
     Pick<
       DocumentChangeWire,
-      'ooxmlId' | 'author' | 'date' | 'paragraphId' | 'runId'
+      'ooxmlId' | 'author' | 'date' | 'paragraphId' | 'runId' | 'moveId'
     >
   >
 
@@ -202,9 +219,10 @@ export function trackedChange(
   const date = attributeValue(element, WORD_NAMESPACE, 'date')
   const ooxmlId = attributeValue(element, WORD_NAMESPACE, 'id')
   const paragraph = lookup.paragraphAt(element)
-  const paragraphMark = isParagraphMarkDeletion(element)
-    ? nearestWordAncestor(element, 'p')
-    : undefined
+  const paragraphMark =
+    isWord(element, 'del') && isOnParagraphMark(element)
+      ? nearestWordAncestor(element, 'p')
+      : undefined
   const run = paragraph?.runs.find(
     ({ runRange }) =>
       runRange.start <= element.start && runRange.end >= element.end,
@@ -246,6 +264,9 @@ export function trackedChange(
     storyPartName: partName,
     ...(paragraph ? { paragraphId: paragraph.wire.id } : {}),
     ...(run ? { runId: run.wire.id } : {}),
+    ...(elementName === 'moveFrom' || elementName === 'moveTo'
+      ? movedTogether(moveRanges.groupOf(element))
+      : {}),
     text: textElements
       .map((candidate) => trackedElementText(source, candidate))
       .join(''),
@@ -267,6 +288,13 @@ export function trackedChange(
         .childrenOf(element)
         .find((candidate) => isWord(candidate, expectedPropertiesName))
     : undefined
+  const lookRange =
+    elementName === 'pPrChange' && propertiesParent
+      ? currentLook(propertiesParent, lookup.childrenOf(propertiesParent))
+      : undefined
+  const insertedMark = isParagraphMarkInsertion(element)
+    ? nearestWordAncestor(element, 'p')
+    : undefined
   let moveGroup: string | undefined
   let moveMarkers: TrackedChangeNode['moveMarkers']
   if (
@@ -287,6 +315,8 @@ export function trackedChange(
     range: elementRange(element),
     ...(moveGroup !== undefined ? { moveGroup } : {}),
     ...(moveMarkers !== undefined ? { moveMarkers } : {}),
+    ...(lookRange ? { lookRange } : {}),
+    ...(insertedMark ? { insertedMarkRange: elementRange(insertedMark) } : {}),
     ...(propertiesParent
       ? { propertiesRange: elementRange(propertiesParent) }
       : {}),

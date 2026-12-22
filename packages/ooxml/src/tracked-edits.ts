@@ -23,19 +23,28 @@ import {
   resolveParagraphNumbering,
   type ParagraphNumbering,
 } from './numbering-edits'
-import { escapeXmlAttribute, setOverlayReplacement } from './parts/overlay'
+import {
+  escapeXmlAttribute,
+  setOverlayReplacement,
+  type XmlOverlay,
+} from './parts/overlay'
 import {
   recordDeletedParagraph,
   type LineageRecorder,
 } from './document-lineage'
 import { granularRunEdit } from './tracked-edit-granular'
 import {
+  paragraphLook,
+  paragraphMarkReplacement,
+  withParagraphMark,
+} from './paragraph-mark'
+import { followingParagraph } from './paragraph-mark-joins'
+import {
   setTrackedProperties,
   setTrackedStyleProperties,
 } from './tracked-edit-properties'
 import {
   foldRprIntoRun,
-  paragraphMarkDeletionReplacement,
   renameTextElements,
   replaceRunText,
   stripPropertyChange,
@@ -67,6 +76,10 @@ export function createTrackedEditWriter(
   let nextChangeId = allocateFirstChangeId(document)
   let created: TrackedChangeCreated[] = []
   let consumed: string[] = []
+  const insertedAfter = new Map<
+    ParagraphAnchor,
+    { key: string; mark: string; operationIndex?: number }[]
+  >()
   const attributes = (
     prefix: string,
     elementName: TrackedChangeCreated['elementName'],
@@ -155,7 +168,8 @@ export function createTrackedEditWriter(
     ) {
       const part = requireEditablePart(document, anchor.partName)
       const prefix = wordPrefix(part.overlay.source, anchor.paragraphRange, 'p')
-      insertParagraphAfter(
+      const mark = `<${prefix}:ins ${attributes(prefix, 'ins')}/>`
+      const { id } = insertParagraphAfter(
         document,
         story,
         anchor,
@@ -167,10 +181,83 @@ export function createTrackedEditWriter(
           wrapRun: (run) =>
             `<${prefix}:ins ${attributes(prefix, 'ins')}>${run}</${prefix}:ins>`,
           paragraphFormat,
+          mark,
           ...(position ? { position } : {}),
         },
         lineage,
       )
+      if (position === 'before') return
+      insertedAfter.set(anchor, [
+        ...(insertedAfter.get(anchor) ?? []),
+        {
+          key: `${id}:insert`,
+          mark,
+          ...(lineage ? { operationIndex: lineage.operationIndex } : {}),
+        },
+      ])
+    },
+
+    /** Records that the mark at the end of a paragraph was added. */
+    insertedMark(anchor: ParagraphAnchor) {
+      const { source } = requireEditablePart(document, anchor.partName).overlay
+      const prefix = wordPrefix(source, anchor.paragraphRange, 'p')
+      return `<${prefix}:ins ${attributes(prefix, 'ins')}/>`
+    },
+
+    /** Records that the mark at the end of a paragraph was deleted. */
+    markParagraphDeleted(anchor: ParagraphAnchor) {
+      const part = requireEditablePart(document, anchor.partName)
+      const { overlay } = part
+      const deleted = [...document.trackedChanges.values()].some(
+        ({ partName, joinParagraphRange }) =>
+          partName === anchor.partName &&
+          joinParagraphRange?.start === anchor.paragraphRange.start,
+      )
+      if (deleted) return
+      const prefix = wordPrefix(overlay.source, anchor.paragraphRange, 'p')
+      markParagraph(
+        overlay,
+        anchor,
+        prefix,
+        `<${prefix}:del ${attributes(prefix, 'del')}/>`,
+      )
+      part.dirty = true
+    },
+
+    /**
+     * Taking back a new paragraph takes out its mark, which joins it to the
+     * paragraph after. With nothing after it, what was added is really the mark
+     * before it, as when Enter is pressed at the end of a document.
+     */
+    finishInsertions(recordAt: (operationIndex: number) => void) {
+      for (const [anchor, inserted] of insertedAfter) {
+        const { overlay } = requireEditablePart(document, anchor.partName)
+        const { source } = overlay
+        const last = inserted.at(-1)
+        const written = last && overlay.replacements.get(last.key)
+        if (!last || !written || followingParagraph(source, anchor)) continue
+        const prefix = wordPrefix(source, anchor.paragraphRange, 'p')
+        const range = anchor.paragraphPropertiesRange
+        const properties = range ? source.slice(range.start, range.end) : ''
+        if (properties.includes(`<${prefix}:sectPr`)) continue
+        const before = paragraphLook(properties, prefix)
+        const own = `<${prefix}:rPr>${last.mark}</${prefix}:rPr>`
+        const added = written.value.slice(
+          written.value.indexOf(`<${prefix}:pPr`),
+          written.value.indexOf(own),
+        )
+        const change =
+          paragraphLook(`${added}</${prefix}:pPr>`, prefix) === before
+            ? ''
+            : `<${prefix}:pPrChange ${attributes(prefix, 'pPrChange')}><${prefix}:pPr>${before}</${prefix}:pPr></${prefix}:pPrChange>`
+        overlay.replacements.set(last.key, {
+          ...written,
+          value: written.value.replace(own, () => change),
+        })
+        markParagraph(overlay, anchor, prefix, last.mark)
+        if (last.operationIndex !== undefined) recordAt(last.operationIndex)
+      }
+      insertedAfter.clear()
     },
 
     deleteParagraph(
@@ -188,11 +275,11 @@ export function createTrackedEditWriter(
         setOverlayReplacement(
           part.overlay,
           `${anchor.wire.id}:tracked-delete`,
-          paragraphMarkDeletionReplacement(
+          paragraphMarkReplacement(
             source,
             anchor,
             prefix,
-            attributes(prefix, 'del'),
+            `<${prefix}:del ${attributes(prefix, 'del')}/>`,
           ),
         )
         story.paragraphs.splice(story.paragraphs.indexOf(anchor.wire), 1)
@@ -321,6 +408,38 @@ export function createTrackedEditWriter(
       return next
     },
   }
+}
+
+/** The paragraph's properties may already have been changed by another edit. */
+function markParagraph(
+  overlay: XmlOverlay,
+  anchor: ParagraphAnchor,
+  prefix: string,
+  change: string,
+) {
+  const { id } = anchor.wire
+  for (const key of [`${id}:tracked-properties`, `${id}:tracked-delete`]) {
+    const pending = overlay.replacements.get(key)
+    if (!pending) continue
+    const start = pending.value.indexOf(`<${prefix}:pPr`)
+    const end = pending.value.lastIndexOf(`</${prefix}:pPr>`)
+    if (start === -1 || end === -1) continue
+    const after = end + `</${prefix}:pPr>`.length
+    overlay.replacements.set(key, {
+      ...pending,
+      value: `${pending.value.slice(0, start)}${withParagraphMark(
+        pending.value.slice(start, after),
+        prefix,
+        change,
+      )}${pending.value.slice(after)}`,
+    })
+    return
+  }
+  setOverlayReplacement(
+    overlay,
+    `${id}:tracked-mark`,
+    paragraphMarkReplacement(overlay.source, anchor, prefix, change),
+  )
 }
 
 function isCanonicalIsoTimestamp(value: string) {

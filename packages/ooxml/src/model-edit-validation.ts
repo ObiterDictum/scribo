@@ -32,6 +32,7 @@ export type PlannedOperation =
           | 'insert_break'
           | 'insert_section_break'
           | 'split_paragraph'
+          | 'join_paragraph'
           | 'insert_table'
           | 'insert_table_row'
           | 'insert_table_column'
@@ -67,6 +68,12 @@ export function validatePlannedOperations(
   planned: readonly PlannedOperation[],
   tracking: boolean,
 ) {
+  // Joining moves everything after it, so nothing else can go with it.
+  if (
+    planned.length > 1 &&
+    planned.some(({ type }) => type === 'join_paragraph')
+  )
+    throw new OoxmlError('invalid-document-edit')
   const deletedIds = new Set<string>()
   for (const operation of planned) {
     if (operation.type !== 'delete_paragraph') continue
@@ -203,8 +210,7 @@ export function validateTrackedOperations(
       operation.type === 'insert_table_of_authorities' ||
       operation.type === 'update_table_of_authorities' ||
       operation.type === 'mark_defined_term' ||
-      operation.type === 'insert_citation' ||
-      operation.type === 'split_paragraph'
+      operation.type === 'insert_citation'
     ) {
       throw new OoxmlError('model-node-not-editable')
     }

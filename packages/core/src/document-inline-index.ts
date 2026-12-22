@@ -66,12 +66,22 @@ export function storedParagraphChanges(
   )
 }
 
+/**
+ * Whether tracked changes stop a paragraph being edited as a whole. A record
+ * that the paragraph itself is new does not.
+ */
+export function heldByChanges(
+  model: DocumentModelWire,
+  paragraph: DocumentParagraphWire,
+) {
+  return storedParagraphChanges(model, paragraph).some(
+    (change) => change.kind !== 'insert' || change.inlinePosition !== null,
+  )
+}
+
 export function revisionOnlyParagraph(
   model: DocumentModelWire,
   paragraph: DocumentParagraphWire,
 ) {
-  return (
-    paragraph.runs.length === 0 &&
-    storedParagraphChanges(model, paragraph).length > 0
-  )
+  return paragraph.runs.length === 0 && heldByChanges(model, paragraph)
 }
