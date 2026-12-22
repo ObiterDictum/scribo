@@ -1,9 +1,10 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type {
   DocumentCitationStyle,
   DocumentModelWire,
 } from '@scribo/contracts'
 import {
+  blockText,
   citationAt,
   citationChange,
   citationInsertion,
@@ -13,6 +14,7 @@ import {
   documentStory,
   editingStoryOfFlowId,
   effectiveParagraph,
+  footnotedCitationInsertion,
   footnoteInsertion,
   footnoteReference,
   footnoteRemoval,
@@ -26,8 +28,11 @@ import {
   pageNumberInsertion,
   paragraphPlainText,
   paragraphSplit,
+  pastedCitationInsertion,
   pictureInsertion,
+  readCitationsForText,
   readImageInsert,
+  readPastedCitations,
   sectionBreakInsertion,
   stageInsertion,
   storyTableCellIds,
@@ -41,6 +46,8 @@ import {
   type FormatDrafts,
   type Insertion,
   type InsertionPlace,
+  type PastedPart,
+  typedCitation,
   type PlacedCitation,
 } from '@scribo/core'
 import { OoxmlError, tableOfAuthoritiesCitations } from '@scribo/ooxml'
@@ -78,12 +85,51 @@ type OpenDialog =
   | { kind: 'link' }
   | { kind: 'citation'; editing?: PlacedCitation; inNote: boolean }
 
+/** Words just pasted that can be set out as citations. */
+export type PastedCitations = {
+  parts: readonly PastedPart[]
+  text: string
+  paragraphId: string
+  from: number
+  to: number
+  inNote: boolean
+}
+
+/** What has been typed without a break, which may end a citation. */
+type Typing = {
+  paragraphId: string
+  from: number
+  to: number
+  /** The paragraph was left with Enter. */
+  finished: boolean
+}
+
+/** How long to wait, so a citation does not change while it is written. */
+const PAUSE_MS = 600
+const MOST_WAITING = 20
+
 const ATTEMPTS = 5
 
 const REFUSED = 'That can’t go here. Nothing was changed.'
 
 function failureMessage(error: unknown) {
   return error instanceof OoxmlError ? REFUSED : 'That didn’t work. Try again.'
+}
+
+/** Where the caret goes after a change that ended at `at`. */
+function caretAfter(
+  caret: EditorCaret,
+  at: InsertionPlace | undefined,
+  now: InsertionPlace | null,
+): EditorCaret {
+  if (!at || !now) return caret
+  if (now.offset <= (at.from ?? at.offset) && now.offset < at.offset)
+    return { ...caret, offset: now.offset }
+  // What was typed while the change was worked out went after it.
+  return {
+    ...caret,
+    offset: caret.offset + Math.max(0, now.offset - at.offset),
+  }
 }
 
 export function useEditorInsertions(context: InsertContext): {
@@ -95,6 +141,12 @@ export function useEditorInsertions(context: InsertContext): {
   openLink: () => void
   citations: DocumentCitationsToolbar
   splitParagraph: (at: EditorCaret) => void
+  /** Reads a paste as citations, when it is one and could go here. */
+  readPaste: (data: string) => PastedCitations | undefined
+  /** Styles a paste once it is in the document as plain words. */
+  stylePaste: (pasted: PastedCitations) => void
+  /** Notes what was typed, or that something else happened. */
+  onTyped: (typed: Typing | null) => void
   dialogs: ReactNode
 } {
   const { model, painted, editorState, workingCopy, place, trackChanges } =
@@ -103,12 +155,22 @@ export function useEditorInsertions(context: InsertContext): {
   const [preferredStyle, setPreferredStyle] =
     useState<DocumentCitationStyle>('oscola-5')
   const pictureInput = useRef<HTMLInputElement | null>(null)
+  const [pasted, setPasted] = useState<PastedCitations | null>(null)
+  const [automatic, setAutomatic] = useState(true)
+  const typing = useRef<Typing[]>([])
+  const pause = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const explained = useRef(false)
   const running = useRef(false)
   const latest = useRef(context)
   latest.current = context
 
   const run = useLatestCallback(
-    async (insertion: Insertion, at?: EditorCaret) => {
+    async (
+      insertion: Insertion,
+      at?: InsertionPlace,
+      /** For a change nobody asked for by name, which gives up quietly. */
+      stillApplies?: (now: InsertContext) => boolean,
+    ) => {
       if (running.current) return false
       running.current = true
       try {
@@ -116,6 +178,12 @@ export function useEditorInsertions(context: InsertContext): {
           const start = latest.current
           const place = at ?? start.place
           if (!start.workingCopy || !place) return false
+          if (stillApplies && !stillApplies(start)) return false
+          const working = start.place
+          const away = working && working.paragraphId !== place.paragraphId
+          const others = typing.current.filter(
+            (item) => item.paragraphId !== place.paragraphId,
+          )
           const staged = await stageInsertion(
             {
               model: start.model,
@@ -125,6 +193,10 @@ export function useEditorInsertions(context: InsertContext): {
             place,
             insertion,
             start.workingCopy.stage,
+            [
+              ...(away ? [working] : []),
+              ...others.map((item) => ({ ...item, offset: item.to })),
+            ],
           )
           const now = latest.current
           if (now.readOnly) break
@@ -132,28 +204,33 @@ export function useEditorInsertions(context: InsertContext): {
           if (
             now.model !== start.model ||
             now.editorState !== start.editorState ||
-            now.formatDrafts !== start.formatDrafts
+            now.formatDrafts !== start.formatDrafts ||
+            now.place?.paragraphId !== start.place?.paragraphId
           )
             continue
-          // What was typed while this was worked out went after `at`.
-          const typed =
-            at && now.place?.paragraphId === at.paragraphId
-              ? Math.max(0, now.place.offset - at.offset)
-              : 0
-          now.onStaged(staged.model, {
-            ...staged.caret,
-            offset: staged.caret.offset + typed,
+          const kept = away ? staged.elsewhere.shift() : undefined
+          typing.current = others.flatMap((item, index) => {
+            const paragraphId = staged.elsewhere[index]?.paragraphId
+            return paragraphId ? [{ ...item, paragraphId }] : []
           })
+          now.onStaged(
+            staged.model,
+            kept
+              ? { ...kept, offset: now.place?.offset ?? kept.offset }
+              : caretAfter(staged.caret, at, now.place),
+          )
           requestAnimationFrame(refocusCaret)
           return true
         }
-        latest.current.onNotice(
-          latest.current.readOnly
-            ? 'The document was being saved. Try that again.'
-            : 'Pause typing for a moment, then try again.',
-        )
+        if (!stillApplies) {
+          latest.current.onNotice(
+            latest.current.readOnly
+              ? 'The document was being saved. Try that again.'
+              : 'Pause typing for a moment, then try again.',
+          )
+        }
       } catch (error) {
-        latest.current.onNotice(failureMessage(error))
+        if (!stillApplies) latest.current.onNotice(failureMessage(error))
       } finally {
         running.current = false
       }
@@ -248,6 +325,113 @@ export function useEditorInsertions(context: InsertContext): {
       ? citationAt(hereModel(), place.paragraphId, place.offset)
       : undefined
   const style = documentCitationStyle(model) ?? preferredStyle
+
+  const touchesCitation = (id: string, from: number, to: number) =>
+    documentCitations(id === paragraphId ? hereModel() : model).some(
+      (item) => item.paragraphId === id && item.from < to && from < item.to,
+    )
+
+  const readPaste = (data: string): PastedCitations | undefined => {
+    if (!automatic || base || !place || !(inBody || inNote)) return undefined
+    if (context.selectionSpansParagraphs) return undefined
+    const { from = place.offset, offset: to } = place
+    const before = blockText(model, editorState, place.paragraphId)
+      // What is selected is about to be replaced.
+      .slice(0, from)
+    const parts = inNote
+      ? readPastedCitations(data, 'note')
+      : readCitationsForText(data, before)
+    if (!parts) return undefined
+    if (touchesCitation(place.paragraphId, from, to)) return undefined
+    // Words copied with the space before them still need it.
+    const space = from > 0 && /^[^\S\r\n]/u.test(data) ? ' ' : ''
+    return {
+      parts: [space, ...parts],
+      text: space + data.replace(/\s+/gu, ' ').trim(),
+      paragraphId: place.paragraphId,
+      from,
+      to,
+      inNote,
+    }
+  }
+
+  const stylePasted = useLatestCallback(
+    async ({
+      parts,
+      text,
+      paragraphId: id,
+      from,
+      inNote: noted,
+    }: PastedCitations) => {
+      const to = from + text.length
+      const styled = await run(
+        noted
+          ? pastedCitationInsertion(parts, style, context.newId)
+          : footnotedCitationInsertion(parts, style, context.newId),
+        { paragraphId: id, from, offset: to },
+        (now) =>
+          blockText(now.model, now.editorState, id).slice(from, to) === text,
+      )
+      if (styled && !explained.current) {
+        explained.current = true
+        context.onNotice('Styled as OSCOLA. Undo to keep it as it was.')
+      }
+      return styled
+    },
+  )
+  const onTyped = useLatestCallback((typed: Typing | null) => {
+    clearTimeout(pause.current)
+    if (!typed) {
+      typing.current = []
+      return
+    }
+    const last = typing.current.at(-1)
+    const goesOn =
+      last?.paragraphId === typed.paragraphId && last.to === typed.from
+    typing.current = [
+      ...typing.current
+        .filter((item) => item.paragraphId !== typed.paragraphId)
+        .slice(-MOST_WAITING),
+      goesOn ? { ...typed, from: last.from } : typed,
+    ]
+    waitForPause()
+  })
+  const waitForPause = () => {
+    clearTimeout(pause.current)
+    if (automatic) pause.current = setTimeout(styleTyped, PAUSE_MS)
+  }
+  const styleTyped = useLatestCallback(async () => {
+    // With words selected or a dialog open, something else is going on.
+    if (!automatic || base || place?.from !== undefined || dialog) return
+    for (const typed of typing.current) {
+      const { paragraphId: id, from: typedFrom, to: caret } = typed
+      const kind = editingStoryOfFlowId(model, editorState.inserts, id)?.kind
+      if (kind !== 'footnotes' && kind !== 'document') continue
+      const inNoteThere = kind === 'footnotes'
+      const text = blockText(model, editorState, id)
+      const found = typedCitation(text, {
+        typedFrom,
+        caret,
+        finished: typed.finished || id !== paragraphId,
+        inNote: inNoteThere,
+      })
+      if (!found || touchesCitation(id, found.from, found.to)) continue
+      const styled = await stylePasted({
+        ...found,
+        text: text.slice(found.from, found.to),
+        paragraphId: id,
+        inNote: inNoteThere,
+      })
+      if (styled && typing.current.length > 0) waitForPause()
+      return
+    }
+  })
+  useEffect(() => () => clearTimeout(pause.current), [])
+
+  // The paste has to be in the document before it can be styled.
+  useEffect(() => {
+    if (pasted) void stylePasted(pasted)
+  }, [pasted, stylePasted])
 
   const submitCitation = (entry: CitationEntry) => {
     const editing = dialog?.kind === 'citation' ? dialog.editing : undefined
@@ -360,7 +544,10 @@ export function useEditorInsertions(context: InsertContext): {
           }
         : {}),
       style,
+      automatic,
+      onAutomaticOff: () => setAutomatic(false),
       onStyle: (next) => {
+        setAutomatic(true)
         setPreferredStyle(next)
         if (documentCitations(model).length === 0) return
         void run(
@@ -369,6 +556,9 @@ export function useEditorInsertions(context: InsertContext): {
       },
     },
     splitParagraph: (at) => void run(paragraphSplit(), at),
+    readPaste,
+    stylePaste: setPasted,
+    onTyped,
     dialogs: (
       <>
         <input

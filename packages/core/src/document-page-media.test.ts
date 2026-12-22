@@ -187,6 +187,21 @@ describe('tabColumns', () => {
 })
 
 describe('runDisplayText', () => {
+  it('shows nothing for a citation that has a page in it', () => {
+    expect(
+      runDisplayText(
+        {
+          id: 'citation',
+          text: '',
+          preservedXmlFragments: [
+            '<w:instrText xml:space="preserve"> ADDIN SCRIBO_CITATION {"page":"554"} </w:instrText>',
+          ],
+        },
+        4,
+      ),
+    ).toBe('')
+  })
+
   it('shows the current page for an empty PAGE field', () => {
     const run = {
       id: 'r1',

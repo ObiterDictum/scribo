@@ -5,8 +5,10 @@ import type {
   DocumentEditOperation,
   DocumentModelWire,
 } from '@scribo/contracts'
-import type { TableStructureOperation } from '@scribo/ooxml'
+import { OoxmlError, type TableStructureOperation } from '@scribo/ooxml'
 
+import type { PastedPart } from './citation-paste'
+import { footnoteCitation } from './citation-placement'
 import { collectEditOperations } from './document-edit-operations'
 import { carryEmphasis } from './document-emphasis-carry'
 import { editableOrInsertParagraph } from './document-format-controls'
@@ -17,13 +19,18 @@ import {
   citationUpdates,
   documentCitations,
   formatCitation,
+  knownSource,
   type PlacedCitation,
 } from './document-citations'
 import type { ImageInsertFields } from './document-image-inserts'
 import { documentStory, paragraphPlainText } from './document-model-text'
 import { documentNotes, runNoteRefs } from './document-page-notes'
 import { inheritParagraphFormat } from './document-paragraph-inherit'
-import { savedParagraphId, storyFlowOrder } from './document-story-flow'
+import {
+  editingStoryOfFlowId,
+  savedParagraphId,
+  storyFlowOrder,
+} from './document-story-flow'
 import { hasLastingIds } from './document-working-copy'
 import {
   applyWordEdit,
@@ -80,7 +87,13 @@ export async function stageInsertion(
   at: InsertionPlace,
   insertion: Insertion,
   stage: StageEdits,
-): Promise<{ model: DocumentModelWire; caret: EditorCaret }> {
+  /** Places in other paragraphs to keep track of. */
+  elsewhere: readonly EditorCaret[] = [],
+): Promise<{
+  model: DocumentModelWire
+  caret: EditorCaret
+  elsewhere: EditorCaret[]
+}> {
   const { draft, place } = insertion.prepare?.(typed, at) ?? {
     draft: typed,
     place: at,
@@ -105,7 +118,18 @@ export async function stageInsertion(
     paragraphId: keptParagraph(before, model, start.paragraphId),
     offset: start.offset,
   }
-  return { model, caret }
+  return {
+    model,
+    caret,
+    elsewhere: elsewhere.map((item) => ({
+      paragraphId: keptParagraph(
+        before,
+        model,
+        paragraphAfterStage(draft, before, item),
+      ),
+      offset: item.offset,
+    })),
+  }
 }
 
 function pendingOperations({ model, state, format }: InsertionDraft) {
@@ -529,24 +553,39 @@ export type NewCitation = {
   named?: boolean
 }
 
-export function citationInsertion(
+function citationOperation(
   citation: NewCitation,
+  { paragraphId, offset }: EditorCaret,
   placement: 'footnote' | 'text',
-): Insertion {
+): DocumentEditOperation {
   // Set out in full first; the update that follows shortens a repeat.
   const runs = formatCitation({ ...citation, shown: '-' })
   const shown = runs.map((run) => run.text).join('')
   return {
+    type: 'insert_citation',
+    paragraphId,
+    offset,
+    placement,
+    citation: { ...citation, shown },
+    runs,
+  }
+}
+
+export function citationInsertion(
+  citation: NewCitation,
+  placement: 'footnote' | 'text',
+): Insertion {
+  return {
     steps: [
       (model, { paragraphId, offset }) => [
-        {
-          type: 'insert_citation',
-          paragraphId,
-          offset: citationInsertOffset(model, paragraphId, offset),
+        citationOperation(
+          citation,
+          {
+            paragraphId,
+            offset: citationInsertOffset(model, paragraphId, offset),
+          },
           placement,
-          citation: { ...citation, shown },
-          runs,
-        },
+        ),
       ],
     ],
     caret: (model) => {
@@ -557,6 +596,192 @@ export function citationInsertion(
             )
           : undefined
       return placed && { paragraphId: placed.paragraphId, offset: placed.to }
+    },
+  }
+}
+
+/** The words around some citations, and where among them each one goes. */
+function laidOut(
+  parts: readonly PastedPart[],
+  style: DocumentCitationStyle,
+  newId: () => string,
+) {
+  let text = ''
+  const citations: { at: number; citation: NewCitation }[] = []
+  for (const part of parts) {
+    if (typeof part === 'string') text += part
+    else {
+      const { source, pinpoint, named } = part
+      citations.push({
+        at: text.length,
+        citation: {
+          id: newId(),
+          style,
+          source: { id: newId(), ...source },
+          ...(pinpoint ? { pinpoint } : {}),
+          ...(named ? { named } : {}),
+        },
+      })
+    }
+  }
+  return { text, citations }
+}
+
+/** Uses the document's own record of a source it cites already. */
+function asKnown(
+  model: DocumentModelWire,
+  citation: NewCitation,
+  place: EditorCaret,
+) {
+  const source = knownSource(model, citation.source) ?? citation.source
+  return citationOperation({ ...citation, source }, place, 'text')
+}
+
+/**
+ * Moves a citation written in the text, from `place.from` to `place.offset`,
+ * to a footnote. A name the sentence needs stays where it is.
+ */
+export function footnotedCitationInsertion(
+  cited: readonly PastedPart[],
+  style: DocumentCitationStyle,
+  newId: () => string,
+): Insertion {
+  let split: ReturnType<typeof footnoteCitation>
+  let before: DocumentModelWire | undefined
+  const intoNote =
+    (index: number): Step =>
+    (model) => {
+      const paragraph = before && newNoteParagraph(model, before)
+      const item = split && laidOut(split.note, style, newId).citations[index]
+      if (!paragraph || !item) return []
+      const place = { paragraphId: paragraph.id, offset: item.at + 1 }
+      return [asKnown(model, item.citation, place)]
+    }
+  const count = cited.filter((part) => typeof part !== 'string').length
+  return {
+    prepare: (draft, { paragraphId, offset, from = offset }) => {
+      const text = blockText(draft.model, draft.state, paragraphId)
+      split = footnoteCitation(cited, text.slice(0, from), text.slice(offset))
+      const start = from - (split?.trimmed ?? 0)
+      const result =
+        split &&
+        applyWordEdit(
+          draft.model,
+          draft.state,
+          {
+            type: 'replace',
+            paragraphId,
+            offset: start,
+            from: start,
+            to: offset,
+            insert: split.words,
+          },
+          '',
+        )
+      if (!split || !result) throw new OoxmlError('model-node-not-editable')
+      return {
+        draft: { ...draft, state: result.state },
+        place: {
+          paragraphId,
+          from: start,
+          offset: start + split.words.length,
+        },
+      }
+    },
+    steps: [
+      (_, { paragraphId, from = 0 }) =>
+        split?.italic
+          ? [
+              {
+                type: 'set_run_emphasis',
+                paragraphId,
+                from,
+                to: from + split.italic,
+                italic: true,
+              },
+            ]
+          : [],
+      (model, { paragraphId, from = 0 }) => {
+        if (!split) return []
+        before = model
+        return [
+          {
+            type: 'insert_footnote',
+            paragraphId,
+            offset: from + split.numberAt,
+            text: ` ${laidOut(split.note, style, newId).text}`,
+          },
+        ]
+      },
+      ...Array.from({ length: count }, (_, index) =>
+        intoNote(count - 1 - index),
+      ),
+    ],
+  }
+}
+
+/**
+ * Puts citations where they were just pasted as plain words, which run from
+ * `place.from` to `place.offset`.
+ */
+export function pastedCitationInsertion(
+  pasted: readonly PastedPart[],
+  style: DocumentCitationStyle,
+  newId: () => string,
+): Insertion {
+  const { text, citations } = laidOut(pasted, style, newId)
+  const last = citations.at(-1)
+  const after = text.length - (last?.at ?? 0)
+  return {
+    prepare: (draft, place) => {
+      const { paragraphId, offset, from = offset } = place
+      const before = blockText(draft.model, draft.state, paragraphId)
+      // A footnote ends with a full stop.
+      const inNote =
+        editingStoryOfFlowId(draft.model, draft.state.inserts, paragraphId)
+          ?.kind === 'footnotes'
+      const closes =
+        inNote && !before.slice(offset).trim() && !/[.;?!]$/u.test(text)
+      // Pasting `… 562.` before a full stop needs only the one.
+      const words =
+        inNote && text.endsWith('.') && before.startsWith('.', offset)
+          ? text.slice(0, -1)
+          : text
+      const result = applyWordEdit(
+        draft.model,
+        draft.state,
+        {
+          type: 'replace',
+          paragraphId,
+          offset: from,
+          from,
+          to: offset,
+          insert: closes ? `${text}.` : words,
+        },
+        '',
+      )
+      if (!result) throw new OoxmlError('model-node-not-editable')
+      return {
+        draft: { ...draft, state: result.state },
+        place: { paragraphId, from, offset: from + text.length },
+      }
+    },
+    // The last goes in first, so the places of the others stay right.
+    steps: [...citations]
+      .reverse()
+      .map(({ at, citation }): Step => (model, { paragraphId, from = 0 }) => [
+        asKnown(model, citation, { paragraphId, offset: from + at }),
+      ]),
+    caret: (model) => {
+      const placed = documentCitations(model).find(
+        (item) => item.citation.id === last?.citation.id,
+      )
+      return (
+        placed && {
+          paragraphId: placed.paragraphId,
+          offset: placed.to + after,
+        }
+      )
     },
   }
 }

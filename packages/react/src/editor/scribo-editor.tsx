@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent as ReactClipboardEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -443,6 +444,7 @@ export function ScriboEditor({
     useState<SelectionToolbarPosition | null>(null)
   const [toolbarLayout, setToolbarLayout] = useToolbarLayout()
   const deskRef = useRef<HTMLDivElement | null>(null)
+  const plainPaste = useRef(false)
   const deskWidth = useElementWidth(deskRef, true)
 
   // When the parent supplies a new model, its content supersedes local drafts.
@@ -585,6 +587,7 @@ export function ScriboEditor({
       draftSnapshot(currentSession, currentCaret),
     )
     if (!snapshot) return
+    insertions.onTyped(null)
     const { drafts, inserts, deletedParagraphIds, extraRuns, format } = snapshot
     const editor = { drafts, inserts, deletedParagraphIds, extraRuns }
     lastRecorded.current = null
@@ -837,6 +840,19 @@ export function ScriboEditor({
       else insertions.splitParagraph({ paragraphId, offset })
       return
     }
+    if (
+      edit.type === 'replace' &&
+      insert === '.' &&
+      from === to &&
+      editingKind === 'footnotes' &&
+      currentCaret?.paragraphId === paragraphId &&
+      currentCaret.offset === length - 1 &&
+      blockText(model, editorState, paragraphId).endsWith('.')
+    ) {
+      // The footnote has its full stop already, so typing it steps over it.
+      moveCaret(paragraphId, length)
+      return
+    }
     // Line breaks are typed as their own edit, so these came from a paste.
     const pasted = edit.type === 'replace' && insert?.includes('\n')
     const result =
@@ -857,6 +873,16 @@ export function ScriboEditor({
         edit.type === 'replace' && edit.from === edit.to && !pasted
           ? { kind: 'typing', paragraphId, inserted: insert ?? '' }
           : { kind: 'structural' },
+      )
+      insertions.onTyped(
+        pasted || (edit.type !== 'split' && !insert)
+          ? null
+          : {
+              paragraphId,
+              from,
+              to: from + (insert?.length ?? 0),
+              finished: edit.type === 'split',
+            },
       )
     } else if (pasted) {
       setNotice(CANNOT_PASTE_LINES)
@@ -1152,6 +1178,42 @@ export function ScriboEditor({
     },
     onNotice: setNotice,
   })
+
+  /** A pasted citation goes in as it came, then takes the citation style. */
+  const handlePasteCapture = (event: ReactClipboardEvent<HTMLElement>) => {
+    const asPlainText = plainPaste.current
+    plainPaste.current = false
+    if (asPlainText || readOnly) return
+    const pasted = insertions.readPaste(
+      event.clipboardData.getData('text/plain'),
+    )
+    if (!pasted) return
+    const { paragraphId, from, to, text } = pasted
+    const edit: ParagraphWordEdit = {
+      type: 'replace',
+      paragraphId,
+      offset: from,
+      from,
+      to,
+      insert: text,
+    }
+    const result = applyWordEdit(model, editorState, edit, newDraftId())
+    if (!result) return
+    event.preventDefault()
+    event.stopPropagation()
+    documentSelection.clear()
+    commitResult(
+      result,
+      {
+        paragraphId,
+        atEnd: to >= blockText(model, editorState, paragraphId).length,
+      },
+      wordEditSpan(model, editorState, edit, result.caret),
+      { kind: 'structural' },
+    )
+    onWordEdit?.(edit)
+    insertions.stylePaste(pasted)
+  }
 
   /** Goes back to the text, just after the number of the note being edited. */
   const leaveNote = () => {
@@ -1486,6 +1548,10 @@ export function ScriboEditor({
   }
 
   const handleKeyDownCapture = (event: ReactKeyboardEvent<HTMLElement>) => {
+    plainPaste.current =
+      event.shiftKey &&
+      (event.ctrlKey || event.metaKey) &&
+      event.key.toLowerCase() === 'v'
     // Tab at the start of a list item moves it a level, as in Word.
     if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey)
       return
@@ -1643,6 +1709,7 @@ export function ScriboEditor({
           <div
             className="flex w-full min-w-0 flex-col items-center gap-6"
             onMouseDownCapture={documentSelection.onMouseDownCapture}
+            onPasteCapture={handlePasteCapture}
           >
             {rulerShown && ruler && view === 'print' ? (
               <div className="flex w-full justify-center">

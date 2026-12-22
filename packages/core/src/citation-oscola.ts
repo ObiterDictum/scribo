@@ -184,31 +184,6 @@ export function caseShortName(name: string) {
   return name.split(/ [vc] /u)[0] ?? name
 }
 
-const NEUTRAL =
-  /^\[\d{4}\] (?:UK|EW|NI|CS|HCJ|SC|IE|EU|FCA|HCA|SCC|NZ|SG|HK|ZA)[A-Za-z]* (?:[A-Z][A-Za-z]* )?\d+(?: \([A-Za-z ]+\))?$/u
-
-/** Reads a case reference pasted in whole, as `Name [2008] UKHL 13, …`. */
-export function splitCaseCitation(
-  text: string,
-): Pick<CitationSource, 'title' | 'neutral' | 'report' | 'court'> | undefined {
-  const [, title, references] =
-    /^(.+?),?\s+((?:\[\d{4}\]|\(\d{4}(?:[–-]\d{2,4})?\))\s.+?)\.?$/u.exec(
-      text.trim(),
-    ) ?? []
-  if (!title || !references) return undefined
-  const parts = references.split(/[,;]\s+(?=[[(]\d{4})/u)
-  const neutral = parts.find((part) => NEUTRAL.test(part))
-  const [reported] = parts.filter((part) => part !== neutral)
-  const [, report, court] =
-    /^(.*?)(?:\s+\(([A-Z][A-Za-z ]*)\))?$/u.exec(reported ?? '') ?? []
-  return {
-    title,
-    ...(neutral ? { neutral } : {}),
-    ...(report ? { report } : {}),
-    ...(court ? { court } : {}),
-  }
-}
-
 function definedShort(source: CitationSource, usual?: string): CitationRun[] {
   const { short, title } = source
   if (!short || short === usual || (usual && title.includes(short))) return []

@@ -2,11 +2,13 @@ import { describe, expect, it } from 'bun:test'
 import type { CitationSource, DocumentModelWire } from '@scribo/contracts'
 import { createBlankDocx } from '@scribo/ooxml'
 
-import { splitCaseCitation } from './citation-oscola'
+import { readPastedCitations } from './citation-paste'
+import { readCitationsForText } from './citation-placement'
 import { citationAt, documentCitations } from './document-citations'
 import { emptyFormatDrafts } from './document-format-types'
 import {
   citationInsertion,
+  footnotedCitationInsertion,
   footnoteInsertion,
   footnoteReference,
   footnoteRemoval,
@@ -17,6 +19,7 @@ import {
   pageBreakInsertion,
   paragraphSplit,
   pageNumberInsertion,
+  pastedCitationInsertion,
   sectionBreakInsertion,
   stageInsertion,
   tableChange,
@@ -297,32 +300,176 @@ describe('inserting into text that is not saved', () => {
   })
 })
 
-describe('a case pasted in whole', () => {
-  it('is split into its parts', () => {
-    expect(
-      splitCaseCitation(
-        'Corr v IBC Vehicles Ltd [2008] UKHL 13, [2008] 1 AC 884',
-      ),
-    ).toEqual({
-      title: 'Corr v IBC Vehicles Ltd',
-      neutral: '[2008] UKHL 13',
-      report: '[2008] 1 AC 884',
-    })
-    expect(
-      splitCaseCitation('Barrett v Enfield LBC [2001] 2 AC 550 (HL)'),
-    ).toEqual({
-      title: 'Barrett v Enfield LBC',
-      report: '[2001] 2 AC 550',
-      court: 'HL',
-    })
-    expect(splitCaseCitation('Smith v Jones [2020] EWHC 123 (Ch)')).toEqual({
-      title: 'Smith v Jones',
-      neutral: '[2020] EWHC 123 (Ch)',
-    })
+describe('a citation pasted into the document', () => {
+  type Page = Awaited<ReturnType<typeof writer>>
+  const paste = async (page: Page, text: string) => {
+    const parts = readPastedCitations(text, 'note')
+    if (!parts) throw new Error('That is not a citation.')
+    const from = page.caret.offset
+    page.type(text)
+    page.caret = { ...page.caret, from }
+    await page.insert(pastedCitationInsertion(parts, 'oscola-5', newId))
+  }
+  const notes = (page: Page) =>
+    documentNotes(page.model).map((note) =>
+      note.paragraphs.map((item) => paragraphPlainText(item)).join('/'),
+    )
+
+  it('is styled in its footnote, and shortened when cited again', async () => {
+    const page = await writer()
+    page.type('A duty is owed')
+    const text = page.caret
+    await page.insert(footnoteInsertion())
+    await paste(
+      page,
+      'Corr v. IBC Vehicles Ltd [2008] UKHL 13; [2008] 1 A.C. 884',
+    )
+    expect(notes(page)).toEqual([
+      ' Corr v IBC Vehicles Ltd [2008] UKHL 13, [2008] 1 AC 884.',
+    ])
+    // Before the full stop, where a paragraph number would be typed.
+    expect(page.caret.offset).toBe((notes(page)[0] ?? '').length - 1)
+    page.caret = text
+    page.type(' and breached')
+    await page.insert(footnoteInsertion())
+    await paste(page, 'Corr v IBC Vehicles [2008] UKHL 13 at [20]')
+    expect(notes(page)[1]).toBe(' Corr (n 1) [20].')
+    expect(documentCitations(page.model)).toHaveLength(2)
   })
 
-  it('is left alone when it is only a name', () => {
-    expect(splitCaseCitation('Corr v IBC Vehicles Ltd')).toBeUndefined()
-    expect(splitCaseCitation('R (Miller) v Prime Minister')).toBeUndefined()
+  it('keeps several citations and the words around them in order', async () => {
+    const page = await writer()
+    page.type('On duty: ')
+    await paste(
+      page,
+      'see White v Jones [1995] 2 A.C. 207; Human Rights Act 1998 s.6; and others.',
+    )
+    expect(page.text()).toEqual([
+      'On duty: see White v Jones [1995] 2 AC 207; Human Rights Act 1998, s 6; and others.',
+    ])
+    expect(page.caret.offset).toBe((page.text()[0] ?? '').length)
+  })
+
+  it('goes in the middle of a footnote', async () => {
+    const page = await writer()
+    page.type('A duty')
+    await page.insert(footnoteInsertion())
+    await paste(page, 'Corr v IBC Vehicles Ltd [2008] UKHL 13')
+    page.type('; see also ')
+    await paste(page, 'White v Jones [1995] 2 A.C. 207.')
+    expect(notes(page)).toEqual([
+      ' Corr v IBC Vehicles Ltd [2008] UKHL 13; see also White v Jones [1995] 2 AC 207.',
+    ])
+  })
+})
+
+describe('a citation written in the text', () => {
+  /** Types `before|citation|after` and lets the citation become a footnote. */
+  const write = async (
+    page: Awaited<ReturnType<typeof writer>>,
+    line: string,
+  ) => {
+    const [before = '', cited = '', after = ''] = line.split('|')
+    page.type(before + cited + after)
+    const start = page.caret.offset - (cited + after).length
+    const parts = readCitationsForText(cited, before)
+    if (!parts) throw new Error('That is not a citation.')
+    page.caret = {
+      ...page.caret,
+      from: start,
+      offset: start + cited.length,
+    }
+    await page.insert(footnotedCitationInsertion(parts, 'oscola-5', newId))
+  }
+  const result = (page: Awaited<ReturnType<typeof writer>>) => {
+    const [paragraph] = documentStory(page.model)?.paragraphs ?? []
+    const text = (paragraph?.runs ?? [])
+      .map((run) => {
+        const xml = run.preservedXmlFragments.join('')
+        if (xml.includes('w:footnoteReference')) return '^'
+        return xml.includes('<w:i/>') ? `*${run.text}*` : run.text
+      })
+      .join('')
+    const notes = documentNotes(page.model).map((note) =>
+      note.paragraphs
+        .map((item) => paragraphPlainText(item))
+        .join('/')
+        .trim(),
+    )
+    return [text, ...notes]
+  }
+
+  const CASES: [string, string, string][] = [
+    [
+      'A duty is owed. |Donoghue v Stevenson [1932] A.C. 562.|',
+      'A duty is owed.^',
+      'Donoghue v Stevenson [1932] AC 562.',
+    ],
+    [
+      'A duty is owed |Donoghue v Stevenson [1932] AC 562 (HL).| It is.',
+      'A duty is owed.^ It is.',
+      'Donoghue v Stevenson [1932] AC 562 (HL).',
+    ],
+    [
+      'A duty is owed.|Donoghue v Stevenson [1932] AC 562|',
+      'A duty is owed.^',
+      'Donoghue v Stevenson [1932] AC 562.',
+    ],
+    [
+      'In |Donoghue v Stevenson [1932] AC 562|, the House held',
+      'In *Donoghue v Stevenson*,^ the House held',
+      '[1932] AC 562.',
+    ],
+    [
+      '|Corr v IBC Vehicles Ltd [2008] UKHL 13 at [20]| shows this.',
+      '*Corr v IBC Vehicles Ltd*^ shows this.',
+      '[2008] UKHL 13 [20].',
+    ],
+    [
+      'Everyone has rights.|Human Rights Act 1998 s.6(1)|',
+      'Everyone has rights.^',
+      'Human Rights Act 1998, s 6(1).',
+    ],
+    [
+      'As shown in |Jonathan Herring, Criminal Law (14th edn, OUP 2024) 45| and elsewhere',
+      'As shown in *Criminal Law*^ and elsewhere',
+      'Jonathan Herring, Criminal Law (14th edn, OUP 2024) 45.',
+    ],
+    [
+      'This is settled |see White v Jones [1995] 2 AC 207; Corr v IBC Vehicles Ltd [2008] UKHL 13|, or so it seems',
+      'This is settled,^ or so it seems',
+      'See White v Jones [1995] 2 AC 207; Corr v IBC Vehicles Ltd [2008] UKHL 13.',
+    ],
+  ]
+  for (const [line, text, note] of CASES) {
+    it(line, async () => {
+      const page = await writer()
+      await write(page, line)
+      expect(result(page)).toEqual([text, note])
+    })
+  }
+
+  it('is shortened the second time, whichever way it was written', async () => {
+    const page = await writer()
+    await write(page, 'A duty is owed.|Corr v IBC Vehicles Ltd [2008] UKHL 13|')
+    page.enter()
+    await write(page, 'In |Corr v IBC Vehicles Ltd [2008] UKHL 13 [20]| it was')
+    expect(result(page).slice(1)).toEqual([
+      'Corr v IBC Vehicles Ltd [2008] UKHL 13.',
+      '(n 1) [20].',
+    ])
+  })
+
+  it('stays as it is where a list of sources would be', () => {
+    for (const [cited, before] of [
+      ['Human Rights Act 1998', 'under the '],
+      ['section 6 of the Human Rights Act 1998', ''],
+      [
+        'Young, A. L. (2009). In defence of due deference. The Modern Law Review, 72(4), 554-580.',
+        '',
+      ],
+    ] as const) {
+      expect(readCitationsForText(cited, before)).toBeUndefined()
+    }
   })
 })

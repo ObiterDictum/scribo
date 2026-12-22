@@ -11,8 +11,8 @@ import {
   DOCUMENT_CITATION_STYLES,
   knownSource,
   previewCitation,
+  readPastedCitations,
   shortCitation,
-  splitCaseCitation,
 } from '@scribo/core'
 
 import {
@@ -336,16 +336,24 @@ export function CitationDialog({
       .join('')
 
   const setValue = (field: Field, value: string) => {
-    const split =
-      field === 'title' && type === 'case'
-        ? splitCaseCitation(value)
-        : undefined
     // Splitting on a paste only, so typing a bracket is left alone.
-    const pasted = value.length - (values.title?.length ?? 0) > 3
-    setValues((current) => ({
-      ...current,
-      ...(split && pasted ? split : { [field]: value }),
-    }))
+    const pasted =
+      field === 'title' && value.length - (values.title?.length ?? 0) > 3
+    const read = pasted
+      ? readPastedCitations(value, 'note')?.find(
+          (part) => typeof part !== 'string',
+        )
+      : undefined
+    if (!read) {
+      setValues((current) => ({ ...current, [field]: value }))
+      return
+    }
+    setType(read.source.type)
+    setValues({
+      accessed: today(),
+      ...sourceValues({ id: '', ...read.source }),
+    })
+    if (read.pinpoint) setPinpoint(read.pinpoint)
   }
 
   const submit = (event: FormEvent) => {
