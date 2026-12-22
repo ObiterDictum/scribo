@@ -12,6 +12,8 @@ import {
 export type PastedCitation = {
   source: Omit<CitationSource, 'id'>
   pinpoint?: string
+  /** The text names it already, so its footnote does not. */
+  named?: boolean
 }
 
 /** Pasted words, with the citations among them picked out. */
@@ -44,14 +46,14 @@ export function readPastedCitations(
       parts[parts.length - 1] = last + part
     } else if (part !== '') parts.push(part)
   }
-  const whole = readOne(text, where)
+  const whole = readCitation(text, where)
   if (whole) whole.forEach(add)
   else {
     // A semicolon separates citations, except between reports of one case.
     text.split(/(?<=;) (?![[(]\d{4})/u).forEach((piece, index) => {
       if (index > 0) add(' ')
       const closed = piece.endsWith(';')
-      const one = readOne(closed ? piece.slice(0, -1) : piece, where)
+      const one = readCitation(closed ? piece.slice(0, -1) : piece, where)
       if (one) [...one, closed ? ';' : ''].forEach(add)
       else add(piece)
     })
@@ -59,7 +61,11 @@ export function readPastedCitations(
   return parts.some((part) => typeof part !== 'string') ? parts : undefined
 }
 
-function readOne(text: string, where: 'note' | 'text') {
+/** Reads one citation that is all there is, but for a signal before it. */
+export function readCitation(
+  text: string,
+  where: 'note' | 'text',
+): PastedPart[] | undefined {
   const signal = SIGNAL.exec(text)?.[0] ?? ''
   const closed = text.endsWith('.')
   const rest = text.slice(signal.length, closed ? -1 : undefined)
@@ -96,9 +102,14 @@ const CASE_PINPOINT = new RegExp(
   'u',
 )
 
+/** The end of one sentence and the start of another. */
+const RUNS_ON =
+  /(?<=\p{Ll}{2})(?<!\b(?:Ltd|Bros|Inc|Corp|Assn|Assoc|Dept|Govt|Intl|Pty|Mrs|Messrs|Reg|others|ors))[.!?] \p{Lu}/u
+
 function readCase(text: string): Read | undefined {
   const start = FIRST_REFERENCE.exec(text)
   if (!start) return undefined
+  if (RUNS_ON.test(text.slice(0, start.index))) return undefined
   const title = tidyCaseName(text.slice(0, start.index))
   let rest = plainAbbreviations(text.slice(start.index + start[0].length))
   let neutral: string | undefined
@@ -169,7 +180,7 @@ const JOINING = new Set(
   ),
 )
 const SENTENCE_START =
-  /^(?:A|After|Although|And|As|At|Both|But|By|Following|For|From|Here|However|If|In|It|Its|Like|On|Per|Since|That|This|Thus|Under|Unlike|When|Where|While|With)\s/u
+  /^(?:A|After|Also|Although|And|Applying|Approving|As|At|Because|Both|But|By|Cf|Citing|Compare|Considering|Contrast|Despite|Distinguishing|Following|For|From|Given|Here|However|If|In|It|Its|Like|On|Overruling|Per|See|Since|That|Then|This|Thus|Under|Unlike|When|Where|While|With)\s/u
 
 /** Whether words are a name, rather than the start of a sentence. */
 function isName(text: string) {

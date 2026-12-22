@@ -587,6 +587,7 @@ export function ScriboEditor({
       draftSnapshot(currentSession, currentCaret),
     )
     if (!snapshot) return
+    insertions.onTyped(null)
     const { drafts, inserts, deletedParagraphIds, extraRuns, format } = snapshot
     const editor = { drafts, inserts, deletedParagraphIds, extraRuns }
     lastRecorded.current = null
@@ -872,6 +873,16 @@ export function ScriboEditor({
         edit.type === 'replace' && edit.from === edit.to && !pasted
           ? { kind: 'typing', paragraphId, inserted: insert ?? '' }
           : { kind: 'structural' },
+      )
+      insertions.onTyped(
+        pasted || (edit.type !== 'split' && !insert)
+          ? null
+          : {
+              paragraphId,
+              from,
+              to: from + (insert?.length ?? 0),
+              finished: edit.type === 'split',
+            },
       )
     } else if (pasted) {
       setNotice(CANNOT_PASTE_LINES)

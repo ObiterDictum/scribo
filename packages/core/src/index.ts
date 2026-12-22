@@ -1,6 +1,7 @@
 export * from './persistence'
 export { shortCitation } from './citation-oscola'
 export * from './citation-paste'
+export * from './citation-placement'
 export * from './document-citations'
 export * from './document-insertions'
 export * from './document-working-copy'

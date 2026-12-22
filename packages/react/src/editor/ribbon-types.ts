@@ -176,4 +176,7 @@ export type DocumentCitationsToolbar = {
   onEdit?: () => void
   style: DocumentCitationStyle
   onStyle: (style: DocumentCitationStyle) => void
+  /** Citations typed or pasted take the style on their own. */
+  automatic: boolean
+  onAutomaticOff: () => void
 }
