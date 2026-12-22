@@ -7,7 +7,7 @@ import { stripInsertedMark, withParagraphMark } from './paragraph-mark'
 import { parseXmlElements, setOverlayReplacement } from './parts/overlay'
 import { stripPropertyChild } from './property-xml'
 import { activeSectionXml } from './section-xml'
-import { nextPackageSyntheticParaId } from './structure-package'
+import { nextParagraphId } from './structure-package'
 import {
   refuseInsideStoredHyperlink,
   spliceReplacement,
@@ -65,7 +65,7 @@ export function splitParagraph(
 
   const range = paragraph.paragraphPropertiesRange
   const properties = range ? overlay.source.slice(range.start, range.end) : ''
-  const paraId = nextPackageSyntheticParaId(document)
+  const paraId = nextParagraphId(document)
   keepSplitTextSpace(overlay, point)
   setOverlayReplacement(
     overlay,

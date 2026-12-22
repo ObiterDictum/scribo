@@ -1,3 +1,4 @@
+import { editsBefore, paragraphIdFrom } from './paragraph-ids'
 import {
   documentEditImageContentTypeSchema,
   imageExtensionForContentType,
@@ -332,31 +333,14 @@ export type CounterSource = {
 }
 
 const drawingCounters = new WeakMap<object, number>()
-const paraIdCounters = new WeakMap<object, number>()
 
 export function nextDrawingId(source: CounterSource) {
   return nextCounterId(drawingCounters, source, (id) => `\\bid="${id}"`)
 }
 
-export function nextSyntheticParaId(source: CounterSource) {
-  const used = new Set(sourceParaIds(source))
-  for (const pending of source.replacements.values()) {
-    for (const match of pending.value.matchAll(PENDING_PARA_ID)) {
-      if (match[1]) used.add(match[1].toUpperCase())
-    }
-  }
-  let id = paraIdCounters.get(source) ?? 0
-  for (;;) {
-    id += 1
-    paraIdCounters.set(source, id)
-    const candidate = syntheticParaId(id)
-    if (!used.has(candidate)) return candidate
-  }
-}
-
 const packageParaIdCounters = new WeakMap<object, number>()
 
-export function nextPackageSyntheticParaId(document: OoxmlDocument) {
+export function nextParagraphId(document: OoxmlDocument) {
   const used = new Set<string>()
   for (const part of document.sourceParts.values()) {
     if (part.kind !== 'xml' || !part.overlay) continue
@@ -367,11 +351,12 @@ export function nextPackageSyntheticParaId(document: OoxmlDocument) {
       }
     }
   }
+  const edits = editsBefore(document)
   let id = packageParaIdCounters.get(document) ?? 0
   for (;;) {
     id += 1
     packageParaIdCounters.set(document, id)
-    const candidate = syntheticParaId(id)
+    const candidate = paragraphIdFrom(edits, 'new', id)
     if (!used.has(candidate)) return candidate
   }
 }
@@ -398,10 +383,6 @@ function sourceParaIds(source: CounterSource) {
   }
   paraIdsInSource.set(source, found)
   return found
-}
-
-function syntheticParaId(n: number) {
-  return `E6${n.toString(16).toUpperCase().padStart(6, '0')}`
 }
 
 function nextCounterId(

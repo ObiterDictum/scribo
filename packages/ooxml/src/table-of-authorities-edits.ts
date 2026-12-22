@@ -25,7 +25,7 @@ import {
   spliceRunWires,
   validateEffectiveOffset,
 } from './structure-splice'
-import { nextSyntheticParaId } from './structure-package'
+import { nextParagraphId } from './structure-package'
 import { W14_NAMESPACE } from './structure-xml'
 import { tableOfAuthoritiesCitations } from './table-of-authorities-entries'
 import {
@@ -152,9 +152,9 @@ export function insertTableOfAuthorities(
     }),
   }))
 
-  const headingParaId = nextSyntheticParaId(overlay)
-  const paraIds = toaEntries.map(() => nextSyntheticParaId(overlay))
-  const tailParaId = nextSyntheticParaId(overlay)
+  const headingParaId = nextParagraphId(document)
+  const paraIds = toaEntries.map(() => nextParagraphId(document))
+  const tailParaId = nextParagraphId(document)
   const tabPosition = sectionColumnWidthTwips(
     elements,
     paragraph.paragraphRange.end,
