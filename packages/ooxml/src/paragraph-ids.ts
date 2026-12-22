@@ -26,6 +26,15 @@ export function paragraphIdFrom(...parts: readonly (string | number)[]) {
   return (value & 0x7fffffff || 1).toString(16).toUpperCase().padStart(8, '0')
 }
 
+/** Whether Word would keep this id. */
+export function isParagraphId(value: string | undefined): value is string {
+  return (
+    value !== undefined &&
+    /^[0-7][0-9A-Fa-f]{7}$/u.test(value) &&
+    value !== '00000000'
+  )
+}
+
 const editsBehind = new WeakMap<object, string>()
 
 /** Remembers the edits that the next new paragraphs come from. */

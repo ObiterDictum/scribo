@@ -90,6 +90,8 @@ export {
 } from './field-instructions'
 export * from './collaboration-merge'
 export * from './document-identity'
+export { fillMissingIds } from './missing-ids'
+export { isParagraphId } from './paragraph-ids'
 export * from './document-lineage'
 export * from './equivalence'
 export * from './model'

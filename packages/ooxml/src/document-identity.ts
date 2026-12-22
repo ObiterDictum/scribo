@@ -10,7 +10,7 @@ import {
   type XmlOverlay,
 } from './parts/overlay'
 import { requireEditablePart } from './model-edit-overlay'
-import { editsBefore, paragraphIdFrom } from './paragraph-ids'
+import { editsBefore, isParagraphId, paragraphIdFrom } from './paragraph-ids'
 
 export const WORD_2010_NAMESPACE =
   'http://schemas.microsoft.com/office/word/2010/wordml'
@@ -50,10 +50,7 @@ export function canonicaliseParagraphIdentities(
     for (const paragraph of story.paragraphs) {
       const existing = paragraph.sourceParaId
       const valid =
-        existing !== undefined &&
-        CANONICAL_PARA_ID.test(existing) &&
-        existing !== '00000000' &&
-        !seenInDocument.has(existing.toUpperCase())
+        isParagraphId(existing) && !seenInDocument.has(existing.toUpperCase())
       const value = valid
         ? existing.toUpperCase()
         : nextId(originOf(story.partName, paragraph))
@@ -162,7 +159,7 @@ function coveringReplacement(
   return undefined
 }
 
-function ensureWord2010Namespace(overlay: {
+export function ensureWord2010Namespace(overlay: {
   source: string
   replacements: Map<string, { start: number; end: number; value: string }>
 }) {
@@ -183,7 +180,7 @@ function ensureWord2010Namespace(overlay: {
   })
 }
 
-function injectAttribute(startTag: string, name: string, value: string) {
+export function injectAttribute(startTag: string, name: string, value: string) {
   const existing = new RegExp(`${name}="[^"]*"`, 'u')
   if (existing.test(startTag)) {
     return startTag.replace(existing, `${name}="${value}"`)

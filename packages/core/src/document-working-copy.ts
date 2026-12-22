@@ -9,6 +9,8 @@ import {
   applyDocumentEdits,
   canonicaliseParagraphIdentities,
   commentsInText,
+  fillMissingIds,
+  isParagraphId,
   parseDocx,
   serialiseDocx,
   serialiseDocxWithCommentEdit,
@@ -39,7 +41,7 @@ export async function openWorkingCopy(bytes: Uint8Array): Promise<WorkingCopy> {
 export function hasLastingIds(model: DocumentModelWire) {
   const seen = new Set<string>()
   return editableParagraphs(model).every(({ sourceParaId }) => {
-    if (!sourceParaId || seen.has(sourceParaId)) return false
+    if (!isParagraphId(sourceParaId) || seen.has(sourceParaId)) return false
     seen.add(sourceParaId)
     return true
   })
@@ -75,14 +77,20 @@ export function dropLostComments(document: OoxmlDocument) {
   }
 }
 
+/** True if there were paragraphs or table rows without a lasting id. */
+function giveLastingIds(document: OoxmlDocument) {
+  const lasting = hasLastingIds(document.model)
+  if (!lasting) canonicaliseParagraphIdentities(document)
+  return fillMissingIds(document) || !lasting
+}
+
 /** Every paragraph is left with an id that later edits will not move. */
 export async function applyEditBatch(bytes: Uint8Array, batch: EditBatch) {
   const document = await parseDocx(bytes)
   const dropLost = dropLostComments(document)
   if ('decision' in batch || 'comment' in batch) {
     let lasting = document
-    if (!hasLastingIds(document.model)) {
-      canonicaliseParagraphIdentities(document)
+    if (giveLastingIds(document)) {
       lasting = await parseDocx(await serialiseDocx(document))
     }
     return 'decision' in batch
@@ -92,7 +100,7 @@ export async function applyEditBatch(bytes: Uint8Array, batch: EditBatch) {
   if ('tracked' in batch) {
     applyDocumentEdits(document, batch.operations, batch.tracked)
   } else if (batch.length > 0) applyDocumentEdits(document, batch)
-  if (!hasLastingIds(document.model)) canonicaliseParagraphIdentities(document)
+  giveLastingIds(document)
   return dropLost(await serialiseDocx(document))
 }
 

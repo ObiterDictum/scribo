@@ -340,7 +340,7 @@ export function nextDrawingId(source: CounterSource) {
 
 const packageParaIdCounters = new WeakMap<object, number>()
 
-export function nextParagraphId(document: OoxmlDocument) {
+export function paragraphIdsInUse(document: OoxmlDocument) {
   const used = new Set<string>()
   for (const part of document.sourceParts.values()) {
     if (part.kind !== 'xml' || !part.overlay) continue
@@ -351,6 +351,11 @@ export function nextParagraphId(document: OoxmlDocument) {
       }
     }
   }
+  return used
+}
+
+export function nextParagraphId(document: OoxmlDocument) {
+  const used = paragraphIdsInUse(document)
   const edits = editsBefore(document)
   let id = packageParaIdCounters.get(document) ?? 0
   for (;;) {
