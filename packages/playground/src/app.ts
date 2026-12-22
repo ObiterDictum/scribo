@@ -21,7 +21,8 @@ import {
   type HistoryReceipt,
   type SeparateDraft,
   type VersionMeta as DocumentVersionMeta,
-} from '@scribo/tracker'
+} from 'stet'
+import { docxFormat } from 'stet/docx'
 import {
   OoxmlError,
   applyDocumentEdits,
@@ -176,6 +177,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
     onVersion: library.saveVersion,
   })
   const tracker = createHistoryTracker(adapter, {
+    format: docxFormat,
     milestones: library.milestones,
     drafts: library.drafts,
   })

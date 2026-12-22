@@ -2,9 +2,8 @@ import { describe, expect, it } from 'bun:test'
 import { parseDocx } from '@scribo/ooxml'
 import JSZip from 'jszip'
 
-import { alignDrafts } from './combine-drafts'
-import { docxFormat } from './formats/docx/format'
-import type { CombineChoice } from './model'
+import { alignDrafts, type CombineChoice } from 'stet'
+import { docxFormat } from 'stet/docx'
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'

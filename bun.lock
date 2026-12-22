@@ -32,7 +32,7 @@
     },
     "packages/ooxml": {
       "name": "@scribo/ooxml",
-      "version": "0.0.0",
+      "version": "0.1.0-alpha.1",
       "dependencies": {
         "@scribo/contracts": "workspace:*",
         "fast-xml-parser": "^5.10.1",
@@ -47,13 +47,14 @@
         "@scribo/core": "workspace:*",
         "@scribo/ooxml": "workspace:*",
         "@scribo/react": "workspace:*",
-        "@scribo/tracker": "workspace:*",
         "react": "^19.2.0",
         "react-dom": "^19.2.5",
+        "stet": "https://github.com/ObiterDictum/stet/releases/download/v0.1.0-alpha.1/stet-0.1.0-alpha.1.tgz",
       },
       "devDependencies": {
         "@types/react": "^19.2.2",
         "@types/react-dom": "^19.2.3",
+        "jszip": "^3.10.1",
       },
     },
     "packages/react": {
@@ -72,27 +73,9 @@
         "react": "^19.0.0",
       },
     },
-    "packages/tracker": {
-      "name": "@scribo/tracker",
-      "version": "0.0.0",
-      "dependencies": {
-        "@scribo/contracts": "workspace:*",
-        "@scribo/core": "workspace:*",
-        "@scribo/ooxml": "workspace:*",
-        "zod": "^4.3.6",
-      },
-      "devDependencies": {
-        "@types/react": "^19.2.2",
-        "jszip": "^3.10.1",
-        "react": "^19.2.2",
-      },
-      "peerDependencies": {
-        "react": "^19.0.0",
-      },
-      "optionalPeers": [
-        "react",
-      ],
-    },
+  },
+  "overrides": {
+    "@scribo/ooxml": "workspace:*",
   },
   "packages": {
     "@babel/code-frame": ["@babel/code-frame@8.1.8", "", { "dependencies": { "@babel/helper-validator-identifier": "^8.1.8", "js-tokens": "^10.0.0" } }, "sha512-hGrKOLATDcAKhbZEZOvVCXmdPaDKNoD415hYBRtZ8uzfDmibQ9kYYOnemmQ/jQMrcocBrZc2cXuSyEjQB3+6nw=="],
@@ -211,8 +194,6 @@
 
     "@scribo/react": ["@scribo/react@workspace:packages/react"],
 
-    "@scribo/tracker": ["@scribo/tracker@workspace:packages/tracker"],
-
     "@types/bun": ["@types/bun@1.4.2", "", { "dependencies": { "bun-types": "1.4.2" } }, "sha512-GimotNn7+ZV0uVArItBbriZsR1oNf0+WTzPkdcFrzShI7k2norL0uzEaJT8T33dWr7O/c9ZDuAFQrctKCi72oQ=="],
 
     "@types/node": ["@types/node@22.20.8", "", { "dependencies": { "undici-types": "~6.21.0" } }, "sha512-HIbu2jGjtyPQptTmB/D/rtGXwdz5ZRxQ9AkMJCT/t7jNNg/+91X+pOBGV9/PC1Qt78QXrnptUfkssoDQyWgsAA=="],
@@ -276,6 +257,8 @@
     "scheduler": ["scheduler@0.28.0", "", {}, "sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw=="],
 
     "setimmediate": ["setimmediate@1.0.5", "", {}, "sha512-MATJdZp8sLqDl/68LfQmbP8zKPLQNV6BIZoIgrscFDQ+RsvK/BxeDQOgyxKKoh0y/8h3BqVFnCqQ/gd+reiIXA=="],
+
+    "stet": ["stet@https://github.com/ObiterDictum/stet/releases/download/v0.1.0-alpha.1/stet-0.1.0-alpha.1.tgz", { "dependencies": { "@scribo/ooxml": "https://github.com/ObiterDictum/scribo/releases/download/ooxml-v0.1.0-alpha.1/scribo-ooxml-0.1.0-alpha.1.tgz", "zod": "^4.3.6" }, "peerDependencies": { "react": "^19.0.0" }, "optionalPeers": ["react"] }, "sha512-SYTnN6PIJ2uYZG69QvfK+EynDJhl4TBKMQFfuoIAyaTmMe2mEzsmS6XVVILajLt0QVshU2e6/QJhLWRUC5wUSg=="],
 
     "string_decoder": ["string_decoder@1.1.1", "", { "dependencies": { "safe-buffer": "~5.1.0" } }, "sha512-n/ShnvDi6FHbbVfviro+WojiFzv+s8MPMHBczVePfUpDJLwoLT0ht1l4YwBCbi8pJAveEEdnkHyPyTP/mzRfwg=="],
 
