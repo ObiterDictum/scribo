@@ -1302,6 +1302,12 @@ body {
   font-size: 12px;
 }
 
+.pg-renumbered {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pg-tracked-list {
   display: grid;
   margin: 0;

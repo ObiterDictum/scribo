@@ -31,6 +31,7 @@ function UntrackedChange({ change }: { readonly change: ParagraphComparison }) {
   return (
     <li className={`pg-diff-paragraph is-${change.kind}`}>
       <Redline deltas={change.deltas} />
+      {change.moved ? <span className="pg-diff-note">Also moved</span> : null}
       {change.formatChanged ? (
         <span className="pg-diff-note">Style changed</span>
       ) : null}
