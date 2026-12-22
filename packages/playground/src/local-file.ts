@@ -1,3 +1,5 @@
+import { browserStore, settled } from './browser-store'
+
 /** A document's own file on this computer. */
 export type LocalFile = {
   readonly handle: FileSystemFileHandle
@@ -31,7 +33,6 @@ const PICKER = {
     },
   ],
 }
-const STORE = 'files'
 
 const pickers = () => window as unknown as FilePickers
 
@@ -95,35 +96,16 @@ export async function writeFile(handle: FileSystemFileHandle, content: Blob) {
   return (await handle.getFile()).lastModified
 }
 
-function settled<T>(request: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
-  })
-}
-
-let database: Promise<IDBDatabase> | undefined
-
-/** Browsers can keep hold of a file between visits only in IndexedDB. */
-async function files(mode: IDBTransactionMode) {
-  database ??= (() => {
-    const opening = indexedDB.open('scribo', 1)
-    opening.onupgradeneeded = () => opening.result.createObjectStore(STORE)
-    return settled(opening)
-  })()
-  return (await database).transaction(STORE, mode).objectStore(STORE)
-}
-
 export async function fileOf(documentId: string): Promise<LocalFile | null> {
   const found: unknown = await settled(
-    (await files('readonly')).get(documentId),
+    (await browserStore('files', 'readonly')).get(documentId),
   )
   return (found as LocalFile | undefined) ?? null
 }
 
 /** The document a file belongs to, however the person came to open it again. */
 export async function documentOf(handle: FileSystemFileHandle) {
-  const store = await files('readonly')
+  const store = await browserStore('files', 'readonly')
   const [ids, links] = await Promise.all([
     settled(store.getAllKeys()),
     settled(store.getAll()) as Promise<LocalFile[]>,
@@ -139,7 +121,7 @@ export async function documentOf(handle: FileSystemFileHandle) {
 /** A file belongs to one document, so any other document lets go of it. */
 export async function rememberFile(documentId: string, file: LocalFile) {
   const previous = await documentOf(file.handle)
-  const store = await files('readwrite')
+  const store = await browserStore('files', 'readwrite')
   if (previous && previous.documentId !== documentId) {
     store.delete(previous.documentId)
   }
@@ -147,5 +129,5 @@ export async function rememberFile(documentId: string, file: LocalFile) {
 }
 
 export async function forgetFile(documentId: string) {
-  await settled((await files('readwrite')).delete(documentId))
+  await settled((await browserStore('files', 'readwrite')).delete(documentId))
 }
