@@ -122,6 +122,16 @@ export class PartIndex {
     )
   }
 
+  /** True when a paragraph holds anything, deleted or not. */
+  hasContent(paragraph: XmlElement) {
+    return this.descendantsOfParagraph(paragraph).some(
+      (element) =>
+        element.localName === 'oMath' ||
+        (isWord(element, 'r') &&
+          this.childrenOf(element).some((child) => !isWord(child, 'rPr'))),
+    )
+  }
+
   private hasDeletedParagraphMark(paragraph: XmlElement) {
     const properties = this.childrenOf(paragraph).find((element) =>
       isWord(element, 'pPr'),

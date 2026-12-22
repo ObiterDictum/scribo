@@ -71,7 +71,8 @@ export function parseStory(
     (element) =>
       isWord(element, 'p') &&
       !index.inTrackedChange(element) &&
-      !index.isDeletedParagraph(element) &&
+      // One with words is shown with them struck out.
+      !(index.isDeletedParagraph(element) && !index.hasContent(element)) &&
       !index.isInsideFallback(element),
   )) {
     const parsed = parseParagraph(

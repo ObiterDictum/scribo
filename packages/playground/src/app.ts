@@ -10,6 +10,7 @@ import {
 import {
   DocumentPersistenceError,
   applyEditBatch,
+  dropLostComments,
   createInMemoryDocumentPersistenceAdapter,
   type EditBatch,
 } from '@scribo/core'
@@ -998,6 +999,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
         bytes = await applyEditBatch(bytes, stage)
       }
       const document = await parseDocx(bytes)
+      const dropLost = dropLostComments(document)
       if (operations.length > 0) {
         applyDocumentEdits(
           document,
@@ -1010,7 +1012,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
             : undefined,
         )
       }
-      editedBytes = await serialiseDocx(document)
+      editedBytes = await dropLost(await serialiseDocx(document))
     } catch (error) {
       if (error instanceof OoxmlError) {
         return errorResponse(400, error.message, error.code)

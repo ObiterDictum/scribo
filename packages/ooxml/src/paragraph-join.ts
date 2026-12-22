@@ -30,15 +30,30 @@ export function paragraphBefore(
   document: OoxmlDocument,
   anchor: ParagraphAnchor,
 ) {
-  const { before } = neighbours(document, anchor)
-  const found = [...document.paragraphAnchors.values()].find(
-    ({ partName, paragraphRange }) =>
-      partName === anchor.partName &&
-      paragraphRange.start === before.paragraph.start,
+  const { source } = requireEditablePart(document, anchor.partName).overlay
+  const elements = parseXmlElements(source)
+  const children = childrenByParent(elements)
+  const listed = new Map(
+    [...document.paragraphAnchors.values()]
+      .filter(({ partName }) => partName === anchor.partName)
+      .map((item) => [item.paragraphRange.start, item]),
   )
-  if (!found || before.endsSection)
-    throw new OoxmlError('model-node-not-editable')
-  return found
+  let paragraph = elements.find(
+    (element) =>
+      isWord(element, 'p') && element.start === anchor.paragraphRange.start,
+  )
+  // An empty paragraph recorded as deleted is there, but is not listed.
+  for (;;) {
+    paragraph = paragraph && precedingParagraph(children, paragraph)
+    if (
+      !paragraph ||
+      !isWord(paragraph, 'p') ||
+      paragraphShell(children, paragraph).endsSection
+    )
+      throw new OoxmlError('model-node-not-editable')
+    const found = listed.get(paragraph.start)
+    if (found) return found
+  }
 }
 
 /**

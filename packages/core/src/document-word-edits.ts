@@ -396,10 +396,35 @@ export function paragraphJoinRefusal(
   ) {
     return 'structure'
   }
-  const head = blockRuns(model, state, previousId)
-  const moving = blockRuns(model, state, paragraphId)
-  if (!canJoinParagraphRuns(head, moving)) return 'join-formatting'
-  return null
+  return canJoinWords(model, state, previousId, paragraphId)
+    ? null
+    : 'join-formatting'
+}
+
+/** Whether a comment starts or ends in a paragraph. */
+export function holdsCommentEnds(
+  model: DocumentModelWire,
+  paragraphId: string,
+) {
+  return !!editableParagraph(model, paragraphId)?.preservedXmlFragments.some(
+    (xml) => /^<(?:[^\s:>/]+:)?commentRange(?:Start|End)\b/u.test(xml),
+  )
+}
+
+/** Whether a paragraph is only words, which can be typed onto another. */
+export function canJoinWords(
+  model: DocumentModelWire,
+  state: EditorState,
+  previousId: string,
+  paragraphId: string,
+) {
+  return (
+    !holdsCommentEnds(model, paragraphId) &&
+    canJoinParagraphRuns(
+      blockRuns(model, state, previousId),
+      blockRuns(model, state, paragraphId),
+    )
+  )
 }
 
 export function holdsTrackedChanges(

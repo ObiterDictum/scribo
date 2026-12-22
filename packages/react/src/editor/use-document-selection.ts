@@ -6,9 +6,10 @@ import {
 } from 'react'
 import type { DocumentModelWire } from '@scribo/contracts'
 import {
-  applyPasteText,
+  applyPasteOverDocumentRange,
   applyReplaceDocumentRange,
   applySplitOverDocumentRange,
+  applyUnjoinedDocumentRange,
   blockText,
   documentRangeRefusal,
   orderedSelection,
@@ -49,6 +50,14 @@ export function useDocumentSelection(input: {
     start: SelectionEndpoint,
     end: SelectionEndpoint,
   ) => void
+  /** Commits an edit whose two ends only the document itself can join. */
+  onUnjoined:
+    | ((
+        result: EditorResult,
+        start: SelectionEndpoint,
+        end: SelectionEndpoint,
+      ) => void)
+    | undefined
   onRefused: (message: string) => void
 }) {
   const { model, state, paragraphId, readOnly, desk, newId } = input
@@ -83,9 +92,20 @@ export function useDocumentSelection(input: {
       start: SelectionEndpoint,
       end: SelectionEndpoint,
     ) => EditorResult | undefined,
+    /** What goes in place of the selection, when it is in one paragraph. */
+    text?: string,
   ): boolean => {
     if (!selection) return false
     const { start, end } = orderedSelection(context.order, selection)
+    const apart =
+      text === undefined || !input.onUnjoined
+        ? undefined
+        : applyUnjoinedDocumentRange(model, state, start, end, text)
+    if (apart) {
+      setStored(null)
+      input.onUnjoined?.(apart, start, end)
+      return true
+    }
     const result = apply(start, end)
     if (!result) {
       const refusal = documentRangeRefusal(model, state, start, end)
@@ -97,21 +117,19 @@ export function useDocumentSelection(input: {
     input.onCommit(result, start, end)
     return true
   }
-  const replace = (text: string) =>
-    edit((start, end) => {
-      if (!text.includes('\n'))
-        return applyReplaceDocumentRange(model, state, start, end, text)
-      const cleared = applyReplaceDocumentRange(model, state, start, end, '')
-      if (!cleared) return undefined
-      const { paragraphId: id, offset } = cleared.caret
-      return applyPasteText(
-        model,
-        cleared.state,
-        { paragraphId: id, from: offset, to: offset },
-        text,
-        newId,
-      )
-    })
+  const write = (text: string) =>
+    edit(
+      (start, end) => applyReplaceDocumentRange(model, state, start, end, text),
+      text,
+    )
+  const replace = (pasted: string) => {
+    const text = pasted.replace(/\r\n?/gu, '\n').replace(/\n$/u, '')
+    return text.includes('\n')
+      ? edit((start, end) =>
+          applyPasteOverDocumentRange(model, state, start, end, text, newId),
+        )
+      : write(text)
+  }
   const copy = (clipboard: DataTransfer | null): boolean => {
     if (!selection || !clipboard) return false
     clipboard.setData('text/plain', selectionPlainText(context, selection))
@@ -133,12 +151,7 @@ export function useDocumentSelection(input: {
     if (whole) select(whole)
   })
   const replaceRange = useLatestCallback((text: string) => void replace(text))
-  const lineBreak = useLatestCallback(
-    () =>
-      void edit((start, end) =>
-        applyReplaceDocumentRange(model, state, start, end, '\n'),
-      ),
-  )
+  const lineBreak = useLatestCallback(() => void write('\n'))
   const split = useLatestCallback(
     () =>
       void edit((start, end) =>

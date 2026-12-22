@@ -5,14 +5,16 @@ import {
   storyBodyParagraphIds,
   storyFlowOrder,
 } from './document-story-flow'
-import { canJoinParagraphRuns } from './document-run-fidelity'
 import { revisionOnlyParagraph } from './document-inline-index'
 import { editableParagraph } from './document-model-text'
 import {
   applyReplaceRange,
+  applyPasteText,
   applySplitParagraph,
   blockRuns,
   blockText,
+  canJoinWords,
+  holdsCommentEnds,
   holdsTrackedChanges,
   joinIntoPrevious,
   type JoinRefusal,
@@ -76,9 +78,8 @@ export function documentRangeRefusal(
     ) {
       return null
     }
-    const head = blockRuns(model, state, from.paragraphId)
-    const moving = blockRuns(model, state, to.paragraphId)
-    if (!canJoinParagraphRuns(head, moving)) return 'join-formatting'
+    if (!canJoinWords(model, state, from.paragraphId, to.paragraphId))
+      return 'join-formatting'
   }
   return null
 }
@@ -132,36 +133,139 @@ export function applyReplaceDocumentRange(
     )
   }
 
-  let current = trimSuffix(model, state, from.paragraphId, from.offset)
+  let current: EditorState
   if (to.offset >= blockText(model, state, to.paragraphId).length) {
-    current = remove(current, startIndex + 1, endIndex + 1)
+    current = remove(
+      trimSuffix(model, state, from.paragraphId, from.offset),
+      startIndex + 1,
+      endIndex + 1,
+    )
   } else {
-    current = trimPrefix(model, current, to.paragraphId, to.offset)
-    current = remove(current, startIndex + 1, endIndex)
+    current = removeBetween(model, state, from, to, order)
     const joined = joinIntoPrevious(model, current, to.paragraphId)
     if (!joined) return undefined
     current = joined.state
   }
 
-  const insertAt = Math.min(
-    from.offset,
-    blockText(model, current, from.paragraphId).length,
-  )
-  if (insert !== '') {
-    current = writeRange(
-      model,
-      current,
-      from.paragraphId,
-      blockRuns(model, current, from.paragraphId),
-      insertAt,
-      insertAt,
-      insert,
+  return writeAt(model, current, from, insert)
+}
+
+/** Takes the words of a range out, and leaves the two ends as paragraphs. */
+function removeBetween(
+  model: DocumentModelWire,
+  state: EditorState,
+  from: EditorCaret,
+  to: EditorCaret,
+  order: readonly string[],
+) {
+  return order
+    .slice(order.indexOf(from.paragraphId) + 1, order.indexOf(to.paragraphId))
+    .reduce(
+      removeParagraph,
+      trimPrefix(
+        model,
+        trimSuffix(model, state, from.paragraphId, from.offset),
+        to.paragraphId,
+        to.offset,
+      ),
     )
-  }
+}
+
+function writeAt(
+  model: DocumentModelWire,
+  state: EditorState,
+  { paragraphId, offset }: EditorCaret,
+  insert: string,
+): EditorResult {
+  const at = Math.min(offset, blockText(model, state, paragraphId).length)
   return {
-    state: current,
-    caret: { paragraphId: from.paragraphId, offset: insertAt + insert.length },
+    state:
+      insert === ''
+        ? state
+        : writeRange(
+            model,
+            state,
+            paragraphId,
+            blockRuns(model, state, paragraphId),
+            at,
+            at,
+            insert,
+          ),
+    caret: { paragraphId, offset: at + insert.length },
   }
+}
+
+/**
+ * Does as much of a replacement as typing can when the range holds something,
+ * such as part of a comment, that only the document itself can keep in place. The
+ * two ends are left as paragraphs next to each other, to be joined there.
+ */
+export function applyUnjoinedDocumentRange(
+  model: DocumentModelWire,
+  state: EditorState,
+  from: EditorCaret,
+  to: EditorCaret,
+  insert: string,
+): EditorResult | undefined {
+  const order = storyFlowOrder(
+    model,
+    state.inserts,
+    state.deletedParagraphIds,
+    from.paragraphId,
+  )
+  const between = order.slice(
+    order.indexOf(from.paragraphId) + 1,
+    order.indexOf(to.paragraphId),
+  )
+  const refusal = documentRangeRefusal(model, state, from, to)
+  // A comment that ends in between must not take in the words joined on.
+  const cutsComment =
+    refusal === null &&
+    from.offset > 0 &&
+    to.offset < blockText(model, state, to.paragraphId).length &&
+    between.some((id) => holdsCommentEnds(model, id))
+  if (refusal !== 'join-formatting' && !cutsComment) return undefined
+  return writeAt(
+    model,
+    removeBetween(model, state, from, to, order),
+    from,
+    insert,
+  )
+}
+
+/** Puts several lines in place of a range, each a paragraph of its own. */
+export function applyPasteOverDocumentRange(
+  model: DocumentModelWire,
+  state: EditorState,
+  from: EditorCaret,
+  to: EditorCaret,
+  text: string,
+  newParagraphId: () => string,
+): EditorResult | undefined {
+  const lines = text.replace(/\r\n?/gu, '\n').replace(/\n$/u, '').split('\n')
+  const apart =
+    lines.length > 1
+      ? applyUnjoinedDocumentRange(model, state, from, to, '')
+      : undefined
+  const cleared = apart ?? applyReplaceDocumentRange(model, state, from, to, '')
+  if (!cleared) return undefined
+  const { paragraphId, offset } = cleared.caret
+  const pasted = applyPasteText(
+    model,
+    cleared.state,
+    { paragraphId, from: offset, to: offset },
+    (apart ? lines.slice(0, -1) : lines).join('\n'),
+    newParagraphId,
+  )
+  // The last line goes in front of what is left of the last paragraph.
+  return pasted && apart
+    ? writeAt(
+        model,
+        pasted.state,
+        { paragraphId: to.paragraphId, offset: 0 },
+        lines.at(-1) ?? '',
+      )
+    : pasted
 }
 
 export function applySplitOverDocumentRange(
@@ -171,6 +275,12 @@ export function applySplitOverDocumentRange(
   to: EditorCaret,
   newParagraphId: string,
 ): EditorResult | undefined {
+  const apart = applyUnjoinedDocumentRange(model, state, from, to, '')
+  if (apart)
+    return {
+      state: apart.state,
+      caret: { paragraphId: to.paragraphId, offset: 0 },
+    }
   const deleted = applyReplaceDocumentRange(model, state, from, to, '')
   if (!deleted) return undefined
   return applySplitParagraph(

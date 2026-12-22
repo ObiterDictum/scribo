@@ -29,6 +29,7 @@ import {
   pageBreakInsertion,
   pageNumberInsertion,
   paragraphPlainText,
+  nextParagraphJoin,
   paragraphJoin,
   paragraphSplit,
   pastedCitationInsertion,
@@ -151,6 +152,8 @@ export function useEditorInsertions(context: InsertContext): {
   /** These can be recorded as tracked changes. */
   splitParagraph: (at: EditorCaret) => void
   joinParagraph: (paragraphId: string) => void
+  /** Joins the paragraph after the caret's to it. Says whether it did. */
+  joinNext: (at: EditorCaret) => Promise<boolean>
   /** Reads a paste as citations, when it is one and could go here. */
   readPaste: (data: string) => PastedCitations | undefined
   /** Styles a paste once it is in the document as plain words. */
@@ -589,6 +592,18 @@ export function useEditorInsertions(context: InsertContext): {
       ).then((joined) => {
         if (joined && trackChanges) context.onNotice(JOIN_RECORDED)
       }),
+    joinNext: (at) => {
+      const { model: typedInto, editorState: typed } = context
+      return run(
+        nextParagraphJoin(),
+        at,
+        // Words typed since would be recorded, and the caret lose its place.
+        trackChanges
+          ? (now) => now.model === typedInto && now.editorState === typed
+          : undefined,
+        true,
+      )
+    },
     readPaste,
     stylePaste: setPasted,
     onTyped,
