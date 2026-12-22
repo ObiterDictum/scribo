@@ -1,0 +1,193 @@
+import { useMemo, useRef, useState } from 'react'
+import type { ChangeDecision, DocumentModelWire } from '@scribo/contracts'
+import {
+  reviewItems,
+  stageDecision,
+  type EditorCaret,
+  type EditorState,
+  type FormatDrafts,
+  type ReviewItem,
+} from '@scribo/core'
+
+import { useLatestCallback } from '../use-latest-callback'
+import type { EditorWorkingCopy } from '../use-working-copy'
+import { revealParagraph } from './document-actions'
+import type { InlineReview } from './inline-change-review'
+import type { DocumentReviewToolbar } from './ribbon-types'
+
+type ReviewContext = {
+  model: DocumentModelWire
+  editorState: EditorState
+  formatDrafts: FormatDrafts
+  workingCopy: EditorWorkingCopy | undefined
+  readOnly: boolean
+  /** Who is typing, when that is being tracked. */
+  tracked: string | undefined
+  caret: EditorCaret | null
+  onStaged: (model: DocumentModelWire, caret?: EditorCaret) => void
+  onNotice: (message: string) => void
+  /** A change was chosen in the document. */
+  onSelect: () => void
+}
+
+type Decision = ChangeDecision['decision']
+
+export type ChangeReview = {
+  items: readonly ReviewItem[]
+  active: ReviewItem | undefined
+  /** Why nothing can be decided now. */
+  unavailable: string | undefined
+  select: (item: ReviewItem) => void
+  decide: (items: readonly ReviewItem[], decision: Decision) => void
+  toolbar: DocumentReviewToolbar
+  inline: InlineReview
+}
+
+const UNDECIDABLE = 'This change can only be decided in Word.'
+
+export function useChangeReview(context: ReviewContext): ChangeReview {
+  const { model, readOnly, workingCopy } = context
+  const items = useMemo(() => reviewItems(model), [model])
+  const [index, setIndex] = useState<number | null>(null)
+  const [deciding, setDeciding] = useState(false)
+  const latest = useRef(context)
+  latest.current = context
+
+  // Deciding on one change leaves the next in its place.
+  const activeIndex =
+    index === null || items.length === 0
+      ? null
+      : Math.min(index, items.length - 1)
+  const active = activeIndex === null ? undefined : items[activeIndex]
+  const decidable = items.filter((item) => !item.undecidable)
+
+  const unavailable = readOnly
+    ? 'This document can’t be edited.'
+    : !workingCopy
+      ? 'Changes can’t be decided here.'
+      : items.length === 0
+        ? 'There are no tracked changes.'
+        : undefined
+
+  const goTo = (next: number) => {
+    const item = items[next]
+    if (!item) return
+    setIndex(next)
+    if (item.paragraphId) revealParagraph(item.paragraphId)
+  }
+  const step = (direction: -1 | 1) =>
+    goTo(
+      activeIndex === null
+        ? direction === 1
+          ? 0
+          : items.length - 1
+        : activeIndex + direction,
+    )
+
+  const decide = useLatestCallback(
+    async (chosen: readonly ReviewItem[], decision: Decision) => {
+      const start = latest.current
+      const changeIds = chosen
+        .filter((item) => !item.undecidable)
+        .flatMap((item) => item.changeIds)
+      if (!start.workingCopy || start.readOnly || deciding) return
+      if (changeIds.length === 0) return
+      const first = chosen[0]
+      if (chosen.length === 1 && first) setIndex(items.indexOf(first))
+      setDeciding(true)
+      try {
+        const staged = await stageDecision(
+          {
+            model: start.model,
+            state: start.editorState,
+            format: start.formatDrafts,
+          },
+          start.caret,
+          { decision, changeIds },
+          start.workingCopy.stage,
+          start.tracked === undefined
+            ? undefined
+            : { author: start.tracked, date: new Date().toISOString() },
+        )
+        const now = latest.current
+        if (
+          now.model !== start.model ||
+          now.editorState !== start.editorState ||
+          now.formatDrafts !== start.formatDrafts ||
+          now.readOnly
+        ) {
+          now.onNotice('The document changed. Try that again.')
+          return
+        }
+        now.onStaged(staged.model, staged.caret)
+      } catch {
+        latest.current.onNotice(
+          'That change couldn’t be decided. Nothing was changed.',
+        )
+      } finally {
+        setDeciding(false)
+      }
+    },
+  )
+
+  const indexOf = (changeId: string) =>
+    items.findIndex((item) => item.changeIds.includes(changeId))
+  const selectChange = useLatestCallback((changeId: string) => {
+    const found = indexOf(changeId)
+    if (found < 0) return
+    setIndex(found)
+    latest.current.onSelect()
+  })
+  const moveChange = useLatestCallback((fromId: string, direction: -1 | 1) =>
+    goTo(indexOf(fromId) + direction),
+  )
+  const tabChangeId = (active ?? items[0])?.changeIds[0]
+  const inline = useMemo<InlineReview>(
+    () => ({
+      isActive: (changeId) => active?.changeIds.includes(changeId) ?? false,
+      ...(tabChangeId === undefined ? {} : { tabChangeId }),
+      selectChange,
+      moveChange,
+    }),
+    [active, tabChangeId, selectChange, moveChange],
+  )
+
+  const targetUnavailable =
+    unavailable ??
+    (!active
+      ? 'Choose a change first.'
+      : active.undecidable
+        ? UNDECIDABLE
+        : undefined)
+  const decideActive = (decision: Decision) => () => {
+    if (active) void decide([active], decision)
+  }
+  const bulkUnavailable =
+    unavailable ?? (decidable.length === 0 ? UNDECIDABLE : undefined)
+
+  return {
+    items,
+    active,
+    unavailable: deciding ? 'Working…' : unavailable,
+    select: (item) => goTo(items.indexOf(item)),
+    decide: (chosen, decision) => void decide(chosen, decision),
+    toolbar: {
+      ...(unavailable ? { unavailable } : {}),
+      ...(bulkUnavailable ? { bulkUnavailable } : {}),
+      ...(targetUnavailable ? { targetUnavailable } : {}),
+      undecidableCount: items.length - decidable.length,
+      canPrevious:
+        items.length > 0 && (activeIndex === null || activeIndex > 0),
+      canNext:
+        items.length > 0 &&
+        (activeIndex === null || activeIndex < items.length - 1),
+      onPreviousChange: () => step(-1),
+      onNextChange: () => step(1),
+      onAcceptChange: decideActive('accept'),
+      onRejectChange: decideActive('reject'),
+      onAcceptAll: () => void decide(items, 'accept'),
+      onRejectAll: () => void decide(items, 'reject'),
+    },
+    inline,
+  }
+}

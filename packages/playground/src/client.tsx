@@ -2855,6 +2855,7 @@ function App() {
               initialDraft={initialDraft}
               trackChanges={trackChanges}
               onTrackChangesChange={setTrackChanges}
+              author={personaFor(authorId).name}
               onSave={() => void saveEdit()}
               canSave={canSave}
               saving={saving}

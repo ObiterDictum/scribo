@@ -2900,26 +2900,78 @@ button:disabled {
 }
 
 .scribo-changes-panel {
+  display: flex;
+  flex-direction: column;
   height: 100%;
   overflow: auto;
   background: var(--scribo-surface);
   font-family: var(--scribo-font-sans);
 }
 
-.scribo-change-row:hover {
-  border-color: var(--scribo-line-strong);
-  background: var(--scribo-fill);
+.scribo-changes-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--scribo-line);
 }
 
-.scribo-change-kind {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: var(--scribo-radius-pill);
-  background: var(--scribo-fill);
-  color: var(--scribo-muted);
+.scribo-changes-head h2 {
+  flex: 1;
   font-weight: 600;
-  text-transform: capitalize;
+}
+
+.scribo-change {
+  position: relative;
+  border-bottom: 1px solid var(--scribo-line);
+}
+
+.scribo-change:hover {
+  background: var(--scribo-hover);
+}
+
+.scribo-change[data-active] {
+  background: var(--scribo-accent-soft);
+}
+
+.scribo-change-row {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 16px;
+  color: var(--scribo-ink);
+  text-align: left;
+}
+
+.scribo-change-who {
+  color: var(--scribo-muted);
+}
+
+.scribo-change-words {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow-wrap: anywhere;
+}
+
+.scribo-change-actions {
+  display: flex;
+  gap: 14px;
+  padding: 0 16px 10px;
+}
+
+.scribo-link-button {
+  color: var(--scribo-accent);
+  font-size: var(--scribo-text-caption);
+}
+
+.scribo-link-button:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.scribo-link-button:disabled {
+  opacity: 0.5;
 }
 
 .scribo-status-flag {

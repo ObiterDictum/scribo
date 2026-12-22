@@ -22,7 +22,7 @@ export type EditorWorkingCopy = {
   /** Works out the result of some edits. Nothing changes on screen. */
   stage: (
     model: DocumentModelWire,
-    operations: readonly DocumentEditOperation[],
+    batch: EditBatch,
   ) => Promise<DocumentModelWire>
   /** Puts a staged document, or the saved one, on screen. */
   show: (model: DocumentModelWire) => void
@@ -36,7 +36,9 @@ export type WorkingCopyState = EditorWorkingCopy & {
   /** The insertions, in order. Each batch applies to the result of the last. */
   batches: readonly EditBatch[]
   /** What `pending` leaves to put right in the citations before saving. */
-  refreshCitations: (pending: EditBatch) => Promise<EditBatch[]>
+  refreshCitations: (
+    pending: readonly DocumentEditOperation[],
+  ) => Promise<EditBatch[]>
 }
 
 const NO_BATCHES: readonly EditBatch[] = []
@@ -77,10 +79,7 @@ export function useWorkingCopy(
   })
 
   const stage = useLatestCallback(
-    async (
-      of: DocumentModelWire,
-      operations: readonly DocumentEditOperation[],
-    ) => {
+    async (of: DocumentModelWire, batch: EditBatch) => {
       const document = open.current
       if (!document) throw new Error('No document is open.')
       let copy = document.copies.get(of)
@@ -91,7 +90,7 @@ export function useWorkingCopy(
         copy = { ...(await openWorkingCopy(await savedBytes())), model: of }
         document.copies.set(of, copy)
       }
-      const next = await editWorkingCopy(copy, operations)
+      const next = await editWorkingCopy(copy, batch)
       document.copies.set(next.model, next)
       return next.model
     },
@@ -107,17 +106,19 @@ export function useWorkingCopy(
     )
   })
 
-  const refreshCitations = useLatestCallback(async (pending: EditBatch) => {
-    const cites =
-      model &&
-      (documentCitations(model).length > 0 || tablesIn(model).length > 0)
-    if (!cites || pending.length === 0) return []
-    let next = await stage(model, pending)
-    const updates = citationUpdates(next)
-    if (updates.length > 0) next = await stage(next, updates)
-    const { batches } = await refreshCitationTables(next, stage)
-    return updates.length > 0 ? [updates, ...batches] : batches
-  })
+  const refreshCitations = useLatestCallback(
+    async (pending: readonly DocumentEditOperation[]) => {
+      const cites =
+        model &&
+        (documentCitations(model).length > 0 || tablesIn(model).length > 0)
+      if (!cites || pending.length === 0) return []
+      let next = await stage(model, pending)
+      const updates = citationUpdates(next)
+      if (updates.length > 0) next = await stage(next, updates)
+      const { batches } = await refreshCitationTables(next, stage)
+      return updates.length > 0 ? [updates, ...batches] : batches
+    },
+  )
 
   const imageUrls = useImageUrls(model, () =>
     current ? Promise.resolve(current.bytes) : savedBytes(),

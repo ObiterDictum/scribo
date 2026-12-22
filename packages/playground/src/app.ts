@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import {
+  documentEditBatchSchema,
   documentEditOperationsSchema,
   type DocumentEditOperation,
   type DocumentModelWire,
@@ -10,6 +11,7 @@ import {
   DocumentPersistenceError,
   applyEditBatch,
   createInMemoryDocumentPersistenceAdapter,
+  type EditBatch,
 } from '@scribo/core'
 import {
   TrackerRefusalError,
@@ -938,18 +940,21 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
     if (!Array.isArray(stages) || stages.length > MAX_EDIT_STAGES) {
       return errorResponse(400, 'Invalid stages.', 'invalid_edit_request')
     }
-    const parsedStages: DocumentEditOperation[][] = []
+    const parsedStages: EditBatch[] = []
+    let operations: readonly DocumentEditOperation[] = []
     const batches: unknown[] = [...stages, body.operations]
     for (const [index, batch] of batches.entries()) {
+      const last = index === stages.length
       const mayBeEmpty = stages.length > 0
       if (mayBeEmpty && Array.isArray(batch) && batch.length === 0) {
-        parsedStages.push([])
+        if (!last) parsedStages.push([])
         continue
       }
-      const parsed = documentEditOperationsSchema.safeParse(batch)
+      const parsed = last
+        ? documentEditOperationsSchema.safeParse(batch)
+        : documentEditBatchSchema.safeParse(batch)
       if (!parsed.success) {
-        const name =
-          index < stages.length ? ['stages', String(index)] : undefined
+        const name = last ? undefined : ['stages', String(index)]
         return errorResponse(
           400,
           'Invalid edit operations.',
@@ -962,9 +967,9 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
           },
         )
       }
-      parsedStages.push(parsed.data)
+      if (last) operations = parsed.data as DocumentEditOperation[]
+      else parsedStages.push(parsed.data)
     }
-    const operations = parsedStages.pop() ?? []
     const reasonResult = parseOptionalReason(body.reason)
     if (!reasonResult.ok) {
       return errorResponse(400, reasonResult.error, 'invalid_edit_request')

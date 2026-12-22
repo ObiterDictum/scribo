@@ -2,62 +2,22 @@ import {
   createContext,
   useContext,
   useLayoutEffect,
-  useMemo,
   useRef,
   type ReactNode,
 } from 'react'
 import { markBreaks, type InlineSpan } from '@scribo/core'
 import { reviewerStyle } from '@scribo/core'
 
-export interface ChangeReview {
-  changes: ReadonlyArray<{ id: string }>
-  activeChangeId?: string
-  inlineTabChangeId?: string
-  unavailable?: string | null
-  bulkUnavailable?: string
-  targetUnavailable?: string
-  undecidableCount: number
-  canPrevious: boolean
-  canNext: boolean
-  goTo: (index: number) => void
-  goToAdjacentInline: (fromId: string, direction: -1 | 1) => void
-  goToPrevious: () => void
-  goToNext: () => void
-  decideCurrent: (action: 'accept' | 'reject') => void
-  requestBulkDecision: (action: 'accept' | 'reject') => void
-}
-
-export const InlineChangeReview = createContext<{
-  activeChangeId?: string
+/** How the words of a change respond to the reader. */
+export type InlineReview = {
+  isActive: (changeId: string) => boolean
+  /** The one change that Tab reaches; arrow keys go on from there. */
   tabChangeId?: string
-  moveChange?: (fromId: string, direction: -1 | 1) => void
-  selectChange: (id: string) => void
-} | null>(null)
-
-export function useInlineReviewValue(
-  review: ChangeReview,
-  openPanel: () => void,
-) {
-  const reviewRef = useRef(review)
-  reviewRef.current = review
-  const openPanelRef = useRef(openPanel)
-  openPanelRef.current = openPanel
-  return useMemo(
-    () => ({
-      activeChangeId: review.activeChangeId,
-      tabChangeId: review.inlineTabChangeId,
-      moveChange: (fromId: string, direction: -1 | 1) =>
-        reviewRef.current.goToAdjacentInline(fromId, direction),
-      selectChange: (id: string) => {
-        const current = reviewRef.current
-        const index = current.changes.findIndex((change) => change.id === id)
-        if (index >= 0) current.goTo(index)
-        openPanelRef.current()
-      },
-    }),
-    [review.activeChangeId, review.inlineTabChangeId],
-  )
+  moveChange: (fromId: string, direction: -1 | 1) => void
+  selectChange: (changeId: string) => void
 }
+
+export const InlineChangeReview = createContext<InlineReview | null>(null)
 
 const BREAK_LABELS = new Map([
   ['\u21df', 'Page break'],
@@ -109,7 +69,7 @@ export function InlineChange({
   const context = useContext(InlineChangeReview)
   const review = pending ? null : context
   const node = useRef<HTMLSpanElement>(null)
-  const active = review?.activeChangeId === change.id
+  const active = Boolean(review?.isActive(change.id))
   useLayoutEffect(() => {
     if (active && tabStop) {
       node.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
@@ -156,7 +116,7 @@ export function InlineChange({
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
           event.preventDefault()
           event.stopPropagation()
-          review?.moveChange?.(change.id, event.key === 'ArrowLeft' ? -1 : 1)
+          review?.moveChange(change.id, event.key === 'ArrowLeft' ? -1 : 1)
           return
         }
         if (event.key !== 'Enter' && event.key !== ' ') return
