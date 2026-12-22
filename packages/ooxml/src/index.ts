@@ -33,6 +33,7 @@ export {
 export { getActiveInflateCount, mapWithConcurrency } from './inflate-pool'
 export { serialiseDocxWithCommentEdit } from './comment-edits'
 export { commentsInText } from './comment-carry'
+export { tableParagraphIds } from './table-cell-paragraphs'
 export { movedTogether, movesAsEdits } from './moves-as-edits'
 export { validateCommentAnchor } from './comment-anchors'
 export {

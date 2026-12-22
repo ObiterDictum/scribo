@@ -254,3 +254,34 @@ describe('deciding on a change', () => {
     expect(reviewItems(again.model)).toEqual([])
   })
 })
+
+// The app also decides changes where there is no browser to read tables with.
+describe('changes in a document with a table', () => {
+  it('are decided, and an emptied cell keeps its paragraph', async () => {
+    const start = await editWorkingCopy(
+      await openWorkingCopy(
+        await createSyntheticDocx([
+          { text: 'Before.', paraId: '1AAAAAAA' },
+          { table: { rows: 1, columns: 1 } },
+          { text: 'After.', paraId: '1BBBBBBB' },
+        ]),
+      ),
+      [],
+    )
+    const [before = '', cell = ''] =
+      documentStory(start.model)?.paragraphs.map(({ id }) => id) ?? []
+    const typed = await editWorkingCopy(start, {
+      tracked,
+      operations: [
+        { type: 'insert_paragraph_after', paragraphId: cell, text: 'In it.' },
+        { type: 'delete_paragraph', paragraphId: before },
+      ],
+    })
+    expect(typed.model.changes).not.toEqual([])
+    expect(texts(await decide(typed, 'reject'))).toEqual([
+      'Before.',
+      '',
+      'After.',
+    ])
+  })
+})

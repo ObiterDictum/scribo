@@ -6,21 +6,20 @@ import {
   OoxmlError,
   parseDocx,
   serialiseDocx,
+  tableParagraphIds,
   type OoxmlDocument,
 } from '@scribo/ooxml'
 
-import { storyTableCellIds } from './document-page-tables'
-
 /** A paragraph that a decision took all the words from goes with them. */
 function removeEmptied(document: OoxmlDocument, touched: ReadonlySet<string>) {
+  const inTables = tableParagraphIds(document)
   for (const story of document.model.stories) {
-    const cells = storyTableCellIds(story)
     const emptied = story.paragraphs.filter(
       ({ id, runs }) => touched.has(id) && runs.length === 0,
     )
     for (const paragraph of emptied) {
       if (
-        cells.has(paragraph.id) ||
+        inTables.has(paragraph.id) ||
         story.paragraphs.length < 2 ||
         document.model.changes.some(
           (change) => change.paragraphId === paragraph.id,
