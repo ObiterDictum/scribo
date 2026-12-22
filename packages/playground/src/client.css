@@ -124,6 +124,7 @@ body {
 .pg-rail-btn:focus-visible,
 .pg-new-btn:focus-visible,
 .pg-doc-btn:focus-visible,
+.pg-doc-remove:focus-visible,
 .pg-menu-item:focus-visible,
 .pg-toast-close:focus-visible,
 .pg-toast-action:focus-visible {
@@ -177,6 +178,42 @@ body {
 .pg-doc-list {
   display: grid;
   gap: 1px;
+}
+
+.pg-doc-row {
+  position: relative;
+}
+
+.pg-doc-remove {
+  position: absolute;
+  top: 6px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--scribo-radius-md);
+  background: var(--scribo-raised);
+  color: var(--scribo-muted);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.pg-doc-row:hover .pg-doc-remove,
+.pg-doc-remove:focus-visible {
+  opacity: 1;
+}
+
+.pg-doc-remove:hover {
+  color: var(--scribo-ink);
+}
+
+@media (hover: none) {
+  .pg-doc-remove {
+    opacity: 1;
+  }
 }
 
 .pg-doc-btn {
@@ -520,6 +557,13 @@ body {
   font-size: 19px;
   font-weight: 650;
   letter-spacing: -0.01em;
+}
+
+.pg-empty-actions {
+  display: grid;
+  gap: 6px;
+  width: 200px;
+  margin-top: 6px;
 }
 
 .pg-empty-card p {

@@ -82,6 +82,22 @@ bun run build
 | `bun run format:check` | Verify formatting without writing                          |
 | `bun run check`        | Run `typecheck`, `lint` and `format:check`                 |
 
+### Trying the editor
+
+```sh
+cd packages/playground
+bun run start   # http://localhost:4173
+```
+
+In Chrome and Edge, documents open from and save to `.docx` files on your
+computer. Other browsers can't write to files, so there you download a copy.
+
+Every version of a document you open is also kept, unencrypted, in `.scribo` in
+your home folder, so that its history is there next time. Set `SCRIBO_FOLDER` to
+keep them elsewhere, or remove a document from the sidebar to delete its
+versions. Scribo only answers requests made to this computer; list any other
+host names it is served from in `SCRIBO_HOSTS`.
+
 Use synthetic fixtures in tests and never commit real or private documents,
 credentials, local paths, or private provenance references.
 

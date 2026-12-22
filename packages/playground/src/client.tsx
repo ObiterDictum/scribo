@@ -35,6 +35,18 @@ import {
   formatTimestamp,
   relativeTime,
 } from './history-panel'
+import {
+  canUseLocalFiles,
+  chooseFileToOpen,
+  chooseFileToSave,
+  documentOf,
+  fileOf,
+  forgetFile,
+  mayWrite,
+  rememberFile,
+  writeFile,
+  type LocalFile,
+} from './local-file'
 import type { DocumentSummary } from './model-summary'
 import { ReturnedDraftView } from './returned-draft-view'
 
@@ -169,7 +181,6 @@ type NoticeAction = { readonly label: string; readonly run: () => void }
 
 type PanelTab = 'history' | 'compare' | 'authorship' | 'info'
 
-const DEFAULT_PROFILE_ID = 'numbered-clauses-defined-terms'
 const AUTHOR_STORAGE_KEY = 'scribo.playground.author'
 const SIDEBAR_STORAGE_KEY = 'scribo.playground.sidebarExpanded'
 const SIDE_PANEL_STORAGE_KEY = 'scribo.playground.sidePanelOpen'
@@ -435,11 +446,10 @@ function IconPanelLeft({ size = 16 }: { readonly size?: number }) {
   )
 }
 
-function IconUpload({ size = 16 }: { readonly size?: number }) {
+function IconFolder({ size = 16 }: { readonly size?: number }) {
   return (
     <PgIcon size={size}>
-      <path d="M12 16V4M8 8l4-4 4 4" />
-      <path d="M4 20h16" />
+      <path d="M3 19V6a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z" />
     </PgIcon>
   )
 }
@@ -608,6 +618,11 @@ function App() {
   } | null>(null)
   const [receiptChecking, setReceiptChecking] = useState(false)
   const [returnedDraft, setReturnedDraft] = useState<ReturnedDraft | null>(null)
+  const [openFileOf, setOpenFileOf] = useState<{
+    readonly documentId: string
+    readonly file: LocalFile
+  } | null>(null)
+  const openFileRef = useRef(openFileOf)
 
   const activeDocRef = useRef<DocumentPayload | null>(null)
   const pendingOpsRef = useRef<readonly DocumentEditOperation[]>([])
@@ -859,8 +874,8 @@ function App() {
     if (/\.docx$/iu.test(file.name)) return true
     setNotice({
       kind: 'warn',
-      title: 'Choose a .docx file first',
-      detail: 'Only Word .docx files can be opened.',
+      title: 'That isn’t a Word document',
+      detail: 'Only .docx files can be opened.',
     })
     return false
   }
@@ -914,24 +929,110 @@ function App() {
     }
   }
 
-  async function uploadFile(file: File) {
+  async function openFile() {
+    if (busyRef.current) return
+    if (!canUseLocalFiles()) {
+      fileInputRef.current?.click()
+      return
+    }
+    try {
+      const handle = await chooseFileToOpen()
+      if (handle) await uploadFile(await handle.getFile(), handle)
+    } catch (error) {
+      showError(error, 'Could not open the file')
+    }
+  }
+
+  /** A file opened before goes back to its document, history and all. */
+  async function reopenFile(file: File, handle: FileSystemFileHandle) {
+    const known = await documentOf(handle).catch(() => null)
+    if (!known) return null
+    const { documentId } = known
+    try {
+      if (known.file.modified === file.lastModified) {
+        const data = await api<DocumentPayload>(documentPath(documentId))
+        return { data, versionId: known.file.versionId }
+      }
+      const data = await api<DocumentPayload>(
+        documentPath(documentId, '/file'),
+        { method: 'POST', body: uploadForm(file) },
+      )
+      return { data, versionId: data.version.versionId }
+    } catch (error) {
+      // Removed from Scribo, or final and since changed by someone else.
+      const { code } = error as ApiError
+      if (code === 'document_not_found' || code === 'document_final')
+        return null
+      throw error
+    }
+  }
+
+  async function uploadFile(file: File, handle?: FileSystemFileHandle) {
     if (busyRef.current || !isWordFile(file) || !confirmDiscard()) return
     markBusy(true)
     setNotice(null)
     try {
-      const data = await api<DocumentPayload>('/api/documents/upload', {
-        method: 'POST',
-        body: uploadForm(file),
-      })
+      const reopened = handle ? await reopenFile(file, handle) : null
+      const data =
+        reopened?.data ??
+        (await api<DocumentPayload>('/api/documents/upload', {
+          method: 'POST',
+          body: uploadForm(file),
+        }))
       applyDocumentResponse(data)
+      if (handle) {
+        keepFile(data.documentId, {
+          handle,
+          versionId: reopened?.versionId ?? data.version.versionId,
+          modified: file.lastModified,
+        })
+      }
       setNotice({
         kind: 'ok',
         title: `Opened ${data.title}`,
       })
     } catch (error) {
-      showError(error, 'Upload failed')
+      showError(error, 'Could not open the file')
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = ''
+      markBusy(false)
+    }
+  }
+
+  function localFileOf(doc: DocumentPayload) {
+    const open = openFileRef.current
+    return open?.documentId === doc.documentId ? open.file : null
+  }
+
+  function keepFile(documentId: string, file: LocalFile) {
+    openFileRef.current = { documentId, file }
+    setOpenFileOf(openFileRef.current)
+    // Without this the file still saves, until the page is closed.
+    rememberFile(documentId, file).catch(() => undefined)
+  }
+
+  async function removeDocument(item: DocumentListItem) {
+    if (busyRef.current) return
+    const sure = window.confirm(
+      `Remove “${item.title}” and its version history from Scribo?\n\nA file you saved it to stays where it is.`,
+    )
+    if (!sure) return
+    markBusy(true)
+    try {
+      await api(documentPath(item.documentId), { method: 'DELETE' })
+      forgetFile(item.documentId).catch(() => undefined)
+      if (activeDocRef.current?.documentId === item.documentId) {
+        activeDocRef.current = null
+        pendingOpsRef.current = []
+        setPendingOps([])
+        setActiveDoc(null)
+        setConflictBanner(null)
+        setNotice(null)
+      }
+      await refreshDocumentsList()
+    } catch (error) {
+      showError(error, 'Could not remove the document')
+    } finally {
       markBusy(false)
     }
   }
@@ -998,17 +1099,142 @@ function App() {
     }
   }
 
-  async function saveEdit() {
+  const saveAsAction: NoticeAction = {
+    label: 'Save as…',
+    run: () => void saveEdit({ elsewhere: true }),
+  }
+
+  /**
+   * The file to save to, asking for one the first time. This comes before
+   * anything slow, as browsers only ask just after a click or key press.
+   */
+  async function fileToSaveTo(
+    doc: DocumentPayload,
+    { elsewhere = false, replace = false },
+  ): Promise<FileSystemFileHandle | null> {
+    const localFile = localFileOf(doc)
+    try {
+      if (!localFile || elsewhere) return await chooseFileToSave(doc.title)
+      const { handle, modified } = localFile
+      if (!(await mayWrite(handle))) {
+        setNotice({
+          kind: 'warn',
+          title: `Scribo isn’t allowed to change ${handle.name}`,
+          detail: 'Save again and allow it, or choose another file.',
+          actions: [saveAsAction],
+        })
+        return null
+      }
+      if (!replace && (await handle.getFile()).lastModified !== modified) {
+        setNotice({
+          kind: 'error',
+          title: `${handle.name} was changed outside Scribo`,
+          detail: 'Saving now would replace those changes.',
+          actions: [
+            saveAsAction,
+            {
+              label: 'Replace the file',
+              run: () => void saveEdit({ replace: true }),
+            },
+          ],
+        })
+        return null
+      }
+      return handle
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'NotFoundError') {
+        setNotice({
+          kind: 'error',
+          title: `${localFile?.handle.name ?? 'The file'} has been moved or deleted`,
+          actions: [saveAsAction],
+        })
+      } else {
+        showError(error, 'Could not save to a file')
+      }
+      return null
+    }
+  }
+
+  /** Puts the latest version in the file. Says whether it worked. */
+  async function saveToFile(
+    doc: DocumentPayload,
+    handle: FileSystemFileHandle,
+  ) {
+    const { versionId } = doc.version
+    try {
+      const response = await fetch(
+        documentPath(
+          doc.documentId,
+          `/versions/${encodeURIComponent(versionId)}/download`,
+        ),
+      )
+      if (!response.ok) throw new Error('The document could not be read.')
+      const modified = await writeFile(handle, await response.blob())
+      keepFile(doc.documentId, { handle, versionId, modified })
+      return true
+    } catch {
+      setNotice({
+        kind: 'error',
+        title: `Couldn’t save to ${handle.name}`,
+        detail:
+          'Scribo has kept your changes. The file may be open in another program.',
+        actions: [
+          { label: 'Try again', run: () => void saveEdit() },
+          saveAsAction,
+        ],
+      })
+      return false
+    }
+  }
+
+  /** A document takes the name of the file it is saved as. */
+  async function takeNameOf(doc: DocumentPayload, filename: string) {
+    try {
+      const { title } = await api<{ readonly title: string }>(
+        documentPath(doc.documentId, '/name'),
+        jsonOptions({ filename }),
+      )
+      const current = activeDocRef.current
+      if (current?.documentId === doc.documentId) {
+        activeDocRef.current = { ...current, title }
+        setActiveDoc(activeDocRef.current)
+      }
+      void refreshDocumentsList()
+    } catch {
+      // Only the name shown in Scribo; the file itself is saved.
+    }
+  }
+
+  async function saveEdit(
+    options: { readonly elsewhere?: boolean; readonly replace?: boolean } = {},
+  ) {
     const doc = activeDocRef.current
     if (!doc || saving || busyRef.current) return
-    if (!hasEdits()) {
-      setNotice({
-        kind: 'warn',
-        title: 'Nothing to save',
-        detail: 'Edit the document first.',
-      })
+    if (!canUseLocalFiles()) {
+      if (hasEdits()) await saveVersion(doc)
       return
     }
+    markBusy(true)
+    const handle = await fileToSaveTo(doc, options)
+    markBusy(false)
+    if (!handle) return
+    const newlyChosen = handle !== localFileOf(doc)?.handle
+    const saved = hasEdits() ? await saveVersion(doc) : doc
+    if (!saved) return
+    markBusy(true)
+    try {
+      if (!(await saveToFile(saved, handle))) return
+      if (newlyChosen) await takeNameOf(saved, handle.name)
+      setNotice({ kind: 'ok', title: `Saved to ${handle.name}` })
+    } finally {
+      markBusy(false)
+    }
+  }
+
+  /** Adds the edits to the document's history as a new version. */
+  async function saveVersion(
+    doc: DocumentPayload,
+  ): Promise<DocumentPayload | null> {
     setSaving(true)
     markBusy(true)
     try {
@@ -1025,6 +1251,7 @@ function App() {
         kind: 'ok',
         title: `Saved as version ${String(savedVersion)}`,
       })
+      return data
     } catch (error) {
       const apiError = error as ApiError
       if (apiError.status === 409 && apiError.code === 'document_final') {
@@ -1048,6 +1275,7 @@ function App() {
       } else {
         showError(error, 'Save failed')
       }
+      return null
     } finally {
       setSaving(false)
       markBusy(false)
@@ -1336,6 +1564,7 @@ function App() {
     if (initialLoadRef.current) return
     initialLoadRef.current = true
     void (async () => {
+      let latest: DocumentListItem | undefined
       try {
         const [profileData, documentData] = await Promise.all([
           api<ProfilesPayload>('/api/profiles'),
@@ -1343,10 +1572,14 @@ function App() {
         ])
         setProfiles(profileData.profiles)
         setDocumentsList(documentData.documents)
+        for (const item of documentData.documents) {
+          const edited = item.headVersion?.createdAt ?? ''
+          if (edited > (latest?.headVersion?.createdAt ?? '')) latest = item
+        }
       } catch (error) {
         showError(error, 'Could not load playground data')
       }
-      await openProfile(DEFAULT_PROFILE_ID)
+      if (latest) await openDocument(latest.documentId)
     })()
   }, [])
 
@@ -1498,11 +1731,35 @@ function App() {
     }
   }, [blameActive, activeDocumentId, activeHeadVersionId, blameNonce])
 
+  useEffect(() => {
+    if (!activeDocumentId || !canUseLocalFiles()) return undefined
+    let cancelled = false
+    fileOf(activeDocumentId)
+      .then((file) => {
+        // A file chosen in the meantime is the newer answer.
+        const known = openFileRef.current?.documentId === activeDocumentId
+        if (cancelled || known || !file) return
+        openFileRef.current = { documentId: activeDocumentId, file }
+        setOpenFileOf(openFileRef.current)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [activeDocumentId])
+
+  const localFile =
+    openFileOf?.documentId === activeDocumentId ? openFileOf.file : null
   const hasPending = unsaved
   const milestones = historyData?.milestones ?? []
   const documentFinal = milestones.some((milestone) => milestone.final)
+  const fileBehind =
+    canUseLocalFiles() && localFile?.versionId !== activeHeadVersionId
   const canSave =
-    activeDoc !== null && hasPending && !saving && !busy && !documentFinal
+    activeDoc !== null &&
+    !saving &&
+    !busy &&
+    (hasPending ? !documentFinal : fileBehind)
   const statusBarText =
     busy && !saving
       ? 'Working…'
@@ -1511,7 +1768,15 @@ function App() {
         : hasPending
           ? 'Unsaved changes'
           : activeDoc
-            ? `On ${versionIndexLabel(activeDoc.versions, activeDoc.version.versionId)} · ${String(activeDoc.versions.length)} version${activeDoc.versions.length === 1 ? '' : 's'}`
+            ? `${versionIndexLabel(activeDoc.versions, activeDoc.version.versionId)}${
+                !canUseLocalFiles()
+                  ? ''
+                  : !localFile
+                    ? ' · Not saved to a file'
+                    : fileBehind
+                      ? ` · ${localFile.handle.name} is out of date`
+                      : ` · Saved to ${localFile.handle.name}`
+              }`
             : ''
 
   function renderHistoryTab(doc: DocumentPayload) {
@@ -2173,11 +2438,11 @@ function App() {
           disabled={busy}
           onClick={() => {
             setNewMenuOpen(false)
-            fileInputRef.current?.click()
+            void openFile()
           }}
         >
-          <IconUpload size={15} />
-          <span className="pg-menu-title">Upload .docx…</span>
+          <IconFolder size={15} />
+          <span className="pg-menu-title">Open a file…</span>
         </button>
         <div className="pg-menu-divider" role="separator" />
         <p className="pg-menu-label">From a sample</p>
@@ -2317,27 +2582,37 @@ function App() {
                     <p className="pg-hint">No documents yet.</p>
                   ) : null}
                   {documentsList.map((item) => (
-                    <button
-                      key={item.documentId}
-                      type="button"
-                      className={
-                        activeDoc?.documentId === item.documentId
-                          ? 'pg-doc-btn is-active'
-                          : 'pg-doc-btn'
-                      }
-                      disabled={busy}
-                      title={item.documentId}
-                      onClick={() => void openDocument(item.documentId)}
-                    >
-                      <span className="pg-doc-title">{item.title}</span>
-                      <span className="pg-doc-meta">
-                        {item.versionCount}
-                        {item.versionCount === 1 ? ' version' : ' versions'}
-                        {item.headVersion
-                          ? ` · edited ${relativeTime(item.headVersion.createdAt)}`
-                          : ''}
-                      </span>
-                    </button>
+                    <div key={item.documentId} className="pg-doc-row">
+                      <button
+                        type="button"
+                        className={
+                          activeDoc?.documentId === item.documentId
+                            ? 'pg-doc-btn is-active'
+                            : 'pg-doc-btn'
+                        }
+                        disabled={busy}
+                        onClick={() => void openDocument(item.documentId)}
+                      >
+                        <span className="pg-doc-title">{item.title}</span>
+                        <span className="pg-doc-meta">
+                          {item.versionCount}
+                          {item.versionCount === 1 ? ' version' : ' versions'}
+                          {item.headVersion
+                            ? ` · edited ${relativeTime(item.headVersion.createdAt)}`
+                            : ''}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="pg-doc-remove"
+                        aria-label={`Remove ${item.title}`}
+                        title="Remove from Scribo"
+                        disabled={busy}
+                        onClick={() => void removeDocument(item)}
+                      >
+                        <IconX size={13} />
+                      </button>
+                    </div>
                   ))}
                 </div>
               </section>
@@ -2417,6 +2692,12 @@ function App() {
               onSave={() => void saveEdit()}
               canSave={canSave}
               saving={saving}
+              onOpen={() => void openFile()}
+              onSaveAs={
+                canUseLocalFiles()
+                  ? () => void saveEdit({ elsewhere: true })
+                  : undefined
+              }
               onDownload={() => downloadVersion()}
               sidePanelOpen={sidePanelOpen}
               onToggleSidePanel={toggleSidePanel}
@@ -2437,12 +2718,27 @@ function App() {
                 <span className="pg-empty-mark" aria-hidden="true">
                   S
                 </span>
-                <h1>Scribo Playground</h1>
-                <p>
-                  {busy
-                    ? 'Loading a synthetic legal .docx into the editor…'
-                    : 'Open a corpus profile or upload a .docx to begin editing.'}
-                </p>
+                <h1>Scribo</h1>
+                <div className="pg-empty-actions">
+                  <button
+                    type="button"
+                    className="pg-new-btn"
+                    disabled={busy}
+                    onClick={() => void openNew('/api/documents/blank')}
+                  >
+                    <IconPlus size={15} />
+                    <span>Blank document</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="pg-new-btn"
+                    disabled={busy}
+                    onClick={() => void openFile()}
+                  >
+                    <IconFolder size={15} />
+                    <span>Open a file…</span>
+                  </button>
+                </div>
               </div>
             </div>
           )}

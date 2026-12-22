@@ -292,6 +292,15 @@ export function FloppyDisk(props: IconProps) {
   )
 }
 
+export function FolderOpen(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M3 19V6a1 1 0 0 1 1-1h5l2 3h8a1 1 0 0 1 1 1v2" />
+      <path d="M3 19l3-8h16l-3 8z" />
+    </IconBase>
+  )
+}
+
 export function Hash(props: IconProps) {
   return (
     <IconBase {...props}>

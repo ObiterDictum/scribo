@@ -9,6 +9,8 @@ import {
   Eraser,
   FileDoc,
   FileText,
+  FloppyDisk,
+  FolderOpen,
   Info,
   MagnifyingGlass,
   Plus,
@@ -35,6 +37,17 @@ export function buildFileMenu(props: EditorChromeProps): EditorMenu {
     {
       label: 'Document',
       commands: [
+        ...(props.onOpen === undefined
+          ? []
+          : [
+              {
+                id: 'open',
+                label: 'Open…',
+                icon: icon(FolderOpen),
+                shortcut: ['primary', 'O'],
+                run: props.onOpen,
+              },
+            ]),
         {
           id: 'save',
           label: 'Save',
@@ -44,6 +57,17 @@ export function buildFileMenu(props: EditorChromeProps): EditorMenu {
           disabledReason: props.saveReason,
           run: props.onSave,
         },
+        ...(props.onSaveAs === undefined
+          ? []
+          : [
+              {
+                id: 'save-as',
+                label: 'Save as…',
+                icon: icon(FloppyDisk),
+                shortcut: ['primary', 'shift', 'S'],
+                run: props.onSaveAs,
+              },
+            ]),
         {
           id: 'info',
           label: 'Document information',
