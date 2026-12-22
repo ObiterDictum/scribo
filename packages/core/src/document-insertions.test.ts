@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import type { CitationSource, DocumentModelWire } from '@scribo/contracts'
 import { createBlankDocx } from '@scribo/ooxml'
 
-import { splitCaseCitation } from './citation-oscola'
+import { readPastedCitations } from './citation-paste'
 import { citationAt, documentCitations } from './document-citations'
 import { emptyFormatDrafts } from './document-format-types'
 import {
@@ -17,6 +17,7 @@ import {
   pageBreakInsertion,
   paragraphSplit,
   pageNumberInsertion,
+  pastedCitationInsertion,
   sectionBreakInsertion,
   stageInsertion,
   tableChange,
@@ -297,32 +298,65 @@ describe('inserting into text that is not saved', () => {
   })
 })
 
-describe('a case pasted in whole', () => {
-  it('is split into its parts', () => {
-    expect(
-      splitCaseCitation(
-        'Corr v IBC Vehicles Ltd [2008] UKHL 13, [2008] 1 AC 884',
-      ),
-    ).toEqual({
-      title: 'Corr v IBC Vehicles Ltd',
-      neutral: '[2008] UKHL 13',
-      report: '[2008] 1 AC 884',
-    })
-    expect(
-      splitCaseCitation('Barrett v Enfield LBC [2001] 2 AC 550 (HL)'),
-    ).toEqual({
-      title: 'Barrett v Enfield LBC',
-      report: '[2001] 2 AC 550',
-      court: 'HL',
-    })
-    expect(splitCaseCitation('Smith v Jones [2020] EWHC 123 (Ch)')).toEqual({
-      title: 'Smith v Jones',
-      neutral: '[2020] EWHC 123 (Ch)',
-    })
+describe('a citation pasted into the document', () => {
+  type Page = Awaited<ReturnType<typeof writer>>
+  const paste = async (page: Page, text: string) => {
+    const parts = readPastedCitations(text, 'note')
+    if (!parts) throw new Error('That is not a citation.')
+    const from = page.caret.offset
+    page.type(text)
+    page.caret = { ...page.caret, from }
+    await page.insert(pastedCitationInsertion(parts, 'oscola-5', newId))
+  }
+  const notes = (page: Page) =>
+    documentNotes(page.model).map((note) =>
+      note.paragraphs.map((item) => paragraphPlainText(item)).join('/'),
+    )
+
+  it('is styled in its footnote, and shortened when cited again', async () => {
+    const page = await writer()
+    page.type('A duty is owed')
+    const text = page.caret
+    await page.insert(footnoteInsertion())
+    await paste(
+      page,
+      'Corr v. IBC Vehicles Ltd [2008] UKHL 13; [2008] 1 A.C. 884',
+    )
+    expect(notes(page)).toEqual([
+      ' Corr v IBC Vehicles Ltd [2008] UKHL 13, [2008] 1 AC 884.',
+    ])
+    // Before the full stop, where a paragraph number would be typed.
+    expect(page.caret.offset).toBe((notes(page)[0] ?? '').length - 1)
+    page.caret = text
+    page.type(' and breached')
+    await page.insert(footnoteInsertion())
+    await paste(page, 'Corr v IBC Vehicles [2008] UKHL 13 at [20]')
+    expect(notes(page)[1]).toBe(' Corr (n 1) [20].')
+    expect(documentCitations(page.model)).toHaveLength(2)
   })
 
-  it('is left alone when it is only a name', () => {
-    expect(splitCaseCitation('Corr v IBC Vehicles Ltd')).toBeUndefined()
-    expect(splitCaseCitation('R (Miller) v Prime Minister')).toBeUndefined()
+  it('keeps several citations and the words around them in order', async () => {
+    const page = await writer()
+    page.type('On duty: ')
+    await paste(
+      page,
+      'see White v Jones [1995] 2 A.C. 207; Human Rights Act 1998 s.6; and others.',
+    )
+    expect(page.text()).toEqual([
+      'On duty: see White v Jones [1995] 2 AC 207; Human Rights Act 1998, s 6; and others.',
+    ])
+    expect(page.caret.offset).toBe((page.text()[0] ?? '').length)
+  })
+
+  it('goes in the middle of a footnote', async () => {
+    const page = await writer()
+    page.type('A duty')
+    await page.insert(footnoteInsertion())
+    await paste(page, 'Corr v IBC Vehicles Ltd [2008] UKHL 13')
+    page.type('; see also ')
+    await paste(page, 'White v Jones [1995] 2 A.C. 207.')
+    expect(notes(page)).toEqual([
+      ' Corr v IBC Vehicles Ltd [2008] UKHL 13; see also White v Jones [1995] 2 AC 207.',
+    ])
   })
 })

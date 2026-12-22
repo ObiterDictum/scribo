@@ -1,5 +1,6 @@
 export * from './persistence'
-export { shortCitation, splitCaseCitation } from './citation-oscola'
+export { shortCitation } from './citation-oscola'
+export * from './citation-paste'
 export * from './document-citations'
 export * from './document-insertions'
 export * from './document-working-copy'

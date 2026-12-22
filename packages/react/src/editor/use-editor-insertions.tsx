@@ -1,9 +1,10 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type {
   DocumentCitationStyle,
   DocumentModelWire,
 } from '@scribo/contracts'
 import {
+  blockText,
   citationAt,
   citationChange,
   citationInsertion,
@@ -26,8 +27,10 @@ import {
   pageNumberInsertion,
   paragraphPlainText,
   paragraphSplit,
+  pastedCitationInsertion,
   pictureInsertion,
   readImageInsert,
+  readPastedCitations,
   sectionBreakInsertion,
   stageInsertion,
   storyTableCellIds,
@@ -41,6 +44,7 @@ import {
   type FormatDrafts,
   type Insertion,
   type InsertionPlace,
+  type PastedPart,
   type PlacedCitation,
 } from '@scribo/core'
 import { OoxmlError, tableOfAuthoritiesCitations } from '@scribo/ooxml'
@@ -78,6 +82,15 @@ type OpenDialog =
   | { kind: 'link' }
   | { kind: 'citation'; editing?: PlacedCitation; inNote: boolean }
 
+/** Words just pasted that can be set out as citations. */
+export type PastedCitations = {
+  parts: readonly PastedPart[]
+  text: string
+  paragraphId: string
+  from: number
+  to: number
+}
+
 const ATTEMPTS = 5
 
 const REFUSED = 'That can’t go here. Nothing was changed.'
@@ -95,6 +108,10 @@ export function useEditorInsertions(context: InsertContext): {
   openLink: () => void
   citations: DocumentCitationsToolbar
   splitParagraph: (at: EditorCaret) => void
+  /** Reads a paste as citations, when it is one and could go here. */
+  readPaste: (data: string) => PastedCitations | undefined
+  /** Styles a paste once it is in the document as plain words. */
+  stylePaste: (pasted: PastedCitations) => void
   dialogs: ReactNode
 } {
   const { model, painted, editorState, workingCopy, place, trackChanges } =
@@ -103,12 +120,19 @@ export function useEditorInsertions(context: InsertContext): {
   const [preferredStyle, setPreferredStyle] =
     useState<DocumentCitationStyle>('oscola-5')
   const pictureInput = useRef<HTMLInputElement | null>(null)
+  const [pasted, setPasted] = useState<PastedCitations | null>(null)
+  const explained = useRef(false)
   const running = useRef(false)
   const latest = useRef(context)
   latest.current = context
 
   const run = useLatestCallback(
-    async (insertion: Insertion, at?: EditorCaret) => {
+    async (
+      insertion: Insertion,
+      at?: InsertionPlace,
+      /** For a change nobody asked for by name, which gives up quietly. */
+      stillApplies?: (now: InsertContext) => boolean,
+    ) => {
       if (running.current) return false
       running.current = true
       try {
@@ -116,6 +140,7 @@ export function useEditorInsertions(context: InsertContext): {
           const start = latest.current
           const place = at ?? start.place
           if (!start.workingCopy || !place) return false
+          if (stillApplies && !stillApplies(start)) return false
           const staged = await stageInsertion(
             {
               model: start.model,
@@ -147,13 +172,15 @@ export function useEditorInsertions(context: InsertContext): {
           requestAnimationFrame(refocusCaret)
           return true
         }
-        latest.current.onNotice(
-          latest.current.readOnly
-            ? 'The document was being saved. Try that again.'
-            : 'Pause typing for a moment, then try again.',
-        )
+        if (!stillApplies) {
+          latest.current.onNotice(
+            latest.current.readOnly
+              ? 'The document was being saved. Try that again.'
+              : 'Pause typing for a moment, then try again.',
+          )
+        }
       } catch (error) {
-        latest.current.onNotice(failureMessage(error))
+        if (!stillApplies) latest.current.onNotice(failureMessage(error))
       } finally {
         running.current = false
       }
@@ -248,6 +275,49 @@ export function useEditorInsertions(context: InsertContext): {
       ? citationAt(hereModel(), place.paragraphId, place.offset)
       : undefined
   const style = documentCitationStyle(model) ?? preferredStyle
+
+  const readPaste = (data: string): PastedCitations | undefined => {
+    if (base || !place || !(inBody || inNote)) return undefined
+    if (context.selectionSpansParagraphs) return undefined
+    const { from = place.offset, offset: to } = place
+    const parts = readPastedCitations(data, inNote ? 'note' : 'text')
+    if (!parts) return undefined
+    const insideAnother = documentCitations(hereModel()).some(
+      (item) =>
+        item.paragraphId === place.paragraphId &&
+        item.from < to &&
+        from < item.to,
+    )
+    if (insideAnother) return undefined
+    // Words copied with the space before them still need it.
+    const space = from > 0 && /^[^\S\r\n]/u.test(data) ? ' ' : ''
+    return {
+      parts: [space, ...parts],
+      text: space + data.replace(/\s+/gu, ' ').trim(),
+      paragraphId: place.paragraphId,
+      from,
+      to,
+    }
+  }
+
+  const stylePasted = useLatestCallback(
+    async ({ parts, text, paragraphId: id, from }: PastedCitations) => {
+      const to = from + text.length
+      const styled = await run(
+        pastedCitationInsertion(parts, style, context.newId),
+        { paragraphId: id, from, offset: to },
+        (now) =>
+          blockText(now.model, now.editorState, id).slice(from, to) === text,
+      )
+      if (!styled || explained.current) return
+      explained.current = true
+      context.onNotice('Styled as OSCOLA. Undo to keep it as you pasted it.')
+    },
+  )
+  // The paste has to be in the document before it can be styled.
+  useEffect(() => {
+    if (pasted) void stylePasted(pasted)
+  }, [pasted, stylePasted])
 
   const submitCitation = (entry: CitationEntry) => {
     const editing = dialog?.kind === 'citation' ? dialog.editing : undefined
@@ -369,6 +439,8 @@ export function useEditorInsertions(context: InsertContext): {
       },
     },
     splitParagraph: (at) => void run(paragraphSplit(), at),
+    readPaste,
+    stylePaste: setPasted,
     dialogs: (
       <>
         <input

@@ -166,14 +166,22 @@ export function knownSource(
   model: DocumentModelWire,
   source: CitationSource,
 ): CitationSource | undefined {
-  return citedSources(model).find(
-    (item) =>
-      item.type === source.type &&
+  return citedSources(model).find((item) => {
+    if (item.type !== source.type) return false
+    // A neutral citation is one case, however its name is written.
+    if (item.neutral && source.neutral)
+      return sameWords(item.neutral, source.neutral)
+    return (
       sameWords(item.title, source.title) &&
-      sameWords(item.neutral ?? item.report, source.neutral ?? source.report) &&
+      (source.type !== 'case' ||
+        (item.report || source.report
+          ? sameWords(item.report, source.report)
+          : sameWords(item.court, source.court) &&
+            sameWords(item.date, source.date))) &&
       sameWords(item.authors?.join(), source.authors?.join()) &&
-      sameWords(item.edition, source.edition),
-  )
+      sameWords(item.edition, source.edition)
+    )
+  })
 }
 
 /** The citation at a position, or the only one in the footnote there. */

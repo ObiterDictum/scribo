@@ -229,7 +229,8 @@ export function runDisplayText(
 ): string {
   const xml = run.preservedXmlFragments.join('')
   if (/<w:instrText\b/i.test(xml)) {
-    if (/\bPAGE\b/i.test(xml)) return String(pageNumber)
+    // The name of a field comes first; what follows may hold any words.
+    if (/<w:instrText\b[^>]*>\s*PAGE\b/i.test(xml)) return String(pageNumber)
     const reference = /\bPAGEREF\s+(\S+)\s/i.exec(xml)?.[1]
     if (reference !== undefined) {
       const target = pageReferences?.get(reference)
