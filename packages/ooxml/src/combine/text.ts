@@ -258,9 +258,13 @@ export function combineText(
   return { placed, lookClash }
 }
 
+/** The same words count as the same whether or not they are tracked. */
+const wordsOf = (atoms: readonly Atom[]) =>
+  atoms.map(({ key }) => key.replace(/^(?:(?:ins|del)\|)+/u, ''))
+
 /** The draft's words, known by where they were in the current version. */
 export function draftText(current: Paragraph, draft: Paragraph): CombinedText {
-  const hunks = differences(keysOf(current.atoms), keysOf(draft.atoms))
+  const hunks = differences(wordsOf(current.atoms), wordsOf(draft.atoms))
   const currentOf = new Map<number, number>()
   let at = 0
   let from = 0

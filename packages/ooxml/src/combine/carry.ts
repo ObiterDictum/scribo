@@ -84,6 +84,36 @@ export type CarrierInput = {
   noteInCurrent(kind: NoteKind, draftId: string): string | undefined
 }
 
+/** Comments on words in a tracked addition come after the others. */
+function commentsInOrder(document: OoxmlDocument) {
+  const inAddition = new Set<string>()
+  for (const { overlay } of document.sourceParts.values()) {
+    if (!overlay?.source.includes('commentReference')) continue
+    for (const element of parseXmlElements(overlay.source)) {
+      if (!isWord(element, 'commentReference')) continue
+      let parent = element.parent
+      while (parent && !isWord(parent, 'ins')) parent = parent.parent
+      const id = attributeValue(element, WORD_NAMESPACE, 'id')
+      if (parent && id !== undefined) inAddition.add(id)
+    }
+  }
+  const all = document.model.comments.flatMap((comment) =>
+    comment.ooxmlId === null
+      ? []
+      : [
+          {
+            id: String(comment.ooxmlId),
+            key: commentKey(comment),
+            comment,
+          },
+        ],
+  )
+  return [
+    ...all.filter(({ id }) => !inAddition.has(id)),
+    ...all.filter(({ id }) => inAddition.has(id)),
+  ]
+}
+
 /**
  * Brings XML from the draft into the current version. Notes, comments, lists,
  * styles, links and pictures are known by numbers that mean something else in
@@ -113,18 +143,24 @@ export function createCarrier({
     -1,
     ...current.model.comments.map(({ ooxmlId }) => ooxmlId ?? -1),
   )
-  for (const comment of draft.model.comments) {
-    if (comment.ooxmlId === null) continue
-    const id = String(comment.ooxmlId)
-    const key = commentKey(comment)
-    const known = currentComments.get(key)
-    if (known) comments.set(id, String(known.ooxmlId))
+  // Word keeps the comments of a moved clause twice, once where it was and once
+  // where it went. Those are paired first with first, and any left over is new.
+  const copies = new Set<string>()
+  const free = new Map<string, string[]>()
+  for (const { id, key } of commentsInOrder(current)) {
+    free.set(key, [...(free.get(key) ?? []), id])
+  }
+  for (const { id, key, comment } of commentsInOrder(draft)) {
+    const known = free.get(key)?.shift()
+    if (known !== undefined) comments.set(id, known)
     // It was taken out of the current version, so it stays out.
-    else if (baseComments.has(key)) comments.set(id, null)
-    else {
+    else if (baseComments.has(key) && !currentComments.has(key)) {
+      comments.set(id, null)
+    } else {
       nextComment += 1
       comments.set(id, String(nextComment))
       added.set(id, comment)
+      if (currentComments.has(key)) copies.add(id)
     }
   }
   let nextBookmark = 0
@@ -608,7 +644,7 @@ export function createCarrier({
       )
       return markers.filter(({ kind, id }) =>
         kind.startsWith('comment')
-          ? added.has(id)
+          ? added.has(id) && !copies.has(id)
           : kind.startsWith('bookmark') && names.has(id),
       )
     },
@@ -668,7 +704,7 @@ export function createCarrier({
             `combine:comment:${id}`,
           )
           part.dirty = true
-          count += 1
+          if (!copies.has(id)) count += 1
         }
         // A comment is known here by the id of one of its paragraphs.
         const threads = draftThreads()

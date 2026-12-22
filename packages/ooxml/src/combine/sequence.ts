@@ -51,6 +51,8 @@ export type CombineItem = {
   /** Taking the draft's puts it back where it was before the current version
    * moved it. */
   readonly undoesMove: boolean
+  /** Taking the draft's loses a comment added in the current version. */
+  readonly losesComment: boolean
   /** Changed in both since the version they started from. */
   readonly bothChanged: boolean
   /** Both changed the same formatting, and the current version's is kept. */
@@ -90,7 +92,7 @@ type Plan =
       readonly does: 'choose'
       readonly item: CombineItem
       readonly combined?: CombinedText
-      /** The draft has it twice: deleted where it was, added where it went. */
+      /** One side has it twice: deleted where it was, added where it went. */
       readonly trackedMove?: boolean
     }
 
@@ -234,12 +236,36 @@ export function createCombiner(input: {
       }
       return undefined
     }
-    const inDraft = alone(draft, 'draft').filter((cluster) => {
+    const added = alone(draft, 'draft')
+    linkTrackedMoves('current', clusters, inCurrent)
+    linkTrackedMoves('draft', clusters, added)
+    const linked = new Set<Cluster>()
+    for (const { movedTo } of clusters) {
+      const [ours, theirs] = [movedTo.current, movedTo.draft]
+      if (ours && theirs) {
+        const [mine, other] = [ours.current[0]!, theirs.draft[0]!]
+        if (
+          mine.text === other.text &&
+          before(current, mine) === before(draft, other)
+        ) {
+          // Both moved it to the same place, so there is nothing to ask.
+          delete movedTo.current
+          delete movedTo.draft
+          ours.draft.push(other)
+          owner.set(other, ours)
+        }
+      }
+      if (movedTo.current) linked.add(movedTo.current)
+      if (movedTo.draft) linked.add(movedTo.draft)
+    }
+    const inDraft = added.filter((cluster) => {
       const node = cluster.draft[0]!
-      if (isBlank(node.text)) return true
+      if (owner.get(node) !== cluster) return false
+      if (isBlank(node.text) || linked.has(cluster)) return true
       const twin = inCurrent.find(
         (other) =>
           other.draft.length === 0 &&
+          !linked.has(other) &&
           other.current[0]!.kind === node.kind &&
           other.current[0]!.text === node.text &&
           (words(node.text).length >= SAME_CLAUSE_WORDS ||
@@ -250,8 +276,6 @@ export function createCombiner(input: {
       owner.set(node, twin)
       return false
     })
-    linkTrackedMoves('current', clusters, inCurrent)
-    linkTrackedMoves('draft', clusters, inDraft)
     return { owner, clusters: [...clusters, ...inCurrent, ...inDraft], before }
   }
 
@@ -349,6 +373,13 @@ export function createCombiner(input: {
     })
   }
 
+  /** One paragraph on each side, which can be put together from both. */
+  const isOneEach = ({ base, current, draft }: Cluster) =>
+    current.length === 1 &&
+    draft.length === 1 &&
+    base.length <= 1 &&
+    current[0]!.kind === 'paragraph'
+
   const meaningOf = (nodes: readonly Node[]) =>
     JSON.stringify(nodes.map(nodeMeaning))
 
@@ -374,7 +405,14 @@ export function createCombiner(input: {
       currentText: textOf(cluster.movedTo.current?.current ?? current),
       draftText: textOf(cluster.movedTo.draft?.draft ?? draft),
     }
-    const trackedMove = cluster.movedTo.draft !== undefined
+    const { current: ourMove, draft: theirMove } = cluster.movedTo
+    const keepsComments =
+      isOneEach(cluster) && draft.length > 0 && theirMove === undefined
+    const losesComment =
+      !keepsComments &&
+      (ourMove?.current ?? current).some((node) =>
+        commentIds(node).some(input.isNewInCurrent),
+      )
     const moved = cluster.movedInDraft && !cluster.movedInCurrent
     const item = {
       id: cluster.id,
@@ -382,6 +420,7 @@ export function createCombiner(input: {
       kind: 'changed' as CombineItem['kind'],
       moved,
       undoesMove: false,
+      losesComment,
       bothChanged: false,
       formattingClash: false,
       ...texts,
@@ -398,15 +437,16 @@ export function createCombiner(input: {
     const theirs = meaningOf(draft)
     const movedPlan = (usual: CombineChoice | null): Plan => ({
       does: 'choose',
-      item: choose({ ...item, kind: 'moved', bothChanged: otherPlace }, usual),
+      item: choose(
+        {
+          ...item,
+          kind: 'moved',
+          bothChanged: otherPlace,
+          losesComment: false,
+        },
+        usual,
+      ),
     })
-    if (theirs === before || ours === theirs) {
-      if (current.length === 0 || draft.length === 0) return { does: 'keep' }
-      if (otherPlace) return movedPlan(null)
-      return moved ? movedPlan('draft') : { does: 'keep' }
-    }
-    if (canCombineInside(cluster)) return { does: 'combine-inside' }
-
     const same = (left: string | null, right: string | null) => left === right
     const kind =
       isBlank(texts.draftText ?? '') && !isBlank(texts.baseText ?? '')
@@ -414,34 +454,37 @@ export function createCombiner(input: {
         : same(texts.draftText, texts.baseText)
           ? 'formatting'
           : 'changed'
-    if (trackedMove || cluster.movedTo.current) {
+    if (theirMove || (ourMove && (theirs !== before || cluster.movedInDraft))) {
+      const movedByDraft = theirMove !== undefined || cluster.movedInDraft
+      const bothChanged = ours !== before || cluster.movedInCurrent
       return {
         does: 'choose',
-        trackedMove,
+        trackedMove: true,
         item: choose(
           {
             ...item,
             kind:
-              trackedMove &&
-              ours === before &&
-              same(texts.draftText, texts.baseText)
+              movedByDraft && same(texts.draftText, texts.baseText)
                 ? 'moved'
                 : kind,
-            moved: trackedMove,
-            undoesMove: cluster.movedTo.current !== undefined,
-            bothChanged: ours !== before,
+            moved: movedByDraft,
+            undoesMove: !movedByDraft && !isBlank(texts.draftText ?? ''),
+            bothChanged,
           },
-          ours === before ? 'draft' : null,
+          bothChanged || losesComment ? null : 'draft',
         ),
       }
     }
+    if (theirs === before || ours === theirs) {
+      if (current.length === 0 || draft.length === 0) return { does: 'keep' }
+      if (otherPlace) return movedPlan(null)
+      return moved ? movedPlan('draft') : { does: 'keep' }
+    }
+    if (canCombineInside(cluster)) return { does: 'combine-inside' }
     if (ours === before) {
-      const commentedOn =
-        draft.length === 0 &&
-        current.some((node) => commentIds(node).some(input.isNewInCurrent))
       return {
         does: 'choose',
-        item: choose({ ...item, kind }, commentedOn ? null : 'draft'),
+        item: choose({ ...item, kind }, losesComment ? null : 'draft'),
       }
     }
     const [from, mine, other] = [base[0]!, current[0], draft[0]]
@@ -496,8 +539,16 @@ export function createCombiner(input: {
   ) {
     const carry = carrier.into(to)
     const node = cluster.current[0]!
-    const theirs = cluster.draft[0]!
-    const current = paragraphOf(node)
+    const { current: ourMove, draft: theirMove } = cluster.movedTo
+    // The new comments on a clause that was moved go where it is now.
+    if (choice === 'current' && ourMove) return xmlOf(node)
+    const theirs =
+      choice === 'current' && theirMove
+        ? theirMove.draft[0]!
+        : cluster.draft[0]!
+    // Put back where it was, it has what the moved one has gained since.
+    const ours = ourMove ? ourMove.current[0]! : node
+    const current = paragraphOf(ours)
     const draft = paragraphOf(theirs)
     const base = paragraphOf(cluster.base[0] ?? node)
     const names = new Set(
@@ -520,7 +571,7 @@ export function createCombiner(input: {
       text =
         combined && choice === 'combined'
           ? combined
-          : meaningOf(cluster.base) === meaningOf(cluster.current)
+          : !theirMove && meaningOf(cluster.base) === meaningOf(cluster.current)
             ? (combineText(base, current, draft) ?? draftText(current, draft))
             : draftText(current, draft)
       const look = combineProperties(
@@ -538,6 +589,16 @@ export function createCombiner(input: {
         ).properties
         const section = current.properties.get('sectPr')
         if (section) properties = new Map([...properties, ['sectPr', section]])
+      }
+      if (choice === 'draft') {
+        // The words are the draft's, so they are as deleted as they are there.
+        properties = new Map(
+          [...properties].filter(
+            ([name]) =>
+              !['rPr/ins', 'rPr/del'].includes(name) ||
+              draft.properties.has(name),
+          ),
+        )
       }
     }
     const { view, element } = node
@@ -561,12 +622,7 @@ export function createCombiner(input: {
     index: number,
     to: string,
   ): string {
-    const { base, current, draft } = cluster
-    const single =
-      current.length === 1 &&
-      draft.length === 1 &&
-      base.length <= 1 &&
-      current[0]!.kind === 'paragraph'
+    const { current, draft } = cluster
     if (plan.does === 'combine-inside') {
       return insideXml(cluster)
     }
@@ -574,7 +630,7 @@ export function createCombiner(input: {
       plan.does === 'keep' || (plan.item.kind === 'moved' && !plan.trackedMove)
         ? 'current'
         : (plan.item.choice ?? 'current')
-    if (single) {
+    if (isOneEach(cluster)) {
       return paragraphXml(
         cluster,
         to,
@@ -649,11 +705,19 @@ export function createCombiner(input: {
       }
     }
     /** The new place of a tracked move, there only if the move is. */
-    const followXml = ({ current, draft }: Cluster, from: Cluster) => {
+    const followXml = (copy: Cluster, from: Cluster) => {
+      const { current, draft } = copy
       const plan = plans.get(from)!
       const takesDraft = plan.does === 'choose' && plan.item.choice === 'draft'
       const [ours] = current
-      if (ours) return takesDraft ? '' : xmlOf(ours)
+      if (ours) {
+        if (takesDraft) return ''
+        const theirs = from.movedTo.draft?.draft ?? from.draft
+        const pair = { ...copy, draft: [...theirs] }
+        return isOneEach(pair) && theirs[0]!.kind === 'paragraph'
+          ? paragraphXml(pair, to, 'current')
+          : xmlOf(ours)
+      }
       return takesDraft
         ? carrier.into(to)(draft[0]!.view, xmlOf(draft[0]!))
         : ''

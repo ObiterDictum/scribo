@@ -17,17 +17,30 @@ const PLACES: Partial<Record<CombinedDraftItem['place'], string>> = {
   endnote: 'In an endnote',
 }
 
+/** The words are the same on both sides, so the question is just where. */
+const onlyMoved = (item: CombinedDraftItem) =>
+  item.kind === 'moved' &&
+  item.choice === null &&
+  item.currentText === item.draftText
+
 /** What the marked-up words do not show. */
 function notesOn(item: CombinedDraftItem) {
   return [
     PLACES[item.place],
     item.kind === 'formatting' ? 'Formatting changed' : undefined,
-    item.kind === 'moved' ? 'Moved' : undefined,
+    item.kind === 'moved' && !onlyMoved(item)
+      ? item.bothChanged
+        ? 'Moved in the returned draft'
+        : 'Moved'
+      : undefined,
     item.moved && item.kind !== 'moved'
       ? 'Also moved in the returned draft'
       : undefined,
     item.undoesMove
       ? 'Moved in the current version. Choosing the returned draft puts it back.'
+      : undefined,
+    item.losesComment
+      ? 'Choosing the returned draft loses a comment added in the current version.'
       : undefined,
     item.formattingClash
       ? 'Both changed the formatting. The current version’s is kept.'
@@ -73,7 +86,7 @@ function Question({
   readonly currentLabel: string
   readonly onChoose: (choice: CombineChoice) => void
 }) {
-  const moved = item.kind === 'moved'
+  const moved = onlyMoved(item)
   return (
     <li className="pg-diff-paragraph">
       <fieldset className="pg-choice" aria-label="Which to keep">
@@ -106,7 +119,7 @@ function Question({
           </label>
         ))}
       </fieldset>
-      {moved ? null : <Notes item={item} />}
+      <Notes item={item} />
     </li>
   )
 }

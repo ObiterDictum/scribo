@@ -64,6 +64,13 @@ async function readForCombining(bytes: Uint8Array) {
   return parseDocx(await serialiseDocx(document))
 }
 
+const isAllAdded = ({ text, original }: Node) =>
+  original.trim() === '' && text.trim() !== ''
+const isAllDeleted = ({ text, original }: Node) =>
+  text.trim() === '' && original.trim() !== ''
+const asBefore = (node: Node) =>
+  isAllDeleted(node) ? { ...node, text: node.original } : node
+
 type NoteEntry = { readonly id: string; readonly node: Node }
 
 function notesOf(document: OoxmlDocument, kind: NoteKind, names: Names) {
@@ -101,6 +108,19 @@ function notesOf(document: OoxmlDocument, kind: NoteKind, names: Names) {
       },
     ]
   })
+}
+
+/** The notes whose place in the text is in a tracked deletion. */
+function deletedReferences(view: PartView, kind: NoteKind) {
+  const found = new Set<string>()
+  for (const element of view.elements) {
+    if (!isWord(element, `${kind}Reference`)) continue
+    let parent = element.parent
+    while (parent && !isWord(parent, 'del')) parent = parent.parent
+    const id = attributeValue(element, WORD_NAMESPACE, 'id')
+    if (parent && id !== undefined) found.add(id)
+  }
+  return found
 }
 
 /** Which header or footer of one document is which in another. */
@@ -191,7 +211,7 @@ export async function combineDocx(
     draft: namesFor('draft'),
   }
   const notes = NOTE_KINDS.map((kind) => {
-    const entries = {
+    const entries: Record<Side, NoteEntry[]> = {
       base: notesOf(base, kind, names.base),
       current: notesOf(current, kind, names.current),
       draft: notesOf(draft, kind, names.draft),
@@ -205,13 +225,15 @@ export async function combineDocx(
       noteNames.base.set(`${kind}:${id}`, `base ${kind}:${id}`)
     }
     for (const side of ['current', 'draft'] as const) {
+      // Word keeps a moved note twice. The added one is not the one it was.
+      const known = entries[side].filter(({ node }) => !isAllAdded(node))
       const { pairs } = options.align(
-        entries.base.map(({ node }) => node),
-        entries[side].map(({ node }) => node),
+        entries.base.map(({ node }) => asBefore(node)),
+        known.map(({ node }) => asBefore(node)),
       )
       for (const [from, to] of pairs) {
         noteNames[side].set(
-          `${kind}:${entries[side][to]!.id}`,
+          `${kind}:${known[to]!.id}`,
           `base ${kind}:${entries.base[from]!.id}`,
         )
       }
@@ -235,9 +257,14 @@ export async function combineDocx(
   const noteInCurrent = (kind: NoteKind, draftId: string) => {
     const name = noteNames.draft.get(`${kind}:${draftId}`)
     if (name === undefined) return undefined
-    return [...noteNames.current]
+    const id = [...noteNames.current]
       .find(([key, value]) => value === name && key.startsWith(`${kind}:`))?.[0]
       .slice(kind.length + 1)
+    const entry = notes
+      .find((item) => item.kind === kind)
+      ?.entries.current.find((item) => item.id === id)
+    // One that is all deleted there would not do for text that is not.
+    return entry && isAllDeleted(entry.node) ? undefined : id
   }
   const commentsBefore = new Map(
     current.model.comments.map((comment) => [comment.ooxmlId, comment]),
@@ -305,6 +332,14 @@ export async function combineDocx(
       const ours = find('current')
       const theirs = find('draft')
       if (!ours || !theirs) continue
+      // Deleted along with the words it is on, which is asked about there.
+      if (isAllDeleted(ours) || isAllDeleted(theirs)) {
+        const side = isAllDeleted(theirs) ? 'draft' : 'current'
+        const own = entries[side].find(({ node: item }) =>
+          side === 'draft' ? item === theirs : item === ours,
+        )!
+        if (deletedReferences(main[side], kind).has(own.id)) continue
+      }
       changes.push(
         combiner.combine(`${kind}:${id}`, {
           base: node,

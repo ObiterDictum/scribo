@@ -209,7 +209,9 @@ export function nodesIn(view: PartView, container: XmlElement): Node[] {
 const IGNORED_PROPERTIES = new Set(['lang', 'noProof', 'sectPr'])
 const IGNORED_ATTRIBUTES = /^(?:rsid\w*|paraId|textId)$/u
 
-/** Word numbers these afresh when it saves. */
+/** Who marked it and when is not a change to what it says, and Word numbers
+ * these afresh when it saves. */
+const REVISION_DETAILS = new Set(['id', 'author', 'date', 'dateUtc'])
 const REVISION_NAMES =
   /^(?:ins|del|moveFrom|moveTo|cellIns|cellDel|cellMerge|\w+Change)$/u
 
@@ -221,7 +223,7 @@ export function meaning(view: PartView, element: XmlElement): string {
     .filter(
       ({ localName }) =>
         !IGNORED_ATTRIBUTES.test(localName) &&
-        !(isRevision && localName === 'id'),
+        !(isRevision && REVISION_DETAILS.has(localName)),
     )
     .map(({ namespaceUri, localName, value }) =>
       isWord(element, 'numId') && localName === 'val'
