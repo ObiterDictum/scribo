@@ -8,6 +8,7 @@ import type {
   DocumentBlame,
   HistoryReceipt,
   Milestone,
+  CombinedDraft,
   ReturnedDraftReview,
   TrackerRefusal,
   VersionComparison,
@@ -1473,6 +1474,84 @@ describe('Scribo playground HTTP app', () => {
     expect(
       (await send('/api/documents/doc_9999/returned-draft', returned)).status,
     ).toBe(404)
+  })
+
+  it('combines a returned draft with versions saved since', async () => {
+    const app = createPlaygroundApp()
+    const send = (
+      path: string,
+      bytes: Uint8Array<ArrayBuffer>,
+      fields: Record<string, string> = {},
+    ) => {
+      const form = new FormData()
+      form.append('file', new File([bytes], 'Their markup.docx'))
+      for (const [name, value] of Object.entries(fields)) {
+        form.append(name, value)
+      }
+      return app.fetch(
+        new Request(localUrl(path), { method: 'POST', body: form }),
+      )
+    }
+    const docx = async (...paragraphs: string[]) =>
+      new Uint8Array(await createSyntheticDocx(paragraphs))
+    const fee = 'The fee is ten pounds per month.'
+    const term = 'The term is two years from signature.'
+    const sent = (await (
+      await send('/api/documents/upload', await docx(fee, term))
+    ).json()) as DocumentPayload
+    const path = `/api/documents/${sent.documentId}/returned-draft`
+    const base = { baseVersionId: sent.version.versionId }
+    const ours = (await (
+      await send(
+        `${path}/save`,
+        await docx(
+          fee.replace('ten', 'twelve'),
+          term.replace('signature', 'completion'),
+        ),
+        base,
+      )
+    ).json()) as DocumentPayload
+    const theirs = await docx(
+      fee.replace('ten', 'nine'),
+      term.replace('two', 'three'),
+    )
+
+    const response = await send(`${path}/combine`, theirs, base)
+    expect(response.status).toBe(200)
+    const { combined } = (await response.json()) as {
+      combined: Omit<CombinedDraft, 'bytes'>
+    }
+    expect(combined).not.toHaveProperty('bytes')
+    expect(combined.undecided).toBe(1)
+    expect(combined.items.map(({ choice }) => choice)).toEqual([
+      null,
+      'combined',
+    ])
+
+    const save = (choices: unknown, currentVersionId: string) =>
+      send(`${path}/combine/save`, theirs, {
+        ...base,
+        currentVersionId,
+        choices: JSON.stringify(choices),
+      })
+    const latest = ours.version.versionId
+    const undecided = await save({}, latest)
+    expect(undecided.status).toBe(409)
+    expect(((await undecided.json()) as ErrorPayload).code).toBe(
+      'undecided_changes',
+    )
+    expect((await save({ x: 'both' }, latest)).status).toBe(400)
+    const choices = { [combined.items[0]!.id]: 'draft' }
+    expect((await save(choices, sent.version.versionId)).status).toBe(409)
+
+    const done = await save(choices, latest)
+    expect(done.status).toBe(200)
+    const saved = (await done.json()) as DocumentPayload
+    expect(saved.versions).toHaveLength(3)
+    expect(saved.version.reason).toBe('Combined with Their markup')
+    const words = JSON.stringify(saved.model)
+    expect(words).toContain('nine')
+    expect(words).toContain('The term is three years from completion.')
   })
 
   it('names a blank document from its first line and saves hundreds of new paragraphs at once', async () => {

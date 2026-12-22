@@ -89,6 +89,16 @@ export {
   tableAuthorityMarkMatches,
 } from './field-instructions'
 export * from './collaboration-merge'
+export {
+  combineDocx,
+  type AlignableParagraph,
+  type AlignedParagraphs,
+  type AlignParagraphs,
+  type CombinedDocx,
+  type CombineChoice,
+  type CombineDocxOptions,
+  type CombineItem,
+} from './combine'
 export * from './document-identity'
 export { fillMissingIds } from './missing-ids'
 export { isParagraphId } from './paragraph-ids'

@@ -18,6 +18,7 @@ import {
   TrackerRefusalError,
   createHistoryTracker,
   isTrackerRefusalError,
+  type CombineChoice,
   type HistoryReceipt,
   type VersionMeta as DocumentVersionMeta,
 } from '@scribo/tracker'
@@ -118,9 +119,29 @@ type UploadResult =
       readonly filename: string | null
       readonly author: AuthorIdentity | null
       readonly baseVersionId: string | null
+      /** Anything else that was sent with the file. */
+      readonly fields: Readonly<Record<string, string>>
       readonly document: OoxmlDocument
     }
   | { readonly ok: false; readonly response: Response }
+
+function readChoices(
+  json: string | undefined,
+): Record<string, CombineChoice> | undefined {
+  let value: unknown
+  try {
+    value = JSON.parse(json ?? '')
+  } catch {
+    return undefined
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return undefined
+  }
+  const known = new Set<unknown>(['current', 'draft', 'combined'])
+  return Object.values(value).every((choice) => known.has(choice))
+    ? (value as Record<string, CombineChoice>)
+    : undefined
+}
 
 type JsonObjectResult =
   | { readonly ok: true; readonly value: Record<string, unknown> }
@@ -603,6 +624,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
     let bytes: Uint8Array
     let author: AuthorIdentity | null = null
     let baseVersionId = url.searchParams.get('baseVersionId')
+    const fields: Record<string, string> = {}
 
     if (contentType.startsWith('multipart/form-data')) {
       const declaredHeader = request.headers.get('content-length')
@@ -669,6 +691,9 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
       author = authorResult.value
       const baseField = form.get('baseVersionId')
       if (typeof baseField === 'string') baseVersionId = baseField
+      form.forEach((value, name) => {
+        if (typeof value === 'string') fields[name] = value
+      })
     } else {
       const authorResult = validateAuthorFields(
         url.searchParams.get('authorId'),
@@ -721,6 +746,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
       filename,
       author,
       baseVersionId: baseVersionId || null,
+      fields,
       document,
     }
   }
@@ -785,6 +811,76 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
         await adapter.listVersions(documentId),
         summariseDocument(upload.document),
         upload.document.model,
+      ),
+    )
+  }
+
+  /** Combines a returned draft with the latest version, and saves nothing. */
+  async function handleCombineReturnedDraft(
+    documentId: string,
+    request: Request,
+  ) {
+    if (!requireDocumentInfo(documentId)) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const upload = await readUpload(request)
+    if (!upload.ok) return upload.response
+    const { bytes: _bytes, ...combined } = await tracker.combineDraft({
+      documentId,
+      bytes: upload.bytes,
+      ...(upload.baseVersionId === null
+        ? {}
+        : { baseVersionId: upload.baseVersionId }),
+    })
+    return jsonResponse({ combined })
+  }
+
+  async function handleSaveCombinedDraft(documentId: string, request: Request) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const upload = await readUpload(request)
+    if (!upload.ok) return upload.response
+    const { currentVersionId } = upload.fields
+    const choices = readChoices(upload.fields.choices)
+    if (upload.baseVersionId === null || !currentVersionId || !choices) {
+      return errorResponse(
+        400,
+        'baseVersionId, currentVersionId and choices are required.',
+        'invalid_request',
+      )
+    }
+    const combined = await tracker.combineDraft({
+      documentId,
+      bytes: upload.bytes,
+      baseVersionId: upload.baseVersionId,
+      currentVersionId,
+      choices,
+    })
+    if (combined.bytes === null) {
+      return errorResponse(
+        409,
+        `${String(combined.undecided)} changes still need a choice.`,
+        'undecided_changes',
+      )
+    }
+    const saved = await tracker.saveVersion({
+      documentId,
+      baseVersionId: combined.currentVersionId,
+      bytes: combined.bytes,
+      reason: `Combined with ${deriveTitle(upload.filename)}`,
+      ...authorFields(upload.author),
+    })
+    const document = await parseDocx(combined.bytes)
+    return jsonResponse(
+      buildDocumentPayload(
+        documentId,
+        info,
+        saved,
+        await adapter.listVersions(documentId),
+        summariseDocument(document),
+        document.model,
       ),
     )
   }
@@ -1480,6 +1576,14 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
         }
         if (segments.length === 5 && segments[4] === 'save') {
           return handleSaveReturnedDraft(segments[2]!, request)
+        }
+        if (segments[4] === 'combine') {
+          if (segments.length === 5) {
+            return handleCombineReturnedDraft(segments[2]!, request)
+          }
+          if (segments.length === 6 && segments[5] === 'save') {
+            return handleSaveCombinedDraft(segments[2]!, request)
+          }
         }
       }
       if (

@@ -21,6 +21,8 @@ import {
   type ZoomMode,
 } from '@scribo/react'
 import type {
+  CombineChoice,
+  CombinedDraft,
   DocumentBlame,
   HistoryReceipt,
   Milestone,
@@ -37,6 +39,7 @@ import {
   formatTimestamp,
   relativeTime,
 } from './history-panel'
+import { CombineDraftView } from './combine-draft-view'
 import {
   canUseLocalFiles,
   chooseFileToOpen,
@@ -99,6 +102,9 @@ type MilestonePayload = {
   readonly milestone: Milestone
   readonly milestones: readonly Milestone[]
 }
+
+/** The document itself stays on the server until it is saved. */
+type CombinedPreview = Omit<CombinedDraft, 'bytes'>
 
 type ReturnedDraft = {
   readonly file: File
@@ -625,6 +631,9 @@ function App() {
   } | null>(null)
   const [receiptChecking, setReceiptChecking] = useState(false)
   const [returnedDraft, setReturnedDraft] = useState<ReturnedDraft | null>(null)
+  const [combinedDraft, setCombinedDraft] = useState<CombinedPreview | null>(
+    null,
+  )
   const [openFileOf, setOpenFileOf] = useState<{
     readonly documentId: string
     readonly file: LocalFile
@@ -826,6 +835,7 @@ function App() {
     setReceiptInput('')
     setReceiptCheckResult(null)
     setReturnedDraft(null)
+    setCombinedDraft(null)
     void refreshDocumentsList()
   }
 
@@ -1042,6 +1052,60 @@ function App() {
       if (code === 'document_final') await reloadAfterFinalRefusal()
       else if (code === 'stale_base_version') showConflict()
       else showError(error, 'Could not save this draft')
+    } finally {
+      markBusy(false)
+    }
+  }
+
+  async function combineReturnedDraft({ file, review }: ReturnedDraft) {
+    const doc = activeDocRef.current
+    if (!doc || busyRef.current) return
+    markBusy(true)
+    setNotice(null)
+    try {
+      const form = uploadForm(file)
+      form.append('baseVersionId', review.base.versionId)
+      const { combined } = await api<{ readonly combined: CombinedPreview }>(
+        documentPath(doc.documentId, '/returned-draft/combine'),
+        { method: 'POST', body: form },
+      )
+      setCombinedDraft(combined)
+    } catch (error) {
+      showError(error, 'Could not combine this draft')
+    } finally {
+      markBusy(false)
+    }
+  }
+
+  async function saveCombinedDraft(
+    file: File,
+    combined: CombinedPreview,
+    choices: Readonly<Record<string, CombineChoice>>,
+  ) {
+    const doc = activeDocRef.current
+    if (!doc || busyRef.current || !confirmDiscard()) return
+    markBusy(true)
+    setNotice(null)
+    try {
+      const form = uploadForm(file)
+      form.append('baseVersionId', combined.base.versionId)
+      form.append('currentVersionId', combined.currentVersionId)
+      form.append('choices', JSON.stringify(choices))
+      const data = await api<DocumentPayload>(
+        documentPath(doc.documentId, '/returned-draft/combine/save'),
+        { method: 'POST', body: form },
+      )
+      applyDocumentResponse(data)
+      setHistoryNonce((value) => value + 1)
+      setNotice({
+        kind: 'ok',
+        title: `Saved as ${versionIndexLabel(data.versions, data.version.versionId).toLowerCase()}`,
+      })
+    } catch (error) {
+      const { code } = error as ApiError
+      if (code === 'document_final') await reloadAfterFinalRefusal()
+      else if (code === 'stale_base_version') showConflict()
+      else showError(error, 'Could not save the combined document')
     } finally {
       markBusy(false)
     }
@@ -1951,6 +2015,21 @@ function App() {
       versions.map((version) => version.authorName),
     )
     const formOpenVersionId = milestoneVersionId
+    if (returnedDraft && combinedDraft) {
+      return (
+        <CombineDraftView
+          combined={combinedDraft}
+          filename={returnedDraft.file.name}
+          versions={versions}
+          busy={busy}
+          hasUnsavedEdits={hasPending}
+          onSave={(choices) =>
+            void saveCombinedDraft(returnedDraft.file, combinedDraft, choices)
+          }
+          onClose={() => setCombinedDraft(null)}
+        />
+      )
+    }
     if (returnedDraft) {
       return (
         <ReturnedDraftView
@@ -1964,6 +2043,7 @@ function App() {
             void reviewReturnedDraft(returnedDraft.file, versionId)
           }
           onSave={() => void saveReturnedDraft(returnedDraft)}
+          onCombine={() => void combineReturnedDraft(returnedDraft)}
           onClose={() => setReturnedDraft(null)}
         />
       )

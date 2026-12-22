@@ -16,6 +16,11 @@ const MOVE_MARKERS = [
   'moveToRangeStart',
   'moveToRangeEnd',
 ]
+/** Word does not open a file with ordinary text in a deletion. */
+const DELETED_NAMES = new Map([
+  ['t', 'delText'],
+  ['instrText', 'delInstrText'],
+])
 const PLAIN_NAMES = { moveFrom: 'del', moveTo: 'ins' } as const
 /** What may start in moved words and end outside them, or the reverse. */
 const RANGE_MARKERS = new Set([
@@ -88,6 +93,31 @@ export function movesAsEdits(
         end,
         value,
       })
+    const renameTags = (element: XmlElement, name: string, before = '') => {
+      const rename = (tag: string) =>
+        tag.replace(/^(<\/?(?:[^\s:/>]+:)?)[^\s/>]+/u, `$1${name}`)
+      put(
+        element.start,
+        element.startTagEnd,
+        before +
+          rename(overlay.source.slice(element.start, element.startTagEnd)),
+      )
+      if (element.startTagEnd < element.end)
+        put(
+          element.endTagStart,
+          element.end,
+          rename(overlay.source.slice(element.endTagStart, element.end)),
+        )
+    }
+    /** Not what a text box in the deletion says, which is not itself deleted. */
+    const isDeletedText = (element: XmlElement) => {
+      let parent = element.parent
+      while (parent && !isWord(parent, 'p')) {
+        if (moves.has(parent.start)) return isWord(parent, 'moveFrom')
+        parent = parent.parent
+      }
+      return false
+    }
     const wrapperOf = (element: XmlElement) => {
       let parent = element.parent
       while (parent && !moves.has(parent.start)) parent = parent.parent
@@ -139,23 +169,18 @@ export function movesAsEdits(
       put(element.start, element.end, '')
     }
     for (const element of elements) {
+      const deleted = isWord(element, element.localName)
+        ? DELETED_NAMES.get(element.localName)
+        : undefined
+      if (deleted !== undefined && isDeletedText(element)) {
+        renameTags(element, deleted)
+      }
       if (!moves.has(element.start)) continue
-      const plain = isWord(element, 'moveFrom')
-        ? PLAIN_NAMES.moveFrom
-        : PLAIN_NAMES.moveTo
-      const rename = (tag: string) => tag.replace(/move(?:From|To)/u, plain)
-      put(
-        element.start,
-        element.startTagEnd,
-        (kept.get(element.start) ?? '') +
-          rename(overlay.source.slice(element.start, element.startTagEnd)),
+      renameTags(
+        element,
+        isWord(element, 'moveFrom') ? PLAIN_NAMES.moveFrom : PLAIN_NAMES.moveTo,
+        kept.get(element.start),
       )
-      if (element.startTagEnd < element.end)
-        put(
-          element.endTagStart,
-          element.end,
-          rename(overlay.source.slice(element.endTagStart, element.end)),
-        )
     }
     part.dirty = true
   }
