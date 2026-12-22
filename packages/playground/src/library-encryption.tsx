@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 
+import { relativeTime } from './history-panel'
+
 export type LibraryState =
   | { readonly isLocked: true }
   | {
@@ -11,11 +13,26 @@ export type LibraryState =
       /** Unencrypted documents left where Scribo used to keep them. */
       readonly oldCopies: number
       readonly oldFolder: string
+      readonly backup: BackupState | null
     }
-type OpenLibraryState = Extract<LibraryState, { isLocked: false }>
+export type BackupState = {
+  readonly folder: string
+  /** When everything had last been backed up. */
+  readonly completedAt: string | null
+  /** Why the last try did not work. */
+  readonly problem: string | null
+}
+export type OpenLibraryState = Extract<LibraryState, { isLocked: false }>
+
+const DAY = 24 * 60 * 60 * 1_000
+
+/** A drive that is only away for a while is nothing to bother anyone with. */
+export const isBehind = ({ problem, completedAt }: BackupState) =>
+  problem !== null &&
+  (completedAt === null || Date.now() - Date.parse(completedAt) > DAY)
 
 const CHECKED_AT = 'scribo.recoveryCodeCheckedAt'
-const CHECK_EVERY = 90 * 24 * 60 * 60 * 1_000
+const CHECK_EVERY = 90 * DAY
 const CODE = /(?:[0-9A-Z]{4}[ -]){6}[0-9A-Z]{4}/i
 
 function isCheckDue(): boolean {
@@ -36,11 +53,14 @@ function noteChecked() {
   }
 }
 
-async function ask<T>(what: string, recoveryCode?: string): Promise<T> {
+export async function ask<T>(
+  what: string,
+  fields: Readonly<Record<string, string>> = {},
+): Promise<T> {
   const response = await fetch(`/api/library/${what}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ recoveryCode }),
+    body: JSON.stringify(fields),
   })
   const body = (await response.json()) as T & {
     readonly error?: string
@@ -62,7 +82,7 @@ const lettersOf = (code: string) =>
     .replace(/O/g, '0')
     .replace(/[IL]/g, '1')
 
-function CodeField({
+export function CodeField({
   value,
   onChange,
 }: {
@@ -99,7 +119,7 @@ function CodeField({
 }
 
 /** Runs one request at a time, and keeps what went wrong with it. */
-function useRequest() {
+export function useRequest() {
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   async function run(work: () => Promise<void>) {
@@ -127,7 +147,7 @@ export function UnlockLibrary({ onUnlock }: { onUnlock(): Promise<void> }) {
         onSubmit={(event) => {
           event.preventDefault()
           void run(async () => {
-            await ask('unlock', code)
+            await ask('unlock', { recoveryCode: code })
             noteChecked()
             await onUnlock()
           })
@@ -159,24 +179,41 @@ export function UnlockLibrary({ onUnlock }: { onUnlock(): Promise<void> }) {
 }
 
 /** A line above the history, only when there is something to do. */
-export function EncryptionBar({
+export function LibraryBar({
   library,
-  onOpen,
+  onEncryption,
+  onBackup,
 }: {
   readonly library: LibraryState
-  onOpen(): void
+  onEncryption(): void
+  onBackup(): void
 }) {
   const [checkDue] = useState(isCheckDue)
-  if (library.isLocked || (library.isEncrypted && !checkDue)) return null
+  if (library.isLocked) return null
+  const { isEncrypted, backup } = library
+  let text: string
+  let action: string
+  let open = onBackup
+  if (!isEncrypted || checkDue) {
+    text = isEncrypted
+      ? 'Do you still have your recovery code?'
+      : 'Not encrypted yet'
+    action = isEncrypted ? 'Check it' : 'Set up'
+    open = onEncryption
+  } else if (!backup) {
+    text = 'Not backed up yet'
+    action = 'Set up'
+  } else if (isBehind(backup)) {
+    text = backup.completedAt
+      ? `Last backed up ${relativeTime(backup.completedAt)}`
+      : 'The first backup didn’t finish'
+    action = 'See why'
+  } else return null
   return (
     <div className="pg-encryption-bar">
-      <span>
-        {library.isEncrypted
-          ? 'Do you still have your recovery code?'
-          : 'Not encrypted yet'}
-      </span>
-      <button type="button" className="pg-text-btn" onClick={onOpen}>
-        {library.isEncrypted ? 'Check it' : 'Set up'}
+      <span>{text}</span>
+      <button type="button" className="pg-text-btn" onClick={open}>
+        {action}
       </button>
     </div>
   )
@@ -266,7 +303,9 @@ export function EncryptionDialog({
       if (lettersOf(typed) !== lettersOf(newCode)) {
         throw new Error('That isn’t the code you were shown.')
       }
-      await ask(wasEncrypted ? 'replace-code' : 'encrypt', newCode)
+      await ask(wasEncrypted ? 'replace-code' : 'encrypt', {
+        recoveryCode: newCode,
+      })
       noteChecked()
       await onChange()
       setStep('done')
@@ -275,7 +314,9 @@ export function EncryptionDialog({
   const check = () =>
     run(async () => {
       setChecked(false)
-      const { isRight } = await ask<{ isRight: boolean }>('check-code', typed)
+      const { isRight } = await ask<{ isRight: boolean }>('check-code', {
+        recoveryCode: typed,
+      })
       if (!isRight) {
         throw new Error('That code doesn’t open your documents.')
       }

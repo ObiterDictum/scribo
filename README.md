@@ -109,6 +109,12 @@ you, or with a recovery code. On Linux that needs a desktop keyring and
 `secret-tool`; without them it asks for the code each time it starts. `.docx` files
 are never encrypted, and the browser still remembers their names.
 
+Once it is encrypted, Scribo can keep a backup on a USB stick, a network drive or in a
+synced folder, and adds to it as you save. Deleted documents stay there for 30 days.
+To get everything back on another computer, choose **Restore a backup** from the menu
+for a new document and enter your recovery code. Don't put `.stet` itself in a synced
+folder: two computers could overwrite each other's changes.
+
 Documents an earlier Scribo kept in `.scribo` are copied to the library when it
 starts. Those copies are not encrypted. Scribo offers to delete them once the library
 is, or you can delete the folder yourself.
