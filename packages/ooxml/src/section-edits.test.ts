@@ -547,7 +547,7 @@ describe('OOXML section and break edits', () => {
   })
 
   it('keeps paragraph identity when a section break expands a self-closing paragraph', async () => {
-    const document = await loadDeclaring('<w:p w14:paraId="AABBCCDD"/>')
+    const document = await loadDeclaring('<w:p w14:paraId="0ABBCCDD"/>')
     const paragraph = paragraphWires(document)[0]
     if (!paragraph) throw new Error('Fixture is missing.')
     applyDocumentEdits(document, [
@@ -556,7 +556,7 @@ describe('OOXML section and break edits', () => {
     canonicaliseParagraphIdentities(document)
     const xml = await documentXml(document)
     expect(xml).toContain(
-      '<w:p w14:paraId="AABBCCDD"><w:pPr><w:sectPr/></w:pPr></w:p>',
+      '<w:p w14:paraId="0ABBCCDD"><w:pPr><w:sectPr/></w:pPr></w:p>',
     )
   })
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { CitationSource, DocumentModelWire } from '@scribo/contracts'
-import { createBlankDocx } from '@scribo/ooxml'
+import { createBlankDocx, parseDocx } from '@scribo/ooxml'
 
 import { readPastedCitations } from './citation-paste'
 import { readCitationsForText } from './citation-placement'
@@ -472,4 +472,15 @@ describe('a citation written in the text', () => {
       expect(readCitationsForText(cited, before)).toBeUndefined()
     }
   })
+})
+
+it('leaves no table row without an id, as Word would renumber the document', async () => {
+  const opened = await openWorkingCopy(await createBlankDocx())
+  const paragraphId = documentStory(opened.model)?.paragraphs[0]?.id ?? ''
+  const { bytes } = await editWorkingCopy(opened, [
+    { type: 'insert_table', paragraphId, rows: 2, columns: 1 },
+  ])
+  const { sourceParts } = await parseDocx(bytes)
+  const xml = sourceParts.get('word/document.xml')?.overlay?.source ?? ''
+  expect(xml.match(/<w:tr w14:paraId="[0-7][0-9A-F]{7}"/gu)).toHaveLength(2)
 })
