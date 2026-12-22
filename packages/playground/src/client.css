@@ -1542,3 +1542,40 @@ body {
   padding-top: 12px;
   border-top: 1px solid var(--scribo-line);
 }
+
+.pg-choice {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.pg-choice-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.pg-choice-option > input {
+  margin: 3px 0 0;
+  accent-color: var(--scribo-accent);
+}
+
+.pg-choice-label {
+  display: block;
+  color: var(--scribo-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.pg-choice-off {
+  opacity: 0.5;
+}
+
+.pg-choice-select {
+  margin-top: 8px;
+}

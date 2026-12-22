@@ -78,6 +78,7 @@ export function ReturnedDraftView({
   hasUnsavedEdits,
   onChooseVersion,
   onSave,
+  onCombine,
   onClose,
 }: {
   readonly review: ReturnedDraftReview
@@ -88,6 +89,8 @@ export function ReturnedDraftView({
   readonly hasUnsavedEdits: boolean
   readonly onChooseVersion: (versionId: string) => void
   readonly onSave: () => void
+  /** Brings the draft's changes into the current version. */
+  readonly onCombine: () => void
   readonly onClose: () => void
 }) {
   const { base } = review
@@ -99,13 +102,13 @@ export function ReturnedDraftView({
     base.versionId === review.latestVersionId &&
     closest !== undefined &&
     closest.versionId !== base.versionId
+  const isBehind = base.versionId !== review.latestVersionId
+  const latestLabel = versionLabel(versions, review.latestVersionId)
   const blocked = documentFinal
     ? 'This document is final, so this draft can’t be saved to it.'
-    : base.versionId !== review.latestVersionId
-      ? `Newer versions were saved after ${baseLabel}, so this draft can’t be saved as the next version.`
-      : hasUnsavedEdits
-        ? 'Save or undo your own edits before saving this draft.'
-        : null
+    : hasUnsavedEdits
+      ? 'Save or undo your own edits before saving this draft.'
+      : null
 
   return (
     <>
@@ -227,6 +230,21 @@ export function ReturnedDraftView({
           <div className="pg-returned-save">
             {blocked ? (
               <p className="pg-muted-line">{blocked}</p>
+            ) : isBehind ? (
+              <>
+                <p className="pg-muted-line">
+                  Newer versions were saved after {baseLabel}. You can bring
+                  this draft’s changes into {latestLabel}.
+                </p>
+                <button
+                  type="button"
+                  className="pg-text-btn"
+                  disabled={busy}
+                  onClick={onCombine}
+                >
+                  Combine with {latestLabel}…
+                </button>
+              </>
             ) : (
               <button
                 type="button"
