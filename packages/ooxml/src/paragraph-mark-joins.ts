@@ -216,7 +216,8 @@ export function precedingParagraph(
     )
 }
 
-function nextParagraph(
+/** The paragraph that another runs into when its mark is deleted. */
+export function nextParagraph(
   children: ReturnType<typeof childrenByParent>,
   paragraph: XmlElement,
   removed: ReadonlySet<number>,
