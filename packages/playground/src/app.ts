@@ -7,20 +7,21 @@ import {
   type DocumentEditOperation,
   type DocumentModelWire,
 } from '@scribo/contracts'
-import {
-  DocumentPersistenceError,
-  applyEditBatch,
-  createInMemoryDocumentPersistenceAdapter,
-  type EditBatch,
-} from '@scribo/core'
+import { applyEditBatch, type EditBatch } from '@scribo/core'
 import {
   TrackerRefusalError,
   createHistoryTracker,
+  createMemoryFiles,
   isTrackerRefusalError,
+  isVersionStoreErrorLike,
+  openLibrary,
   type CombineChoice,
   type HistoryReceipt,
+  type LibraryDocument,
+  type OwnLibrary,
   type SeparateDraft,
   type VersionMeta as DocumentVersionMeta,
+  type VersionStoreErrorLike,
 } from 'stet'
 import { docxFormat } from 'stet/docx'
 import {
@@ -38,7 +39,6 @@ import {
 
 import { buildConformanceCorpusFixture } from '../../ooxml/conformance/corpus-builder'
 import { conformanceCorpusManifest } from '../../ooxml/conformance/corpus-manifest'
-import { createLibrary, type DocumentInfo } from './library'
 import { summariseDocument, type DocumentSummary } from './model-summary'
 import { PLAYGROUND_HTML } from './ui'
 
@@ -168,15 +168,13 @@ export type PlaygroundApp = {
   fetch(request: Request): Promise<Response>
 }
 
-/** Documents are kept in `folder`, or only until the app stops without one. */
-export function createPlaygroundApp(folder?: string): PlaygroundApp {
-  const library = createLibrary(folder)
-  const { documents } = library
-  const adapter = createInMemoryDocumentPersistenceAdapter({
-    history: library.history,
-    onVersion: library.saveVersion,
-  })
-  const tracker = createHistoryTracker(adapter, {
+/** Documents are kept in `library`, or only until the app stops without one. */
+export async function createPlaygroundApp(
+  given?: OwnLibrary,
+): Promise<PlaygroundApp> {
+  const library = given ?? (await openLibrary(createMemoryFiles()))
+  const { store } = library
+  const tracker = createHistoryTracker(store, {
     format: docxFormat,
     milestones: library.milestones,
     drafts: library.drafts,
@@ -207,7 +205,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
     return jsonResponse({ error, code, ...extra }, status)
   }
 
-  function persistenceErrorResponse(error: DocumentPersistenceError) {
+  function persistenceErrorResponse(error: VersionStoreErrorLike) {
     const status = error.code === 'stale_base_version' ? 409 : 404
     return errorResponse(status, error.message, error.code)
   }
@@ -484,13 +482,12 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
     return buffer
   }
 
-  function requireDocumentInfo(documentId: string) {
-    return documents.get(documentId) ?? null
-  }
+  const describe = (documentId: string, title: string) =>
+    library.describeDocument({ documentId, title, fileExtension: 'docx' })
 
   function buildDocumentPayload(
     documentId: string,
-    info: DocumentInfo,
+    info: Pick<LibraryDocument, 'title'>,
     version: DocumentVersionMeta,
     versions: readonly DocumentVersionMeta[],
     summary: DocumentSummary,
@@ -504,6 +501,21 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
       summary,
       model,
     }
+  }
+
+  async function handleSetPerson(request: Request) {
+    const body = await readJsonObject(request)
+    if (!body.ok) return body.response
+    const name =
+      typeof body.value.name === 'string' ? body.value.name.trim() : ''
+    if (name === '' || name.length > MAX_AUTHOR_FIELD_LENGTH) {
+      return errorResponse(
+        400,
+        `A name must have 1 to ${String(MAX_AUTHOR_FIELD_LENGTH)} characters.`,
+        'invalid_author',
+      )
+    }
+    return jsonResponse({ person: await library.setPersonName(name) })
   }
 
   function handleProfiles() {
@@ -537,7 +549,6 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
 
   async function createDocument(input: {
     title: string
-    downloadName?: string
     bytes: Uint8Array
     reason: string
     author: AuthorIdentity | null
@@ -545,26 +556,22 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   }) {
     const { title, bytes, reason, author } = input
     const document = input.document ?? (await parseDocx(bytes))
-    const info: DocumentInfo = {
-      title,
-      downloadName: input.downloadName ?? safeDownloadFilename(title),
-    }
     // Never reused: the browser remembers which file belongs to which document.
     const documentId = `doc_${crypto.randomUUID()}`
-    const meta = await adapter.saveVersion({
+    const meta = await store.saveVersion({
       documentId,
       baseVersionId: null,
       bytes,
       reason,
       ...authorFields(author),
     })
-    library.describe(documentId, info)
+    await describe(documentId, title)
     return jsonResponse(
       buildDocumentPayload(
         documentId,
-        info,
+        { title },
         meta,
-        await adapter.listVersions(documentId),
+        await store.listVersions(documentId),
         summariseDocument(document),
         document.model,
       ),
@@ -614,7 +621,6 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
     }
     return createDocument({
       title: profile.title,
-      downloadName: `${profile.id}.docx`,
       bytes: await buildConformanceCorpusFixture(profile.id),
       reason: `Created from the ${profile.title} sample`,
       author,
@@ -774,7 +780,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
     documentId: string,
     request: Request,
   ) {
-    if (!requireDocumentInfo(documentId)) {
+    if (!(await library.findDocument(documentId))) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
     const upload = await readUpload(request)
@@ -790,7 +796,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   }
 
   async function handleSaveReturnedDraft(documentId: string, request: Request) {
-    const info = requireDocumentInfo(documentId)
+    const info = await library.findDocument(documentId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
@@ -815,7 +821,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
         documentId,
         info,
         saved,
-        await adapter.listVersions(documentId),
+        await store.listVersions(documentId),
         summariseDocument(upload.document),
         upload.document.model,
       ),
@@ -827,7 +833,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
     documentId: string,
     request: Request,
   ) {
-    if (!requireDocumentInfo(documentId)) {
+    if (!(await library.findDocument(documentId))) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
     const upload = await readUpload(request)
@@ -843,7 +849,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   }
 
   async function handleSaveCombinedDraft(documentId: string, request: Request) {
-    const info = requireDocumentInfo(documentId)
+    const info = await library.findDocument(documentId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
@@ -885,7 +891,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
         documentId,
         info,
         saved,
-        await adapter.listVersions(documentId),
+        await store.listVersions(documentId),
         summariseDocument(document),
         document.model,
       ),
@@ -894,7 +900,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
 
   /** A draft starts as a copy of the latest version, with its own history. */
   async function handleStartDraft(documentId: string, request: Request) {
-    const info = requireDocumentInfo(documentId)
+    const info = await library.findDocument(documentId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
@@ -905,7 +911,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
       return errorResponse(400, authorResult.error, 'invalid_author')
     }
     const author = authorResult.value
-    const versions = await adapter.listVersions(documentId)
+    const versions = await store.listVersions(documentId)
     const draftId = `doc_${crypto.randomUUID()}`
     await tracker.startDraft({
       documentId,
@@ -914,21 +920,19 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
       ...authorFields(author),
     })
     const name = author ? `${author.name}’s draft` : 'draft'
-    const taken = new Set([...documents.values()].map(({ title }) => title))
+    const { documents } = await library.listDocuments()
+    const taken = new Set(documents.map(({ title }) => title))
     let title = `${info.title} (${name})`
     for (let count = 2; taken.has(title); count += 1) {
       title = `${info.title} (${name} ${String(count)})`
     }
-    library.describe(draftId, {
-      title,
-      downloadName: safeDownloadFilename(title),
-    })
+    await describe(draftId, title)
     return handleGetDocument(draftId)
   }
 
   /** Combines a separate draft with its document, and saves nothing. */
   async function handleCombineDraft(draftId: string) {
-    if (!requireDocumentInfo(draftId)) {
+    if (!(await library.findDocument(draftId))) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
     const { bytes: _bytes, ...combined } = await tracker.combineSeparateDraft({
@@ -938,7 +942,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   }
 
   async function handleSaveDraftCombined(draftId: string, request: Request) {
-    const info = requireDocumentInfo(draftId)
+    const info = await library.findDocument(draftId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
@@ -977,14 +981,15 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   async function describeDraft(draft: SeparateDraft) {
     const numberOf = (versions: readonly DocumentVersionMeta[], id: string) =>
       versions.findIndex(({ versionId }) => versionId === id) + 1
-    const versions = await adapter.listVersions(draft.documentId)
-    const own = await adapter.listVersions(draft.draftId)
+    const versions = await store.listVersions(draft.documentId)
+    const own = await store.listVersions(draft.draftId)
     const latest = own.at(-1)?.versionId
     return {
       draftId: draft.draftId,
-      title: documents.get(draft.draftId)?.title ?? '',
+      title: (await library.findDocument(draft.draftId))?.title ?? '',
       documentId: draft.documentId,
-      documentTitle: documents.get(draft.documentId)?.title ?? '',
+      documentTitle:
+        (await library.findDocument(draft.documentId))?.title ?? '',
       startedFrom: numberOf(versions, draft.versionId),
       combinedInto: draft.combined
         ? numberOf(versions, draft.combined.versionId)
@@ -1000,13 +1005,13 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
    * changed somewhere else, what it holds now becomes the latest version.
    */
   async function handleReopenFile(documentId: string, request: Request) {
-    const info = requireDocumentInfo(documentId)
+    const info = await library.findDocument(documentId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
     const upload = await readUpload(request)
     if (!upload.ok) return upload.response
-    const head = await adapter.loadVersion(documentId)
+    const head = await store.loadVersion(documentId)
     if (Buffer.compare(head.bytes, upload.bytes) !== 0) {
       await tracker.saveVersion({
         documentId,
@@ -1020,7 +1025,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   }
 
   async function handleRename(documentId: string, request: Request) {
-    if (!requireDocumentInfo(documentId)) {
+    if (!(await library.findDocument(documentId))) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
     const body = await readJsonObject(request)
@@ -1034,42 +1039,51 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
       )
     }
     const title = deriveTitle(filename)
-    library.describe(documentId, {
-      title,
-      downloadName: safeDownloadFilename(title),
-    })
+    await describe(documentId, title)
     return jsonResponse({ title })
   }
 
-  function handleRemove(documentId: string) {
-    if (!requireDocumentInfo(documentId)) {
+  async function handleRemove(documentId: string) {
+    if (!(await library.findDocument(documentId))) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
-    library.remove(documentId)
+    await library.removeDocument(documentId)
     return jsonResponse({ removed: true })
   }
 
+  /** Every document that can be opened, in the order they were started. */
   async function handleListDocuments() {
+    const { documents, unreadable } = await library.listDocuments()
+    for (const place of unreadable) console.warn(`Could not open ${place}.`)
     const list = []
-    for (const [documentId, info] of documents) {
-      const versions = await adapter.listVersions(documentId)
-      list.push({
-        documentId,
-        title: info.title,
-        versionCount: versions.length,
-        headVersion: versions.at(-1) ?? null,
-      })
+    for (const { documentId, title } of documents) {
+      try {
+        const versions = await store.listVersions(documentId)
+        list.push({
+          documentId,
+          title,
+          versionCount: versions.length,
+          headVersion: versions.at(-1) ?? null,
+          started: versions[0]?.createdAt ?? '',
+        })
+      } catch (error) {
+        // Left where it is, so that nothing recoverable is lost.
+        console.warn(`Could not open ${title}:`, error)
+      }
     }
-    return jsonResponse({ documents: list })
+    list.sort((a, b) => Date.parse(a.started) - Date.parse(b.started))
+    return jsonResponse({
+      documents: list.map(({ started: _, ...document }) => document),
+    })
   }
 
   async function handleGetDocument(documentId: string) {
-    const info = requireDocumentInfo(documentId)
+    const info = await library.findDocument(documentId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
-    const snapshot = await adapter.loadVersion(documentId)
-    const versions = await adapter.listVersions(documentId)
+    const snapshot = await store.loadVersion(documentId)
+    const versions = await store.listVersions(documentId)
     const document = await parseDocx(snapshot.bytes)
     const summary = summariseDocument(document)
     return jsonResponse(
@@ -1085,11 +1099,11 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   }
 
   async function handleGetVersion(documentId: string, versionId: string) {
-    const info = requireDocumentInfo(documentId)
+    const info = await library.findDocument(documentId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
-    const snapshot = await adapter.loadVersion(documentId, versionId)
+    const snapshot = await store.loadVersion(documentId, versionId)
     const document = await parseDocx(snapshot.bytes)
     const summary = summariseDocument(document)
     return jsonResponse({
@@ -1102,16 +1116,16 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   }
 
   async function handleDownloadVersion(documentId: string, versionId: string) {
-    const info = requireDocumentInfo(documentId)
+    const info = await library.findDocument(documentId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
-    const snapshot = await adapter.loadVersion(documentId, versionId)
+    const snapshot = await store.loadVersion(documentId, versionId)
     return new Response(int8Buffer(snapshot.bytes), {
       status: 200,
       headers: {
         'Content-Type': DOCX_CONTENT_TYPE,
-        'Content-Disposition': `attachment; filename="${info.downloadName}"`,
+        'Content-Disposition': `attachment; filename="${safeDownloadFilename(info.title)}"`,
         'Content-Length': String(snapshot.bytes.byteLength),
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
@@ -1120,7 +1134,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   }
 
   async function handleEditDocument(documentId: string, request: Request) {
-    const info = requireDocumentInfo(documentId)
+    const info = await library.findDocument(documentId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
@@ -1197,7 +1211,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
       )
     }
 
-    const baseSnapshot = await adapter.loadVersion(documentId, baseVersionId)
+    const baseSnapshot = await store.loadVersion(documentId, baseVersionId)
     let editedBytes: Uint8Array
     try {
       let bytes = baseSnapshot.bytes
@@ -1241,7 +1255,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
 
     let saved
     try {
-      saved = await adapter.saveVersion({
+      saved = await store.saveVersion({
         documentId,
         baseVersionId,
         bytes: editedBytes,
@@ -1249,9 +1263,9 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
         ...authorFields(author),
       })
     } catch (error) {
-      if (error instanceof DocumentPersistenceError) {
+      if (isVersionStoreErrorLike(error)) {
         if (error.code === 'stale_base_version') {
-          const versions = await adapter.listVersions(documentId)
+          const versions = await store.listVersions(documentId)
           return errorResponse(409, error.message, error.code, {
             baseVersionId,
             headVersionId: versions.at(-1)?.versionId ?? null,
@@ -1262,19 +1276,16 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
       throw error
     }
 
-    const versions = await adapter.listVersions(documentId)
+    const versions = await store.listVersions(documentId)
     const editedDocument = await parseDocx(editedBytes)
     const title =
       info.title === UNTITLED ? firstLine(editedDocument.model) : undefined
-    const named: DocumentInfo = title
-      ? { title, downloadName: safeDownloadFilename(title) }
-      : info
-    if (named !== info) library.describe(documentId, named)
+    if (title) await describe(documentId, title)
     const summary = summariseDocument(editedDocument)
     return jsonResponse(
       buildDocumentPayload(
         documentId,
-        named,
+        { title: title ?? info.title },
         saved,
         versions,
         summary,
@@ -1284,7 +1295,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   }
 
   async function handleRestoreDocument(documentId: string, request: Request) {
-    const info = requireDocumentInfo(documentId)
+    const info = await library.findDocument(documentId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
@@ -1327,11 +1338,11 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
       ...authorFields(author),
       ...(expectedBaseVersionId === undefined ? {} : { expectedBaseVersionId }),
     })
-    const headSnapshot = await adapter.loadVersion(
+    const headSnapshot = await store.loadVersion(
       documentId,
       restored.meta.versionId,
     )
-    const versions = await adapter.listVersions(documentId)
+    const versions = await store.listVersions(documentId)
     const restoredDocument = await parseDocx(headSnapshot.bytes)
     const summary = summariseDocument(restoredDocument)
     return jsonResponse({
@@ -1354,20 +1365,20 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   }
 
   async function handleGetHistory(documentId: string) {
-    const info = requireDocumentInfo(documentId)
+    const info = await library.findDocument(documentId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
     const listing = await tracker.listHistory(documentId)
-    const drafts = (await tracker.listDrafts(documentId)).filter(
-      ({ draftId }) => documents.has(draftId),
-    )
+    const drafts = await tracker.listDrafts(documentId)
     const own = await tracker.draftOf(documentId)
     return jsonResponse({
       drafts: await Promise.all(drafts.map(describeDraft)),
       // The document it was started from may have been removed since.
       draftOf:
-        own && documents.has(own.documentId) ? await describeDraft(own) : null,
+        own && (await library.findDocument(own.documentId))
+          ? await describeDraft(own)
+          : null,
       documentId: listing.documentId,
       latestVersionId: listing.latestVersionId,
       rootVersionId: listing.rootVersionId,
@@ -1379,7 +1390,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   }
 
   async function handleAddMilestone(documentId: string, request: Request) {
-    const info = requireDocumentInfo(documentId)
+    const info = await library.findDocument(documentId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
@@ -1435,7 +1446,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   }
 
   async function handleGetReceipt(documentId: string, url: URL) {
-    const info = requireDocumentInfo(documentId)
+    const info = await library.findDocument(documentId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
@@ -1449,7 +1460,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   }
 
   async function handleVerifyReceipt(documentId: string, request: Request) {
-    const info = requireDocumentInfo(documentId)
+    const info = await library.findDocument(documentId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
@@ -1470,7 +1481,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   }
 
   async function handleSemanticCompare(documentId: string, url: URL) {
-    const info = requireDocumentInfo(documentId)
+    const info = await library.findDocument(documentId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
@@ -1488,7 +1499,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   }
 
   async function handleBlameDocument(documentId: string, url: URL) {
-    const info = requireDocumentInfo(documentId)
+    const info = await library.findDocument(documentId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
@@ -1516,7 +1527,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   }
 
   async function handleCompareDocument(documentId: string, url: URL) {
-    const info = requireDocumentInfo(documentId)
+    const info = await library.findDocument(documentId)
     if (!info) {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
@@ -1529,8 +1540,8 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
         'invalid_compare_request',
       )
     }
-    const leftSnapshot = await adapter.loadVersion(documentId, leftId)
-    const rightSnapshot = await adapter.loadVersion(documentId, rightId)
+    const leftSnapshot = await store.loadVersion(documentId, leftId)
+    const rightSnapshot = await store.loadVersion(documentId, rightId)
     let leftPackage: Awaited<ReturnType<typeof comparablePackage>>
     let rightPackage: Awaited<ReturnType<typeof comparablePackage>>
     try {
@@ -1620,6 +1631,17 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
       segments[1] === 'profiles'
     ) {
       return handleProfiles()
+    }
+
+    if (
+      segments.length === 2 &&
+      segments[0] === 'api' &&
+      segments[1] === 'person'
+    ) {
+      if (method === 'GET') {
+        return jsonResponse({ person: await library.currentPerson() })
+      }
+      if (method === 'POST') return handleSetPerson(request)
     }
 
     if (segments[0] === 'api' && segments[1] === 'documents') {
@@ -1779,7 +1801,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
         if (isTrackerRefusalError(error)) {
           return trackerRefusalResponse(error)
         }
-        if (error instanceof DocumentPersistenceError) {
+        if (isVersionStoreErrorLike(error)) {
           return persistenceErrorResponse(error)
         }
         return errorResponse(

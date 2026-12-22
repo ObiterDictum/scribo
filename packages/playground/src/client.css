@@ -615,7 +615,7 @@ body {
   white-space: nowrap;
 }
 
-.pg-author-select {
+.pg-author-name {
   flex: 1;
   width: auto;
   min-width: 0;
@@ -627,10 +627,9 @@ body {
   font: inherit;
   font-size: 13px;
   font-weight: 550;
-  cursor: pointer;
 }
 
-.pg-author-select:focus-visible {
+.pg-author-name:focus-visible {
   outline: 2px solid var(--scribo-ring);
   outline-offset: 2px;
 }
