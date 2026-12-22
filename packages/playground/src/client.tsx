@@ -23,6 +23,7 @@ import {
 import type {
   CombineChoice,
   CombinedDraft,
+  CombinedSeparateDraft,
   DocumentBlame,
   HistoryReceipt,
   Milestone,
@@ -54,6 +55,7 @@ import {
 } from './local-file'
 import type { DocumentSummary } from './model-summary'
 import { ReturnedDraftView } from './returned-draft-view'
+import { DraftOf, SeparateDrafts, type DraftSummary } from './separate-drafts'
 import {
   keepUnsavedEdits,
   unsavedEditsOf,
@@ -96,6 +98,8 @@ type HistoryPayload = {
   readonly issues: readonly TrackerRefusal[]
   readonly versions: readonly DocumentVersionMeta[]
   readonly milestones: readonly Milestone[]
+  readonly drafts: readonly DraftSummary[]
+  readonly draftOf: DraftSummary | null
 }
 
 type MilestonePayload = {
@@ -105,6 +109,11 @@ type MilestonePayload = {
 
 /** The document itself stays on the server until it is saved. */
 type CombinedPreview = Omit<CombinedDraft, 'bytes'>
+
+type CombiningDraft = {
+  readonly title: string
+  readonly combined: Omit<CombinedSeparateDraft, 'bytes'>
+}
 
 type ReturnedDraft = {
   readonly file: File
@@ -634,6 +643,9 @@ function App() {
   const [combinedDraft, setCombinedDraft] = useState<CombinedPreview | null>(
     null,
   )
+  const [combiningDraft, setCombiningDraft] = useState<CombiningDraft | null>(
+    null,
+  )
   const [openFileOf, setOpenFileOf] = useState<{
     readonly documentId: string
     readonly file: LocalFile
@@ -836,6 +848,7 @@ function App() {
     setReceiptCheckResult(null)
     setReturnedDraft(null)
     setCombinedDraft(null)
+    setCombiningDraft(null)
     void refreshDocumentsList()
   }
 
@@ -1106,6 +1119,123 @@ function App() {
       if (code === 'document_final') await reloadAfterFinalRefusal()
       else if (code === 'stale_base_version') showConflict()
       else showError(error, 'Could not save the combined document')
+    } finally {
+      markBusy(false)
+    }
+  }
+
+  async function startDraft() {
+    const doc = activeDocRef.current
+    if (!doc || busyRef.current) return
+    markBusy(true)
+    setNotice(null)
+    try {
+      if (!(await leaveDocument())) return
+      const data = await api<DocumentPayload>(
+        documentPath(doc.documentId, '/drafts'),
+        jsonOptions(authorFields()),
+      )
+      applyDocumentResponse(data)
+      setNotice({
+        kind: 'ok',
+        title: 'Started a separate draft',
+        detail: `Changes here don’t affect ${doc.title} until you combine them.`,
+      })
+    } catch (error) {
+      showError(error, 'Could not start a draft')
+    } finally {
+      markBusy(false)
+    }
+  }
+
+  /** Shown in the document the draft is of, as that is what will change. */
+  async function combineSeparateDraft(draft: DraftSummary) {
+    if (busyRef.current) return
+    markBusy(true)
+    setNotice(null)
+    try {
+      const isOpen = activeDocRef.current?.documentId === draft.draftId
+      const edits = isOpen
+        ? null
+        : await unsavedEditsOf(draft.draftId).catch(() => null)
+      if (edits) {
+        setNotice({
+          kind: 'warn',
+          title: 'This draft has unsaved edits',
+          detail: 'Save them first, so that they are combined too.',
+          actions: [
+            {
+              label: 'Open the draft',
+              run: () => void openDocument(draft.draftId),
+            },
+          ],
+        })
+        return
+      }
+      const { combined } = await api<Pick<CombiningDraft, 'combined'>>(
+        documentPath(draft.draftId, '/combine'),
+        { method: 'POST' },
+      )
+      const shown = activeDocRef.current
+      if (
+        shown?.documentId !== draft.documentId ||
+        shown.version.versionId !== combined.currentVersionId
+      ) {
+        if (!(await leaveDocument())) return
+        applyDocumentResponse(
+          await api<DocumentPayload>(documentPath(draft.documentId)),
+        )
+      }
+      setCombiningDraft({ title: draft.title, combined })
+      setPanelTab('history')
+      setSidePanelOpen(true)
+    } catch (error) {
+      if ((error as ApiError).code === 'document_final') {
+        setNotice({
+          kind: 'warn',
+          title: `${draft.documentTitle} is final`,
+          detail: 'Nothing more can be added to it.',
+        })
+      } else showError(error, 'Could not combine this draft')
+    } finally {
+      markBusy(false)
+    }
+  }
+
+  async function saveSeparateDraft(
+    { combined }: CombiningDraft,
+    choices: Readonly<Record<string, CombineChoice>>,
+  ) {
+    if (busyRef.current || !confirmDiscard()) return
+    markBusy(true)
+    setNotice(null)
+    try {
+      const data = await api<DocumentPayload>(
+        documentPath(combined.draftId, '/combine/save'),
+        jsonOptions({
+          draftVersionId: combined.draftVersionId,
+          currentVersionId: combined.currentVersionId,
+          choices,
+          ...authorFields(),
+        }),
+      )
+      applyDocumentResponse(data)
+      setHistoryNonce((value) => value + 1)
+      setNotice({
+        kind: 'ok',
+        title: `Saved as ${versionIndexLabel(data.versions, data.version.versionId).toLowerCase()}`,
+      })
+    } catch (error) {
+      const { code } = error as ApiError
+      if (code === 'document_final') await reloadAfterFinalRefusal()
+      else if (code === 'stale_base_version') {
+        setCombiningDraft(null)
+        setNotice({
+          kind: 'warn',
+          title: 'The document or the draft has changed',
+          detail: 'Combine them again to see the latest changes.',
+        })
+      } else showError(error, 'Could not save the combined document')
     } finally {
       markBusy(false)
     }
@@ -2015,11 +2145,28 @@ function App() {
       versions.map((version) => version.authorName),
     )
     const formOpenVersionId = milestoneVersionId
+    if (combiningDraft) {
+      return (
+        <CombineDraftView
+          combined={combiningDraft.combined}
+          name={combiningDraft.title}
+          draft="separate draft"
+          backLabel="Back to history"
+          versions={versions}
+          busy={busy}
+          hasUnsavedEdits={hasPending}
+          onSave={(choices) => void saveSeparateDraft(combiningDraft, choices)}
+          onClose={() => setCombiningDraft(null)}
+        />
+      )
+    }
     if (returnedDraft && combinedDraft) {
       return (
         <CombineDraftView
           combined={combinedDraft}
-          filename={returnedDraft.file.name}
+          name={returnedDraft.file.name}
+          draft="returned draft"
+          backLabel="Back to the draft"
           versions={versions}
           busy={busy}
           hasUnsavedEdits={hasPending}
@@ -2050,6 +2197,15 @@ function App() {
     }
     return (
       <>
+        {historyData?.draftOf ? (
+          <DraftOf
+            draft={historyData.draftOf}
+            busy={busy}
+            hasUnsavedEdits={hasPending}
+            onOpen={() => void openDocument(historyData.draftOf!.documentId)}
+            onCombine={() => void combineSeparateDraft(historyData.draftOf!)}
+          />
+        ) : null}
         {documentFinal ? (
           <p className="pg-muted-line">
             Final version · no further changes can be saved.
@@ -2080,7 +2236,15 @@ function App() {
             </button>
           </p>
         ) : null}
-        <div>
+        <div className="pg-draft-actions">
+          <button
+            type="button"
+            className="pg-text-btn"
+            disabled={busy}
+            onClick={() => void startDraft()}
+          >
+            Start a separate draft
+          </button>
           <button
             type="button"
             className="pg-text-btn"
@@ -2090,6 +2254,13 @@ function App() {
             Review a returned draft…
           </button>
         </div>
+        <SeparateDrafts
+          drafts={historyData?.drafts ?? []}
+          busy={busy}
+          documentFinal={documentFinal}
+          onOpen={(draft) => void openDocument(draft.draftId)}
+          onCombine={(draft) => void combineSeparateDraft(draft)}
+        />
         <ol className="pg-version-list" aria-label="Version history">
           {newestFirst.map((version) => {
             const chronologicalIndex = versions.findIndex(

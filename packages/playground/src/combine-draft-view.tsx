@@ -8,6 +8,9 @@ import type {
 
 import { Redline, versionLabel } from './history-panel'
 
+const capitalised = (text: string) =>
+  text.charAt(0).toUpperCase() + text.slice(1)
+
 type Choices = Readonly<Record<string, CombineChoice>>
 
 const PLACES: Partial<Record<CombinedDraftItem['place'], string>> = {
@@ -23,24 +26,24 @@ const onlyMoved = (item: CombinedDraftItem) =>
   item.choice === null &&
   item.currentText === item.draftText
 
-/** What the marked-up words do not show. */
-function notesOn(item: CombinedDraftItem) {
+/** What the marked-up words do not show. `draft` is what to call the draft. */
+function notesOn(item: CombinedDraftItem, draft: string) {
   return [
     PLACES[item.place],
     item.kind === 'formatting' ? 'Formatting changed' : undefined,
     item.kind === 'moved' && !onlyMoved(item)
       ? item.bothChanged
-        ? 'Moved in the returned draft'
+        ? `Moved in the ${draft}`
         : 'Moved'
       : undefined,
     item.moved && item.kind !== 'moved'
-      ? 'Also moved in the returned draft'
+      ? `Also moved in the ${draft}`
       : undefined,
     item.undoesMove
-      ? 'Moved in the current version. Choosing the returned draft puts it back.'
+      ? `Moved in the current version. Choosing the ${draft} puts it back.`
       : undefined,
     item.losesComment
-      ? 'Choosing the returned draft loses a comment added in the current version.'
+      ? `Choosing the ${draft} loses a comment added in the current version.`
       : undefined,
     item.formattingClash
       ? 'Both changed the formatting. The current version’s is kept.'
@@ -48,8 +51,14 @@ function notesOn(item: CombinedDraftItem) {
   ].filter((note) => note !== undefined)
 }
 
-function Notes({ item }: { readonly item: CombinedDraftItem }) {
-  return notesOn(item).map((note) => (
+function Notes({
+  item,
+  draft,
+}: {
+  readonly item: CombinedDraftItem
+  readonly draft: string
+}) {
+  return notesOn(item, draft).map((note) => (
     <span key={note} className="pg-diff-note">
       {note}
     </span>
@@ -79,11 +88,13 @@ function Question({
   item,
   chosen,
   currentLabel,
+  draft,
   onChoose,
 }: {
   readonly item: CombinedDraftItem
   readonly chosen: CombineChoice | undefined
   readonly currentLabel: string
+  readonly draft: string
   readonly onChoose: (choice: CombineChoice) => void
 }) {
   const moved = onlyMoved(item)
@@ -105,8 +116,8 @@ function Question({
                 {choice === 'current'
                   ? currentLabel
                   : moved
-                    ? 'the returned draft'
-                    : 'Returned draft'}
+                    ? `the ${draft}`
+                    : capitalised(draft)}
               </span>
               {moved ? null : (
                 <Redline
@@ -119,7 +130,7 @@ function Question({
           </label>
         ))}
       </fieldset>
-      <Notes item={item} />
+      <Notes item={item} draft={draft} />
     </li>
   )
 }
@@ -132,10 +143,12 @@ function deltasFor(item: CombinedDraftItem, choice: CombineChoice) {
 function DraftChange({
   item,
   chosen,
+  draft,
   onChoose,
 }: {
   readonly item: CombinedDraftItem
   readonly chosen: CombineChoice
+  readonly draft: string
   readonly onChoose: (choice: CombineChoice) => void
 }) {
   const included = chosen !== 'current'
@@ -150,7 +163,7 @@ function DraftChange({
         />
         <span className={included ? undefined : 'pg-choice-off'}>
           <Redline deltas={item.draftDeltas} />
-          <Notes item={item} />
+          <Notes item={item} draft={draft} />
         </span>
       </label>
     </li>
@@ -159,7 +172,9 @@ function DraftChange({
 
 export function CombineDraftView({
   combined,
-  filename,
+  name,
+  draft,
+  backLabel,
   versions,
   busy,
   hasUnsavedEdits,
@@ -167,7 +182,11 @@ export function CombineDraftView({
   onClose,
 }: {
   readonly combined: Omit<CombinedDraft, 'bytes'>
-  readonly filename: string
+  /** What the draft is called. */
+  readonly name: string
+  /** What kind of draft it is, such as “returned draft”. */
+  readonly draft: string
+  readonly backLabel: string
   readonly versions: readonly { readonly versionId: string }[]
   readonly busy: boolean
   readonly hasUnsavedEdits: boolean
@@ -193,12 +212,11 @@ export function CombineDraftView({
     <>
       <div className="pg-returned-head">
         <button type="button" className="pg-text-btn" onClick={onClose}>
-          Back to the draft
+          {backLabel}
         </button>
         <h3 className="pg-returned-title">Combine with {currentLabel}</h3>
         <p className="pg-muted-line">
-          Brings what changed in {filename} since {baseLabel} into{' '}
-          {currentLabel}.
+          Brings what changed in {name} since {baseLabel} into {currentLabel}.
         </p>
       </div>
 
@@ -213,6 +231,7 @@ export function CombineDraftView({
               item={item}
               chosen={choices[item.id]}
               currentLabel={currentLabel}
+              draft={draft}
               onChoose={choose(item.id)}
             />
           ))}
@@ -229,7 +248,7 @@ export function CombineDraftView({
             return (
               <li key={item.id} className="pg-diff-paragraph">
                 <Redline deltas={deltasFor(item, chosen)} />
-                <Notes item={item} />
+                <Notes item={item} draft={draft} />
                 <select
                   className="pg-compare-select pg-choice-select"
                   aria-label="Which changes to keep"
@@ -240,7 +259,7 @@ export function CombineDraftView({
                 >
                   <option value="combined">Both changes</option>
                   <option value="current">Only {currentLabel}</option>
-                  <option value="draft">Only the returned draft</option>
+                  <option value="draft">Only the {draft}</option>
                 </select>
               </li>
             )
@@ -249,11 +268,12 @@ export function CombineDraftView({
       ) : null}
 
       {fromDraft.length > 0 ? (
-        <Section title="From the returned draft">
+        <Section title={`From the ${draft}`}>
           {fromDraft.map((item) => (
             <DraftChange
               key={item.id}
               item={item}
+              draft={draft}
               chosen={choices[item.id] ?? item.choice ?? 'draft'}
               onChoose={choose(item.id)}
             />
@@ -268,28 +288,30 @@ export function CombineDraftView({
         </p>
       ) : null}
 
-      <div className="pg-returned-save">
-        <p className="pg-footnote">
-          New comments come over too. Page setup and changes to the styles
-          themselves don’t.
-        </p>
-        {hasUnsavedEdits ? (
-          <p className="pg-muted-line">
-            Save or undo your own edits before saving this.
+      {items.length > 0 || combined.commentsAdded > 0 ? (
+        <div className="pg-returned-save">
+          <p className="pg-footnote">
+            New comments come over too. Page setup and changes to the styles
+            themselves don’t.
           </p>
-        ) : (
-          <button
-            type="button"
-            className="pg-text-btn"
-            disabled={busy || left > 0}
-            onClick={() => onSave(choices)}
-          >
-            {left > 0
-              ? `${String(left)} left to choose`
-              : 'Save as new version'}
-          </button>
-        )}
-      </div>
+          {hasUnsavedEdits ? (
+            <p className="pg-muted-line">
+              Save or undo your own edits before saving this.
+            </p>
+          ) : (
+            <button
+              type="button"
+              className="pg-text-btn"
+              disabled={busy || left > 0}
+              onClick={() => onSave(choices)}
+            >
+              {left > 0
+                ? `${String(left)} left to choose`
+                : 'Save as new version'}
+            </button>
+          )}
+        </div>
+      ) : null}
     </>
   )
 }

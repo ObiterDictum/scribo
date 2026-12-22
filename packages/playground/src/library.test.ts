@@ -165,6 +165,91 @@ describe('opening a file again', () => {
       'Supply agreement',
     )
   })
+
+  it('keeps separate drafts, and combines them after a restart', async () => {
+    const folder = newFolder()
+    const terms = [
+      'The fee is ten pounds per month.',
+      'The term is two years from signature.',
+    ]
+    const main = await open(
+      createPlaygroundApp(folder),
+      await createSyntheticDocx(terms),
+    )
+    const author = { id: 'dana', name: 'Dana' }
+    const start = async (app: PlaygroundApp) =>
+      (await send(app, `/${main.documentId}/drafts`, post({ author })))
+        .body as Payload
+    const draft = await start(createPlaygroundApp(folder))
+    expect(draft.title).toBe('Lease (Dana’s draft)')
+    expect((await start(createPlaygroundApp(folder))).title).toBe(
+      'Lease (Dana’s draft 2)',
+    )
+
+    const app = createPlaygroundApp(folder)
+    const change = async (id: string, from: string, to: string) => {
+      const bytes = await createSyntheticDocx(
+        terms.map((line) => line.replace(from, to)),
+      )
+      expect((await send(app, `/${id}/file`, file(bytes))).status).toBe(200)
+    }
+    const history = async (id: string) =>
+      (await send(app, `/${id}/history`)).body
+    expect((await history(draft.documentId)).draftOf).toMatchObject({
+      documentTitle: 'Lease',
+      startedFrom: 1,
+      combinedInto: null,
+      hasNewChanges: false,
+    })
+    await change(main.documentId, 'ten', 'twelve')
+    await change(draft.documentId, 'two', 'three')
+    expect((await history(main.documentId)).drafts).toMatchObject([
+      { draftId: draft.documentId, hasNewChanges: true },
+      { hasNewChanges: false },
+    ])
+
+    const { combined } = (
+      await send(app, `/${draft.documentId}/combine`, { method: 'POST' })
+    ).body
+    expect(combined).not.toHaveProperty('bytes')
+    const save = (choices: unknown) =>
+      send(
+        app,
+        `/${draft.documentId}/combine/save`,
+        post({
+          draftVersionId: combined.draftVersionId,
+          currentVersionId: combined.currentVersionId,
+          choices,
+        }),
+      )
+    expect((await save({ nonsense: 'maybe' })).status).toBe(400)
+    const saved = await save({})
+    expect(saved.status).toBe(200)
+    expect(saved.body.documentId).toBe(main.documentId)
+    expect(saved.body.versions).toHaveLength(3)
+    expect(saved.body.version.reason).toBe('Combined with Lease (Dana’s draft)')
+    expect(
+      saved.body.summary.paragraphs
+        .map(({ text }: { text: string }) => text)
+        .filter(Boolean),
+    ).toEqual([
+      terms[0]!.replace('ten', 'twelve'),
+      terms[1]!.replace('two', 'three'),
+    ])
+    expect((await save({})).status).toBe(409)
+
+    const again = createPlaygroundApp(folder)
+    const listed = (await send(again, `/${main.documentId}/history`)).body
+    expect(listed.drafts[0]).toMatchObject({
+      combinedInto: 3,
+      hasNewChanges: false,
+    })
+    // A draft outlives its document, as one like any other.
+    await send(again, `/${main.documentId}`, { method: 'DELETE' })
+    const left = await send(again, `/${draft.documentId}/history`)
+    expect(left.status).toBe(200)
+    expect(left.body.draftOf).toBeNull()
+  })
 })
 
 describe('who can reach the documents', () => {
