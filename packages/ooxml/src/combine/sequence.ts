@@ -48,6 +48,9 @@ export type CombineItem = {
   readonly kind: 'changed' | 'formatting' | 'added' | 'removed' | 'moved'
   /** Moved as well as changed. */
   readonly moved: boolean
+  /** Taking the draft's puts it back where it was before the current version
+   * moved it. */
+  readonly undoesMove: boolean
   /** Changed in both since the version they started from. */
   readonly bothChanged: boolean
   /** Both changed the same formatting, and the current version's is kept. */
@@ -74,15 +77,21 @@ type Cluster = {
   readonly draft: Node[]
   movedInCurrent: boolean
   movedInDraft: boolean
+  /** Where a tracked move put it, on the side that moved it. */
+  readonly movedTo: { current?: Cluster; draft?: Cluster }
 }
 
 type Plan =
   | { readonly does: 'keep' }
+  /** The new place of a tracked move. It goes by what is chosen for the old. */
+  | { readonly does: 'follow'; readonly from: Cluster }
   | { readonly does: 'combine-inside' }
   | {
       readonly does: 'choose'
       readonly item: CombineItem
       readonly combined?: CombinedText
+      /** The draft has it twice: deleted where it was, added where it went. */
+      readonly trackedMove?: boolean
     }
 
 type Slot =
@@ -173,6 +182,7 @@ export function createCombiner(input: {
       draft: [],
       movedInCurrent: false,
       movedInDraft: false,
+      movedTo: {},
     }))
     const owner = new Map<Node, Cluster>()
     base.forEach((node, index) => owner.set(node, clusters[index]!))
@@ -211,6 +221,7 @@ export function createCombiner(input: {
           draft: side === 'draft' ? [node] : [],
           movedInCurrent: false,
           movedInDraft: false,
+          movedTo: {},
         }
         owner.set(node, cluster)
         return [cluster]
@@ -239,7 +250,47 @@ export function createCombiner(input: {
       owner.set(node, twin)
       return false
     })
+    linkTrackedMoves('current', clusters, inCurrent)
+    linkTrackedMoves('draft', clusters, inDraft)
     return { owner, clusters: [...clusters, ...inCurrent, ...inDraft], before }
+  }
+
+  /**
+   * A tracked move is a deletion in one place and an addition in another. Taken
+   * apart, a clause could end up in the document twice, or not at all.
+   */
+  function linkTrackedMoves(
+    side: 'current' | 'draft',
+    clusters: readonly Cluster[],
+    added: readonly Cluster[],
+  ) {
+    const free = added.filter((cluster) => {
+      const [node] = cluster[side]
+      return (
+        cluster.current.length + cluster.draft.length === 1 &&
+        node!.kind === 'paragraph' &&
+        isBlank(node!.original) &&
+        !isBlank(node!.text)
+      )
+    })
+    for (const cluster of clusters) {
+      const [from] = cluster.base
+      const [left] = cluster[side]
+      if (cluster.base.length !== 1 || cluster[side].length !== 1) continue
+      if (from!.kind !== 'paragraph' || isBlank(from!.text)) continue
+      if (!isBlank(left!.text) || isBlank(left!.original)) continue
+      const isSame = (node: Node) => node.text.trim() === from!.text.trim()
+      const isMostly = (node: Node) =>
+        words(from!.text).length >= SAME_CLAUSE_WORDS &&
+        shareIn(node.text, from!.text) >= MOSTLY &&
+        shareIn(from!.text, node.text) >= MOSTLY
+      const to =
+        free.find((other) => isSame(other[side][0]!)) ??
+        free.find((other) => isMostly(other[side][0]!))
+      if (!to) continue
+      free.splice(free.indexOf(to), 1)
+      cluster.movedTo[side] = to
+    }
   }
 
   /**
@@ -320,15 +371,17 @@ export function createCombiner(input: {
     const { base, current, draft } = cluster
     const texts = {
       baseText: textOf(base),
-      currentText: textOf(current),
-      draftText: textOf(draft),
+      currentText: textOf(cluster.movedTo.current?.current ?? current),
+      draftText: textOf(cluster.movedTo.draft?.draft ?? draft),
     }
+    const trackedMove = cluster.movedTo.draft !== undefined
     const moved = cluster.movedInDraft && !cluster.movedInCurrent
     const item = {
       id: cluster.id,
       place,
       kind: 'changed' as CombineItem['kind'],
       moved,
+      undoesMove: false,
       bothChanged: false,
       formattingClash: false,
       ...texts,
@@ -361,6 +414,27 @@ export function createCombiner(input: {
         : same(texts.draftText, texts.baseText)
           ? 'formatting'
           : 'changed'
+    if (trackedMove || cluster.movedTo.current) {
+      return {
+        does: 'choose',
+        trackedMove,
+        item: choose(
+          {
+            ...item,
+            kind:
+              trackedMove &&
+              ours === before &&
+              same(texts.draftText, texts.baseText)
+                ? 'moved'
+                : kind,
+            moved: trackedMove,
+            undoesMove: cluster.movedTo.current !== undefined,
+            bothChanged: ours !== before,
+          },
+          ours === before ? 'draft' : null,
+        ),
+      }
+    }
     if (ours === before) {
       const commentedOn =
         draft.length === 0 &&
@@ -483,7 +557,7 @@ export function createCombiner(input: {
   /** What to put where one of a cluster's nodes is, or is to be. */
   function clusterXml(
     cluster: Cluster,
-    plan: Plan,
+    plan: Exclude<Plan, { does: 'follow' }>,
     index: number,
     to: string,
   ): string {
@@ -497,7 +571,7 @@ export function createCombiner(input: {
       return insideXml(cluster)
     }
     const choice =
-      plan.does === 'keep' || plan.item.kind === 'moved'
+      plan.does === 'keep' || (plan.item.kind === 'moved' && !plan.trackedMove)
         ? 'current'
         : (plan.item.choice ?? 'current')
     if (single) {
@@ -569,6 +643,21 @@ export function createCombiner(input: {
           before(draft, cluster.draft[0]!)
       plans.set(cluster, planFor(cluster, place, bothMoved))
     }
+    for (const from of clusters) {
+      for (const copy of [from.movedTo.current, from.movedTo.draft]) {
+        if (copy) plans.set(copy, { does: 'follow', from })
+      }
+    }
+    /** The new place of a tracked move, there only if the move is. */
+    const followXml = ({ current, draft }: Cluster, from: Cluster) => {
+      const plan = plans.get(from)!
+      const takesDraft = plan.does === 'choose' && plan.item.choice === 'draft'
+      const [ours] = current
+      if (ours) return takesDraft ? '' : xmlOf(ours)
+      return takesDraft
+        ? carrier.into(to)(draft[0]!.view, xmlOf(draft[0]!))
+        : ''
+    }
 
     const { source } = containers.current.view
     const { startTagEnd, endTagStart } = containers.current.element
@@ -614,13 +703,14 @@ export function createCombiner(input: {
       placed.add(cluster)
       const plan = plans.get(cluster)!
       if (cluster.current.length === 0) {
-        if (plan.does === 'choose') placeAfterDraftNeighbour(cluster)
+        if (plan.does === 'choose' || plan.does === 'follow')
+          placeAfterDraftNeighbour(cluster)
         continue
       }
       const moves =
         cluster.movedInDraft &&
         (plan.does === 'choose'
-          ? plan.item.kind === 'moved'
+          ? plan.item.kind === 'moved' && !plan.trackedMove
             ? plan.item.choice === 'draft'
             : plan.item.moved && plan.item.choice !== 'current'
           : plan.does === 'combine-inside' && !cluster.movedInCurrent)
@@ -648,12 +738,11 @@ export function createCombiner(input: {
           plans.set(slot.cluster, { does: 'keep' })
         } else if (!silent) items.push(plan.item)
       }
-      value += clusterXml(
-        slot.cluster,
-        plans.get(slot.cluster)!,
-        slot.index,
-        to,
-      )
+      const settled = plans.get(slot.cluster)!
+      value +=
+        settled.does === 'follow'
+          ? followXml(slot.cluster, settled.from)
+          : clusterXml(slot.cluster, settled, slot.index, to)
     }
     return { start: startTagEnd, end: endTagStart, value }
   }

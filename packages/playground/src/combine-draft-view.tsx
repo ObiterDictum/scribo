@@ -23,7 +23,12 @@ function notesOn(item: CombinedDraftItem) {
     PLACES[item.place],
     item.kind === 'formatting' ? 'Formatting changed' : undefined,
     item.kind === 'moved' ? 'Moved' : undefined,
-    item.moved && item.kind !== 'moved' ? 'Also moved' : undefined,
+    item.moved && item.kind !== 'moved'
+      ? 'Also moved in the returned draft'
+      : undefined,
+    item.undoesMove
+      ? 'Moved in the current version. Choosing the returned draft puts it back.'
+      : undefined,
     item.formattingClash
       ? 'Both changed the formatting. The current version’s is kept.'
       : undefined,

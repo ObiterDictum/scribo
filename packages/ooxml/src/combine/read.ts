@@ -209,10 +209,20 @@ export function nodesIn(view: PartView, container: XmlElement): Node[] {
 const IGNORED_PROPERTIES = new Set(['lang', 'noProof', 'sectPr'])
 const IGNORED_ATTRIBUTES = /^(?:rsid\w*|paraId|textId)$/u
 
+/** Word numbers these afresh when it saves. */
+const REVISION_NAMES =
+  /^(?:ins|del|moveFrom|moveTo|cellIns|cellDel|cellMerge|\w+Change)$/u
+
 /** The same for two elements Word would show the same way. */
 export function meaning(view: PartView, element: XmlElement): string {
+  const isRevision =
+    isWord(element, element.localName) && REVISION_NAMES.test(element.localName)
   const attributes = element.attributes
-    .filter(({ localName }) => !IGNORED_ATTRIBUTES.test(localName))
+    .filter(
+      ({ localName }) =>
+        !IGNORED_ATTRIBUTES.test(localName) &&
+        !(isRevision && localName === 'id'),
+    )
     .map(({ namespaceUri, localName, value }) =>
       isWord(element, 'numId') && localName === 'val'
         ? `val=${view.names.number(value)}`
