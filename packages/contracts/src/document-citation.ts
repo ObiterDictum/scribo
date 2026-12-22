@@ -66,6 +66,14 @@ export const citationSourceSchema = z
   .strict()
 export type CitationSource = z.infer<typeof citationSourceSchema>
 
+/** A list of what a document cites, which keeps itself up to date. */
+export const citationTableSchema = z.enum([
+  'cases',
+  'legislation',
+  'bibliography',
+])
+export type CitationTable = z.infer<typeof citationTableSchema>
+
 export const documentCitationSchema = z
   .object({
     id: editIdSchema,
@@ -74,6 +82,8 @@ export const documentCitationSchema = z
     pinpoint: citationFieldSchema.optional(),
     /** The text already names the case, so the note leaves the name out. */
     named: z.boolean().optional(),
+    /** Set on a line of a table, which is not itself a citation. */
+    table: citationTableSchema.optional(),
     /** The wording last written, to tell a hand edit from a stale number. */
     shown: citationFieldSchema.max(20_000),
   })

@@ -139,6 +139,86 @@ function fullCitation(citation: DocumentCitation): CitationRun[] {
   }
 }
 
+/** How a case or an Act is set out in a table, where names are not italic. */
+export function formatInTable(source: CitationSource): CitationRun[] {
+  const { short: _, ...whole } = source
+  const [, before, name] =
+    /^((?:Re|Ex p)) (.+)$/iu.exec(source.type === 'case' ? source.title : '') ??
+    []
+  const title = name && before ? `${name}, ${before}` : source.title
+  return tidyRuns(
+    fullCitation(asCitation({ ...whole, title })).map(({ text }) => ({ text })),
+  )
+}
+
+const asCitation = (source: CitationSource): DocumentCitation => ({
+  id: source.id,
+  style: 'oscola-5',
+  source,
+  shown: '-',
+})
+
+const SAME_AUTHOR = '——'
+
+/** Sets out and orders secondary sources, under their first author. */
+export function formatInBibliography(
+  sources: readonly CitationSource[],
+  collator: Intl.Collator,
+): { source: CitationSource; runs: CitationRun[] }[] {
+  const items = sources.map((source) => {
+    const names = (
+      source.authors ?? (source.type === 'book' ? source.editors : undefined)
+    )?.map(surnameFirst)
+    const [first = '', ...others] = names ?? []
+    const title = source.title.replace(/^(?:The|An?) /u, '')
+    const year = /\d{4}/u.exec(source.year ?? source.date ?? '')?.[0] ?? ''
+    // By author; then alone before together; then by year.
+    return { source, names, key: [first, others.join(' '), year, title] }
+  })
+  items.sort((left, right) => {
+    for (const [index, part] of left.key.entries()) {
+      const order = collator.compare(part, right.key[index] ?? '')
+      if (order !== 0) return order
+    }
+    return 0
+  })
+  return items.map(({ source, names }, index) => {
+    const { short: _, ...whole } = source
+    if (!names?.length) {
+      const runs = fullCitation(asCitation(whole))
+      const plain = source.type === 'other'
+      return {
+        source,
+        runs: tidyRuns(plain ? runs : [{ text: `${SAME_AUTHOR} ` }, ...runs]),
+      }
+    }
+    const repeated = items[index - 1]?.names?.[0] === names[0]
+    const shown = repeated ? [SAME_AUTHOR, ...names.slice(1)] : names
+    const runs = fullCitation(
+      asCitation({
+        ...whole,
+        ...(source.authors ? { authors: shown } : { editors: shown }),
+      }),
+    )
+    const [opening, ...rest] = runs
+    // The dash stands for the name and its comma.
+    const text = opening?.text.replace(/^—— ?,/u, SAME_AUTHOR) ?? ''
+    return { source, runs: tidyRuns([{ ...opening, text }, ...rest]) }
+  })
+}
+
+/** `Jonathan Herring` is listed as `Herring J`. */
+function surnameFirst(name: string) {
+  const last = surname(name)
+  const forenames = name.slice(0, name.length - last.length).trim()
+  if (last === name || !forenames) return name
+  const initials = forenames
+    .split(/[\s-]+/u)
+    .map((part) => (/^\p{Lu}+$/u.test(part) ? part : part.charAt(0)))
+    .join('')
+  return `${last} ${initials}`
+}
+
 /** The form later citations use, without the footnote number. */
 export function shortCitation(
   source: CitationSource,

@@ -78,6 +78,14 @@ function citationGroups(
           disabledReason,
           run: citations.onAutomaticOff,
         },
+        ...citations.tables.map((table) => ({
+          id: `citation-table-${table.value}`,
+          label: table.label,
+          stayOpen: true,
+          disabled: Boolean(table.unavailable),
+          disabledReason: table.unavailable,
+          run: table.onInsert,
+        })),
       ],
     },
   ]

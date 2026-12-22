@@ -1,5 +1,6 @@
 import type {
   CitationSource,
+  CitationTable,
   DocumentCitation,
   DocumentCitationStyle,
   DocumentEditOperation,
@@ -9,6 +10,7 @@ import { OoxmlError, type TableStructureOperation } from '@scribo/ooxml'
 
 import type { PastedPart } from './citation-paste'
 import { footnoteCitation } from './citation-placement'
+import { refreshCitationTables, tableHeading } from './citation-tables'
 import { collectEditOperations } from './document-edit-operations'
 import { carryEmphasis } from './document-emphasis-carry'
 import { editableOrInsertParagraph } from './document-format-controls'
@@ -20,6 +22,7 @@ import {
   documentCitations,
   formatCitation,
   knownSource,
+  tabledCitations,
   type PlacedCitation,
 } from './document-citations'
 import type { ImageInsertFields } from './document-image-inserts'
@@ -114,6 +117,7 @@ export async function stageInsertion(
   }
   const updates = citationUpdates(model)
   if (updates.length > 0) model = await stage(model, updates)
+  ;({ model } = await refreshCitationTables(model, stage))
   const caret = insertion.caret?.(model, start, before) ?? {
     paragraphId: keptParagraph(before, model, start.paragraphId),
     offset: start.offset,
@@ -782,6 +786,61 @@ export function pastedCitationInsertion(
           offset: placed.to + after,
         }
       )
+    },
+  }
+}
+
+/** Starts a table under the caret's paragraph; what is cited then fills it. */
+export function citationTableInsertion(
+  table: CitationTable,
+  style: DocumentCitationStyle,
+  newId: () => string,
+): Insertion {
+  let known = new Set<string>()
+  const paragraphs = (model: DocumentModelWire) =>
+    documentStory(model)?.paragraphs ?? []
+  const lastLine = (model: DocumentModelWire, paragraphId: string) => {
+    const lines = tabledCitations(model)
+    const here = lines.find((item) => item.paragraphId === paragraphId)
+    return lines
+      .filter((item) => here && item.citation.table === here.citation.table)
+      .at(-1)?.paragraphId
+  }
+  return {
+    steps: [
+      (model, { paragraphId }) => {
+        known = new Set(paragraphs(model).map((item) => item.id))
+        const titled = model.styles.some((item) => item.styleId === 'Heading1')
+        return [
+          {
+            type: 'insert_paragraph_after',
+            // Below any table the caret is in, not in the middle of it.
+            paragraphId: lastLine(model, paragraphId) ?? paragraphId,
+            text: '',
+            ...(titled ? { styleId: 'Heading1' } : {}),
+          },
+        ]
+      },
+      (model) => {
+        const added = paragraphs(model).find((item) => !known.has(item.id))
+        return added
+          ? [
+              {
+                type: 'insert_citation',
+                paragraphId: added.id,
+                offset: 0,
+                placement: 'text',
+                ...tableHeading(table, style, newId()),
+              },
+            ]
+          : []
+      },
+    ],
+    caret: (model) => {
+      const line = tabledCitations(model)
+        .filter((item) => item.citation.table === table)
+        .at(-1)
+      return line && { paragraphId: line.paragraphId, offset: line.to }
     },
   }
 }
