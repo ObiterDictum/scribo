@@ -93,7 +93,7 @@ export function ParagraphEditor({
     end: number,
     direction: 'forward' | 'backward',
   ) => void
-  onChangeText: (next: string) => void
+  onChangeText: (next: string, caret?: number) => void
   onBackspace: (offset: number) => void
   onDelete: (offset: number) => void
   onEnter: (offset: number) => void
@@ -102,7 +102,11 @@ export function ParagraphEditor({
 }) {
   const editable = (at: number) => projection?.toEditable(at) ?? at
   const display = (at: number) => projection?.toDisplay(at) ?? at
-  const inputText = (value: string) => projection?.edit(value) ?? value
+  const typed = ({ value, selectionStart }: HTMLTextAreaElement) =>
+    projection?.edit(value, selectionStart) ?? {
+      text: value,
+      caret: selectionStart,
+    }
   const field = useRef<HTMLTextAreaElement>(null)
   const composing = useRef(false)
   const written = useRef<{ from: number; to: number } | null>(null)
@@ -153,9 +157,10 @@ export function ParagraphEditor({
         }
   }
 
-  function applyDomInput(next: string) {
+  function applyDomInput(node: HTMLTextAreaElement) {
     if (!selection?.active) return
-    const diff = textDiff(text, next)
+    const next = typed(node)
+    const diff = textDiff(text, next.text, next.caret)
     if (diff.insert.length === 0) {
       selection.onRejectInput()
       return
@@ -174,10 +179,11 @@ export function ParagraphEditor({
         clearColumn()
         if (composing.current) return
         if (selection?.active) {
-          applyDomInput(inputText(event.target.value))
+          applyDomInput(event.target)
           return
         }
-        onChangeText(inputText(event.target.value))
+        const next = typed(event.target)
+        onChangeText(next.text, next.caret)
       }}
       onBeforeInput={(event) => {
         if (!selection?.active) return
@@ -204,8 +210,7 @@ export function ParagraphEditor({
       onCompositionEnd={(event) => {
         composing.current = false
         clearColumn()
-        if (selection?.active)
-          applyDomInput(inputText(event.currentTarget.value))
+        if (selection?.active) applyDomInput(event.currentTarget)
       }}
       onDrop={(event) => {
         const data = event.dataTransfer?.getData('text/plain') ?? ''

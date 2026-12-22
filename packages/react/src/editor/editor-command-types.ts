@@ -80,6 +80,7 @@ export type EditorChromeProps = InsertRibbonProps & {
   canUndo?: boolean
   canRedo?: boolean
   onToggleComments?: () => void
+  newComment?: { run: () => void; unavailable?: string }
   onToggleChanges?: () => void
   onToggleAuthorities?: () => void
   onToggleInfo?: () => void

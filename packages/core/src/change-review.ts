@@ -6,18 +6,16 @@ import {
 } from '@scribo/contracts'
 import { OoxmlError } from '@scribo/ooxml'
 
-import { citationUpdates } from './document-citations'
 import {
-  draftOperations,
   keptParagraph,
   paragraphAfterStage,
+  stageCitations,
+  stageTyped,
   type InsertionDraft,
   type StageEdits,
 } from './document-insertions'
 import { editableParagraphs, paragraphPlainText } from './document-model-text'
-import { hasLastingIds } from './document-working-copy'
 import type { EditorCaret } from './document-word-edits'
-import { refreshCitationTables } from './citation-tables'
 
 /** What a reader sees as one change, which may be several in the file. */
 export type ReviewItem = {
@@ -182,12 +180,8 @@ export async function stageDecision(
   stage: StageEdits,
   tracked?: { author: string; date: string },
 ): Promise<{ model: DocumentModelWire; caret: EditorCaret | undefined }> {
-  const typed = draftOperations(draft)
-  let model = draft.model
-  if (typed.length > 0) {
-    model = await stage(model, tracked ? { tracked, operations: typed } : typed)
-  } else if (!hasLastingIds(model)) model = await stage(model, [])
-  const before = model
+  const before = await stageTyped(draft, stage, tracked)
+  let model = before
   const found = sameChanges(draft.model, before, changeIds)
   if (!found) throw new OoxmlError('invalid-tracked-change-decision')
   // Later changes first, so that each part leaves the numbers before it alone.
@@ -195,11 +189,7 @@ export async function stageDecision(
     const part = found.slice(Math.max(0, end - TRACKED_DECISION_MAX_IDS), end)
     model = await stage(model, { decision, changeIds: part })
   }
-  if (!tracked) {
-    const updates = citationUpdates(model)
-    if (updates.length > 0) model = await stage(model, updates)
-    ;({ model } = await refreshCitationTables(model, stage))
-  }
+  if (!tracked) model = await stageCitations(model, stage)
   if (!caret) return { model, caret: undefined }
   const paragraphId = keptParagraph(
     before,

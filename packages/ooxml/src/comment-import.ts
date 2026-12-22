@@ -77,13 +77,19 @@ export function extractImportedComments(input: {
           elements
             .filter(
               (candidate) =>
-                isWord(candidate, 't') &&
+                (isWord(candidate, 't') ||
+                  isWord(candidate, 'br') ||
+                  isWord(candidate, 'tab')) &&
                 nearestWordAncestor(candidate, 'p') === paragraph,
             )
             .map((text) =>
-              decodeXmlReferences(
-                source.slice(text.startTagEnd, text.endTagStart),
-              ),
+              isWord(text, 'br')
+                ? '\n'
+                : isWord(text, 'tab')
+                  ? '\t'
+                  : decodeXmlReferences(
+                      source.slice(text.startTagEnd, text.endTagStart),
+                    ),
             )
             .join(''),
         )

@@ -3,6 +3,7 @@ import {
   Browser,
   CaretLeft,
   CaretRight,
+  ChatText,
   Check,
   CheckCircle,
   FileDoc,
@@ -96,6 +97,19 @@ export function buildReviewMenu(props: EditorChromeProps): EditorMenu {
       {
         label: 'Review panels',
         commands: [
+          {
+            id: 'new-comment',
+            label: 'New comment',
+            icon: <ChatText size={16} aria-hidden />,
+            shortcut: ['primary', 'alt', 'M'],
+            disabled:
+              props.newComment === undefined ||
+              props.newComment.unavailable !== undefined,
+            disabledReason:
+              props.newComment?.unavailable ??
+              'Comments are not available for this document.',
+            run: props.newComment?.run,
+          },
           {
             id: 'comments',
             label:

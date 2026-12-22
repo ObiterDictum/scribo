@@ -135,7 +135,7 @@ it('keeps covered draft redlines, editable mappings and saved revisions equal fo
     const insertion = projection.spans.find((span) => span.editable)
     if (!insertion) throw new Error('Missing pending insertion')
     const slice = inlineSlice(projection, insertion.from, insertion.to)
-    expect(slice.edit(slice.text + '!')).toBe(slice.editableText + '!')
+    expect(slice.edit(slice.text + '!').text).toBe(slice.editableText + '!')
     applyDocumentEdits(
       document,
       planDocumentSave(document.model, state).operations,

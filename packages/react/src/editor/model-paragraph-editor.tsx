@@ -127,8 +127,8 @@ export function ModelParagraphEditor({
         backgroundColor: 'transparent',
       }}
       onSelect={onSelect}
-      onChangeText={(next) => {
-        const diff = textDiff(sliceText, next)
+      onChangeText={(next, caret) => {
+        const diff = textDiff(sliceText, next, caret)
         if (onWordEdit) {
           onWordEdit({
             type: 'replace',

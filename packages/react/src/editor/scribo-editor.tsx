@@ -47,6 +47,7 @@ import {
   paragraphPlainText,
   rulerContextFor,
   splitNeedsDocument,
+  wordEditJoinRefusal,
   storyBlocks,
   storyBlocksWithInserts,
   storyFlowOrder,
@@ -124,8 +125,11 @@ import {
 import { EditorIconButton, EditorSelect } from './editor-controls'
 import { refocusCaret, revealParagraph } from './document-actions'
 import { ChangesPanel } from './changes-panel'
+import { useCommentMarks } from './comment-marks'
+import { CommentsPanel } from './comments-panel'
 import { InlineChangeReview } from './inline-change-review'
 import { useChangeReview } from './use-change-review'
+import { useComments } from './use-comments'
 import { useSpelling } from './spelling'
 import { useToolbarLayout } from './toolbar-layout'
 import { useDocumentSelection } from './use-document-selection'
@@ -176,9 +180,11 @@ function draftSnapshot(
   }
 }
 const CANNOT_SPLIT =
-  'This paragraph can’t be split before a footnote, picture or break here.'
+  'This paragraph can’t be split before a footnote, comment, picture or break here.'
+const CANNOT_JOIN =
+  'These paragraphs can’t be joined because of what is in them, such as a comment or a footnote.'
 const CANNOT_PASTE_LINES =
-  'Several paragraphs can’t be pasted before a footnote, picture or break. Press Enter first.'
+  'Several paragraphs can’t be pasted before a footnote, comment, picture or break. Press Enter first.'
 const EMPTY_IMAGE_URLS: Record<string, string> = {}
 // Horizontal desk padding per side. Fit-to-width gives this up, down to the
 // minimum, before it reduces the zoom.
@@ -449,7 +455,11 @@ export function ScriboEditor({
   const [view, setView] = useState<'print' | 'web'>('print')
   const [spelling, setSpelling] = useSpelling()
   const [internalNavOpen, setInternalNavOpen] = useState(true)
-  const [changesOpen, setChangesOpen] = useState(false)
+  const [reviewPanel, setReviewPanel] = useState<'changes' | 'comments' | null>(
+    null,
+  )
+  const toggleReviewPanel = (panel: 'changes' | 'comments') =>
+    setReviewPanel((current) => (current === panel ? null : panel))
   const [findOpen, setFindOpen] = useState(false)
   const [findQuery, setFindQuery] = useState('')
   const [findOptions, setFindOptions] = useState({
@@ -909,6 +919,8 @@ export function ScriboEditor({
       )
     } else if (pasted) {
       setNotice(CANNOT_PASTE_LINES)
+    } else if (wordEditJoinRefusal(model, editorState, edit)) {
+      setNotice(CANNOT_JOIN)
     }
     onWordEdit?.(edit)
   })
@@ -1122,7 +1134,6 @@ export function ScriboEditor({
       pages: pages.length,
       paragraphs: texts.length,
       words,
-      comments: model.comments.length,
       footnotes: notes.filter((note) => note.kind === 'footnote').length,
     }
   }, [painted, pages.length, editorState, model])
@@ -1217,8 +1228,33 @@ export function ScriboEditor({
       )
     },
     onNotice: setNotice,
-    onSelect: () => setChangesOpen(true),
+    onSelect: () => setReviewPanel('changes'),
   })
+
+  const comments = useComments({
+    model,
+    editorState,
+    formatDrafts,
+    workingCopy,
+    readOnly,
+    author: author ?? 'Unknown author',
+    trackChanges,
+    caret: insertionPlace,
+    chosen: useMemo(
+      () => (formatTarget.kind === 'selection' ? formatTarget.ranges : []),
+      [formatTarget],
+    ),
+    onStaged: (next, caret) => {
+      recordHistory()
+      showDocument(
+        { model: next, editor: EMPTY_EDITOR_STATE, format: EMPTY_FORMAT },
+        caret,
+      )
+    },
+    onNotice: setNotice,
+    onOpen: () => setReviewPanel('comments'),
+  })
+  const commentAt = useCommentMarks(deskRef, comments.marks)
 
   /** A pasted citation goes in as it came, then takes the citation style. */
   const handlePasteCapture = (event: ReactClipboardEvent<HTMLElement>) => {
@@ -1548,6 +1584,12 @@ export function ScriboEditor({
       else insertions.structure.onInsertFootnote()
       return
     }
+    if (event.altKey && event.code === 'KeyM') {
+      event.preventDefault()
+      if (comments.startUnavailable) setNotice(comments.startUnavailable)
+      else comments.start()
+      return
+    }
     if (key === 'k' || (event.shiftKey && key === 'p')) {
       event.preventDefault()
       setPaletteOpen(true)
@@ -1637,15 +1679,22 @@ export function ScriboEditor({
     trackChanges,
     zoom: currentZoom,
     zoomMode: activeZoomMode,
-    commentsOpen: false,
-    changesOpen,
+    commentsOpen: reviewPanel === 'comments',
+    changesOpen: reviewPanel === 'changes',
     authoritiesOpen: false,
     infoOpen: infoOpen ?? false,
-    commentCount: model.comments.length,
+    commentCount: comments.threads.length,
+    onToggleComments: () => toggleReviewPanel('comments'),
+    newComment: {
+      run: comments.start,
+      ...(comments.startUnavailable
+        ? { unavailable: comments.startUnavailable }
+        : {}),
+    },
     changeCount: review.items.length,
     canUndo: undoable,
     canRedo: redoable,
-    onToggleChanges: () => setChangesOpen((value) => !value),
+    onToggleChanges: () => toggleReviewPanel('changes'),
     onToggleInfo,
     onToggleTrackChanges: onTrackChangesChange
       ? () => onTrackChangesChange(!trackChanges)
@@ -1711,11 +1760,14 @@ export function ScriboEditor({
       ? handleWordEdit
       : undefined
 
-  const activeSidePanel = changesOpen ? (
-    <ChangesPanel review={review} />
-  ) : navOpen ? (
-    sidePanel
-  ) : undefined
+  const activeSidePanel =
+    reviewPanel === 'changes' ? (
+      <ChangesPanel review={review} />
+    ) : reviewPanel === 'comments' ? (
+      <CommentsPanel comments={comments} />
+    ) : navOpen ? (
+      sidePanel
+    ) : undefined
 
   return (
     <section
@@ -1762,6 +1814,10 @@ export function ScriboEditor({
               className="flex w-full min-w-0 flex-col items-center gap-6"
               onMouseDownCapture={documentSelection.onMouseDownCapture}
               onPasteCapture={handlePasteCapture}
+              onClick={(event) => {
+                const id = commentAt(event.clientX, event.clientY)
+                if (id) comments.onMarkClick(id)
+              }}
             >
               {rulerShown && ruler && view === 'print' ? (
                 <div className="flex w-full justify-center">
@@ -1878,9 +1934,11 @@ export function ScriboEditor({
       />
       {insertions.dialogs}
       <EditorSelectionToolbar
-        visible={selection !== null && !readOnly}
+        visible={selection !== null && !readOnly && !comments.writing}
         format={format}
         position={selectionPosition}
+        canComment={comments.startUnavailable === undefined}
+        onComment={comments.start}
       />
 
       <footer
@@ -1903,7 +1961,8 @@ export function ScriboEditor({
           {review.items.length === 1 ? 'change' : 'changes'}
         </span>
         <span>
-          {counts.comments} {counts.comments === 1 ? 'comment' : 'comments'}
+          {comments.threads.length}{' '}
+          {comments.threads.length === 1 ? 'comment' : 'comments'}
         </span>
         <span>
           {counts.footnotes} {counts.footnotes === 1 ? 'footnote' : 'footnotes'}

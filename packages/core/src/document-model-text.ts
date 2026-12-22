@@ -148,7 +148,22 @@ export type TextDiff = {
   insert: string
 }
 
-export function textDiff(previous: string, next: string): TextDiff {
+/**
+ * What was typed to get from one text to the other. `caret` is where typing
+ * left off in `next`; without it, a letter typed beside the same letter could
+ * be either of them.
+ */
+export function textDiff(
+  previous: string,
+  next: string,
+  caret = next.length,
+): TextDiff {
+  const after = next.slice(caret)
+  if (after.length > 0 && previous.endsWith(after))
+    return textDiff(
+      previous.slice(0, previous.length - after.length),
+      next.slice(0, caret),
+    )
   let start = 0
   const limit = Math.min(previous.length, next.length)
   while (start < limit && previous[start] === next[start]) start += 1
