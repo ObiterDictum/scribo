@@ -136,6 +136,12 @@ type EditorSession = {
   format: FormatDrafts
 }
 
+/** Typing and formatting not saved yet. Plain data, so a host can store it. */
+export type EditorDraft = {
+  readonly editor: EditorState
+  readonly format: FormatDrafts
+}
+
 type SelectionState = {
   paragraphId: string
   from: number
@@ -324,9 +330,14 @@ export interface ScriboEditorProps {
   /**
    * Every unsaved edit, as the complete list to save against `model`. Called
    * with the full list each time it changes, and an empty one when there is
-   * nothing to save.
+   * nothing to save. `draft` holds the same edits for `initialDraft`.
    */
-  onApplyOperations?: (operations: DocumentEditOperation[]) => void
+  onApplyOperations?: (
+    operations: DocumentEditOperation[],
+    draft: EditorDraft,
+  ) => void
+  /** Unsaved edits to `model` to carry on from. Read once, on mounting. */
+  initialDraft?: EditorDraft
   /**
    * Applies breaks, tables, notes, citations and pictures before saving; the
    * Insert commands are off without it. Pass its `model` as `model`.
@@ -372,6 +383,7 @@ export function ScriboEditor({
   onWordEdit,
   onRunTextChange,
   onApplyOperations,
+  initialDraft,
   workingCopy,
   trackChanges = false,
   onTrackChangesChange,
@@ -398,8 +410,8 @@ export function ScriboEditor({
 }: ScriboEditorProps) {
   const [session, setSession] = useState<EditorSession>(() => ({
     model,
-    editor: EMPTY_EDITOR_STATE,
-    format: EMPTY_FORMAT,
+    editor: initialDraft?.editor ?? EMPTY_EDITOR_STATE,
+    format: initialDraft?.format ?? EMPTY_FORMAT,
   }))
   const [selectedParagraphId, setSelectedParagraphId] = useState<string | null>(
     () => documentStory(model)?.paragraphs[0]?.id ?? null,
@@ -1288,7 +1300,10 @@ export function ScriboEditor({
 
   const applyOperations = useLatestCallback(
     (operations: DocumentEditOperation[]) => {
-      onApplyOperations?.(operations)
+      onApplyOperations?.(operations, {
+        editor: editorState,
+        format: formatDrafts,
+      })
     },
   )
 

@@ -14,7 +14,9 @@ import type {
 import {
   ScriboEditor,
   clampSidePanelWidth,
+  useLatestCallback,
   useWorkingCopy,
+  type EditorDraft,
   SIDE_PANEL_DEFAULT_WIDTH,
   type ZoomMode,
 } from '@scribo/react'
@@ -49,6 +51,11 @@ import {
 } from './local-file'
 import type { DocumentSummary } from './model-summary'
 import { ReturnedDraftView } from './returned-draft-view'
+import {
+  keepUnsavedEdits,
+  unsavedEditsOf,
+  type UnsavedEdits,
+} from './unsaved-edits'
 
 type DocumentVersionMeta = {
   readonly versionId: string
@@ -623,6 +630,12 @@ function App() {
     readonly file: LocalFile
   } | null>(null)
   const openFileRef = useRef(openFileOf)
+  const [initialDraft, setInitialDraft] = useState<EditorDraft>()
+  const editorDraftRef = useRef<EditorDraft | null>(null)
+  // The document whose edits are being kept, once any kept before are back.
+  const [keepingFor, setKeepingFor] = useState<string | null>(null)
+  const [restoring, setRestoring] = useState(false)
+  const [editsKept, setEditsKept] = useState<'yes' | 'soon' | 'failed'>('yes')
 
   const activeDocRef = useRef<DocumentPayload | null>(null)
   const pendingOpsRef = useRef<readonly DocumentEditOperation[]>([])
@@ -781,6 +794,7 @@ function App() {
       setTrackChanges(data.model.trackRevisions)
     }
     setPendingOps([])
+    setInitialDraft(undefined)
     setConflictBanner(null)
     setReason('')
     setSelectedVersionId(data.version.versionId)
@@ -817,13 +831,65 @@ function App() {
 
   const unsaved = pendingOps.length > 0 || copy.batches.length > 0
   useEffect(() => {
-    if (!unsaved) return undefined
+    if (!unsaved || editsKept === 'yes') return undefined
     const warn = (event: BeforeUnloadEvent) => event.preventDefault()
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [unsaved])
+  }, [unsaved, editsKept])
 
-  function handleApplyOperations(operations: DocumentEditOperation[]) {
+  /** Stores the unsaved edits, or clears them when there are none. */
+  const keepEdits = useLatestCallback(async () => {
+    const doc = activeDocRef.current
+    if (!doc || keepingFor !== doc.documentId) {
+      if (hasEdits()) throw new Error('These edits are not being kept.')
+      return
+    }
+    const draft = editorDraftRef.current
+    await keepUnsavedEdits(
+      doc.documentId,
+      draft && hasEdits()
+        ? {
+            baseVersionId: doc.version.versionId,
+            trackChanges,
+            batches: batchesRef.current,
+            operations: pendingOpsRef.current,
+            draft,
+          }
+        : null,
+    )
+  })
+
+  useEffect(() => {
+    if (keepingFor === null || keepingFor !== activeDoc?.documentId) {
+      setEditsKept('failed')
+      return undefined
+    }
+    let current = true
+    const keep = () => {
+      keepEdits().then(
+        () => current && setEditsKept('yes'),
+        () => current && setEditsKept('failed'),
+      )
+    }
+    setEditsKept('soon')
+    // Edits just saved as a version must not come back as unsaved ones.
+    const timer = window.setTimeout(keep, unsaved ? 400 : 0)
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') keep()
+    }
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      current = false
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onHide)
+    }
+  }, [pendingOps, copy.batches, trackChanges, activeDoc, keepingFor])
+
+  function handleApplyOperations(
+    operations: DocumentEditOperation[],
+    draft: EditorDraft,
+  ) {
+    editorDraftRef.current = draft
     pendingOpsRef.current = operations
     setPendingOps(operations)
   }
@@ -835,14 +901,66 @@ function App() {
     )
   }
 
+  /** Before another document opens. Its edits will be there on coming back. */
+  async function leaveDocument() {
+    try {
+      await keepEdits()
+      return true
+    } catch {
+      return confirmDiscard()
+    }
+  }
+
+  async function restoreEdits(
+    doc: DocumentPayload,
+    edits: UnsavedEdits,
+    isCurrent: () => boolean,
+  ) {
+    if (edits.baseVersionId !== doc.version.versionId) {
+      // The document has moved on, so the edits get a document of their own.
+      const saved = await api<DocumentPayload>(
+        documentPath(doc.documentId, '/edits'),
+        jsonOptions({
+          baseVersionId: edits.baseVersionId,
+          stages: edits.batches,
+          operations: edits.operations,
+          trackChanges: edits.trackChanges,
+          asCopy: true,
+          ...authorFields(),
+        }),
+      )
+      await keepUnsavedEdits(doc.documentId, null)
+      void refreshDocumentsList()
+      if (!isCurrent()) return
+      setNotice({
+        kind: 'warn',
+        title: 'This document changed after your last edits',
+        detail: `Your unsaved edits are in “${saved.title}”.`,
+        actions: [
+          { label: 'Open it', run: () => void openDocument(saved.documentId) },
+        ],
+      })
+      return
+    }
+    let { model } = doc
+    for (const batch of edits.batches) model = await copy.stage(model, batch)
+    if (!isCurrent()) return
+    copy.show(model)
+    setInitialDraft(edits.draft)
+    setTrackChanges(edits.trackChanges)
+    setEditorKey((key) => key + 1)
+    setNotice({ kind: 'ok', title: 'Your unsaved edits are back' })
+  }
+
   const openProfile = (profileId: string) =>
     openNew('/api/documents/from-profile', { profileId })
 
   async function openNew(path: string, body: Record<string, unknown> = {}) {
-    if (busyRef.current || !confirmDiscard()) return
+    if (busyRef.current) return
     markBusy(true)
     setNotice(null)
     try {
+      if (!(await leaveDocument())) return
       const data = await api<DocumentPayload>(
         path,
         jsonOptions({ ...body, ...authorFields() }),
@@ -944,9 +1062,10 @@ function App() {
   }
 
   /** A file opened before goes back to its document, history and all. */
-  async function reopenFile(file: File, handle: FileSystemFileHandle) {
-    const known = await documentOf(handle).catch(() => null)
-    if (!known) return null
+  async function reopenFile(
+    file: File,
+    known: { readonly documentId: string; readonly file: LocalFile },
+  ) {
     const { documentId } = known
     try {
       if (known.file.modified === file.lastModified) {
@@ -968,11 +1087,15 @@ function App() {
   }
 
   async function uploadFile(file: File, handle?: FileSystemFileHandle) {
-    if (busyRef.current || !isWordFile(file) || !confirmDiscard()) return
+    if (busyRef.current || !isWordFile(file)) return
     markBusy(true)
     setNotice(null)
     try {
-      const reopened = handle ? await reopenFile(file, handle) : null
+      const known = handle ? await documentOf(handle).catch(() => null) : null
+      const alreadyOpen =
+        known !== null && known.documentId === activeDocRef.current?.documentId
+      if (!(alreadyOpen ? confirmDiscard() : await leaveDocument())) return
+      const reopened = known ? await reopenFile(file, known) : null
       const data =
         reopened?.data ??
         (await api<DocumentPayload>('/api/documents/upload', {
@@ -1021,6 +1144,7 @@ function App() {
     try {
       await api(documentPath(item.documentId), { method: 'DELETE' })
       forgetFile(item.documentId).catch(() => undefined)
+      keepUnsavedEdits(item.documentId, null).catch(() => undefined)
       if (activeDocRef.current?.documentId === item.documentId) {
         activeDocRef.current = null
         pendingOpsRef.current = []
@@ -1038,10 +1162,12 @@ function App() {
   }
 
   async function openDocument(documentId: string) {
-    if (busyRef.current || !confirmDiscard()) return
+    if (busyRef.current) return
+    if (documentId === activeDocRef.current?.documentId && hasEdits()) return
     markBusy(true)
     setNotice(null)
     try {
+      if (!(await leaveDocument())) return
       const data = await api<DocumentPayload>(documentPath(documentId))
       applyDocumentResponse(data)
       setNotice({
@@ -1085,6 +1211,7 @@ function App() {
         documentPath(doc.documentId, '/edits'),
         jsonOptions({ ...(await editPayload(doc)), asCopy: true }),
       )
+      keepUnsavedEdits(doc.documentId, null).catch(() => undefined)
       applyDocumentResponse(data)
       void refreshDocumentsList()
       setNotice({
@@ -1748,6 +1875,42 @@ function App() {
     }
   }, [activeDocumentId])
 
+  useEffect(() => {
+    const doc = activeDocRef.current
+    setKeepingFor(null)
+    if (!doc || !activeDocumentId) return undefined
+    let current = true
+    setRestoring(true)
+    void (async () => {
+      let edits: UnsavedEdits | null = null
+      try {
+        edits = await unsavedEditsOf(activeDocumentId).catch(() => null)
+        if (edits && current) await restoreEdits(doc, edits, () => current)
+        if (current) setKeepingFor(activeDocumentId)
+      } catch {
+        if (!current) return
+        setNotice({
+          kind: 'error',
+          title: 'Couldn’t bring back your unsaved edits',
+          actions: [
+            {
+              label: 'Discard them',
+              run: () => {
+                setNotice(null)
+                setKeepingFor(activeDocumentId)
+              },
+            },
+          ],
+        })
+      } finally {
+        if (current) setRestoring(false)
+      }
+    })()
+    return () => {
+      current = false
+    }
+  }, [activeDocumentId])
+
   const localFile =
     openFileOf?.documentId === activeDocumentId ? openFileOf.file : null
   const hasPending = unsaved
@@ -1766,7 +1929,9 @@ function App() {
       : conflictBanner
         ? conflictBanner
         : hasPending
-          ? 'Unsaved changes'
+          ? editsKept === 'failed'
+            ? 'Unsaved changes · Save before closing'
+            : 'Unsaved changes'
           : activeDoc
             ? `${versionIndexLabel(activeDoc.versions, activeDoc.version.versionId)}${
                 !canUseLocalFiles()
@@ -2687,6 +2852,7 @@ function App() {
               showRuler={showRuler}
               onToggleRuler={() => setShowRuler((value) => !value)}
               onApplyOperations={handleApplyOperations}
+              initialDraft={initialDraft}
               trackChanges={trackChanges}
               onTrackChangesChange={setTrackChanges}
               onSave={() => void saveEdit()}
@@ -2703,7 +2869,7 @@ function App() {
               onToggleSidePanel={toggleSidePanel}
               sidePanelWidth={sidePanelWidth}
               onSidePanelWidthChange={handleSidePanelWidthChange}
-              readOnly={documentFinal || saving}
+              readOnly={documentFinal || saving || restoring}
               infoOpen={sidePanelOpen && panelTab === 'info'}
               onToggleInfo={() => {
                 setSidePanelOpen(true)
