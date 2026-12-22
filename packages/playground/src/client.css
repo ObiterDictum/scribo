@@ -1222,6 +1222,57 @@ body {
   text-align: center;
 }
 
+/* ── Backups ────────────────────────────────────────────────────────── */
+
+.pg-backup-choice {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--scribo-ink);
+  overflow-wrap: anywhere;
+}
+
+.pg-backup-choices {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.pg-backup-choices legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+
+.pg-backup-choice small {
+  display: block;
+  color: var(--scribo-subtle);
+  font-size: 12px;
+}
+
+.pg-deleted-list {
+  display: grid;
+  gap: 10px;
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.pg-deleted-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+}
+
+.pg-deleted-list span {
+  flex: 1 1 100%;
+  color: var(--scribo-ink);
+}
+
 /* ── Version preview modal ──────────────────────────────────────────── */
 
 .pg-modal-backdrop {

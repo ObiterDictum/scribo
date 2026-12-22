@@ -55,10 +55,11 @@ import {
 import type { DocumentSummary } from './model-summary'
 import { ReturnedDraftView } from './returned-draft-view'
 import { DraftOf, SeparateDrafts, type DraftSummary } from './separate-drafts'
+import { BackupDialog, BackupInfo, RestoreDialog } from './library-backup'
 import {
-  EncryptionBar,
   EncryptionDialog,
   EncryptionInfo,
+  LibraryBar,
   UnlockLibrary,
   type LibraryState,
 } from './library-encryption'
@@ -441,6 +442,15 @@ function IconPanelLeft({ size = 16 }: { readonly size?: number }) {
   )
 }
 
+function IconRestore({ size = 16 }: { readonly size?: number }) {
+  return (
+    <PgIcon size={size}>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
+    </PgIcon>
+  )
+}
+
 function IconFolder({ size = 16 }: { readonly size?: number }) {
   return (
     <PgIcon size={size}>
@@ -539,7 +549,9 @@ function App({
   readonly library: LibraryState
   onLibraryChange(): Promise<void>
 }) {
-  const [encryptionOpen, setEncryptionOpen] = useState(false)
+  const [libraryDialog, setLibraryDialog] = useState<
+    'encryption' | 'backup' | 'restore' | null
+  >(null)
   const [profiles, setProfiles] = useState<readonly ProfileInfo[]>([])
   const [documentsList, setDocumentsList] = useState<
     readonly DocumentListItem[]
@@ -1311,7 +1323,11 @@ function App({
   async function removeDocument(item: DocumentListItem) {
     if (busyRef.current) return
     const sure = window.confirm(
-      `Remove “${item.title}” and its version history from Scribo?\n\nA file you saved it to stays where it is.`,
+      `Remove “${item.title}” and its version history from Scribo?\n\nA file you saved it to stays where it is.${
+        !library.isLocked && library.backup
+          ? ' You can bring it back from your backup for 30 days.'
+          : ''
+      }`,
     )
     if (!sure) return
     markBusy(true)
@@ -2632,7 +2648,11 @@ function App({
 
         <EncryptionInfo
           library={library}
-          onOpen={() => setEncryptionOpen(true)}
+          onOpen={() => setLibraryDialog('encryption')}
+        />
+        <BackupInfo
+          library={library}
+          onOpen={() => setLibraryDialog('backup')}
         />
 
         <div className="pg-details pg-info-technical">
@@ -2847,6 +2867,19 @@ function App({
           <IconFolder size={15} />
           <span className="pg-menu-title">Open a file…</span>
         </button>
+        <button
+          type="button"
+          role="menuitem"
+          className="pg-menu-item pg-menu-item-row"
+          disabled={busy}
+          onClick={() => {
+            setNewMenuOpen(false)
+            setLibraryDialog('restore')
+          }}
+        >
+          <IconRestore size={15} />
+          <span className="pg-menu-title">Restore a backup…</span>
+        </button>
         <div className="pg-menu-divider" role="separator" />
         <p className="pg-menu-label">From a sample</p>
         {profiles.length === 0 ? (
@@ -2880,9 +2913,10 @@ function App({
         <div className="pg-author-bar">
           <YourName person={person} onChange={changeName} />
         </div>
-        <EncryptionBar
+        <LibraryBar
           library={library}
-          onOpen={() => setEncryptionOpen(true)}
+          onEncryption={() => setLibraryDialog('encryption')}
+          onBackup={() => setLibraryDialog('backup')}
         />
         <div className="pg-tabs" role="tablist" aria-label="Document panel">
           {(
@@ -3168,11 +3202,31 @@ function App({
         ) : null}
       </main>
 
-      {encryptionOpen ? (
+      {libraryDialog === 'encryption' ? (
         <EncryptionDialog
           library={library}
           onChange={onLibraryChange}
-          onClose={() => setEncryptionOpen(false)}
+          onClose={() => setLibraryDialog(null)}
+        />
+      ) : null}
+      {libraryDialog === 'backup' && !library.isLocked ? (
+        <BackupDialog
+          library={library}
+          onChange={async () => {
+            await onLibraryChange()
+            await refreshDocumentsList()
+          }}
+          onRestore={() => setLibraryDialog('restore')}
+          onClose={() => setLibraryDialog(null)}
+        />
+      ) : null}
+      {libraryDialog === 'restore' ? (
+        <RestoreDialog
+          onChange={async () => {
+            await onLibraryChange()
+            await refreshDocumentsList()
+          }}
+          onClose={() => setLibraryDialog(null)}
         />
       ) : null}
 
@@ -3260,6 +3314,8 @@ function App({
   )
 }
 
+const REFRESH_EVERY = 60_000
+
 /** Shows the documents once the library that holds them is open. */
 function Root() {
   const [library, setLibrary] = useState<LibraryState | null>(null)
@@ -3272,6 +3328,11 @@ function Root() {
   })
   useEffect(() => {
     refresh().catch((error: unknown) => setProblem(errorMessage(error)))
+    // Backups go on by themselves, and other apps use the library too.
+    const timer = window.setInterval(() => {
+      refresh().catch(() => undefined)
+    }, REFRESH_EVERY)
+    return () => window.clearInterval(timer)
   }, [])
 
   if (problem) return <p className="pg-start-problem">{problem}</p>

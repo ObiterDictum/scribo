@@ -2,9 +2,11 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  createBackupPlaces,
   createFolderFiles,
   defaultLibraryFolder,
   findComputerKeys,
+  suggestBackupFolders,
 } from 'stet/node'
 
 import { createLibraryDoor } from './library-door'
@@ -16,6 +18,8 @@ const folder = defaultLibraryFolder()
 const door = await createLibraryDoor({
   files: createFolderFiles(folder),
   computerKeys: await findComputerKeys(),
+  backupPlaces: createBackupPlaces(folder),
+  suggestBackupFolders,
   oldFolder: process.env.SCRIBO_FOLDER ?? join(homedir(), '.scribo'),
 })
 const server = Bun.serve({

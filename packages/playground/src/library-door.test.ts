@@ -15,7 +15,7 @@ import { join } from 'node:path'
 
 import { createSyntheticDocx } from '@scribo/ooxml'
 import type { ComputerKeys } from 'stet'
-import { createFolderFiles } from 'stet/node'
+import { createBackupPlaces, createFolderFiles } from 'stet/node'
 
 import { createLibraryDoor } from './library-door'
 
@@ -44,11 +44,15 @@ async function openDoor(
   folder: string,
   computerKeys: ComputerKeys | null,
   oldFolder = join(folder, 'none'),
+  drive?: string,
 ) {
   const door = await createLibraryDoor({
     files: createFolderFiles(folder),
     computerKeys,
     oldFolder,
+    backupPlaces: createBackupPlaces(folder),
+    suggestBackupFolders: async () => (drive ? [drive] : []),
+    backupDelay: 0,
   })
   // oxlint-disable-next-line typescript/no-explicit-any
   const read = async (response: Response): Promise<any> => ({
@@ -191,5 +195,92 @@ describe('what is left in the old folder', () => {
     expect(
       (await opened.get(`/api/documents/${document.documentId}`)).status,
     ).toBe(200)
+  })
+})
+
+describe('a backup', () => {
+  const openWithDrive = async (drive: string) =>
+    openDoor(newFolder(), createKeys(), undefined, drive)
+
+  /** Backups happen by themselves, a moment after a change. */
+  async function until(isDone: () => Promise<boolean>) {
+    for (let tries = 0; tries < 200; tries += 1) {
+      if (await isDone()) return
+      await Bun.sleep(5)
+    }
+    throw new Error('It did not happen.')
+  }
+
+  it('is kept up to date and restored elsewhere', async () => {
+    const drive = newFolder()
+    const door = await openWithDrive(drive)
+    expect(
+      (await door.post('/api/library/start-backup', { folder: drive })).body
+        .code,
+    ).toBe('not_encrypted')
+    const recoveryCode = await encrypt(door)
+    const { body: suggested } = await door.post('/api/library/backup-folders')
+    expect(suggested).toEqual({ folders: [drive] })
+    await door.post('/api/library/start-backup', { folder: drive })
+    await door.upload()
+    await until(async () => {
+      const { body } = await door.post('/api/library/find-backups')
+      return body.backups[0].documents === 1
+    })
+    expect((await door.get('/api/library')).body.backup).toMatchObject({
+      folder: drive,
+      problem: null,
+    })
+
+    const other = await openWithDrive(drive)
+    const { body } = await other.post('/api/library/find-backups')
+    const [found] = body.backups
+    const wrong = await other.post('/api/library/restore', found)
+    expect(wrong.body.code).toBe('wrong_recovery_code')
+    const result = await other.post('/api/library/restore', {
+      ...found,
+      recoveryCode,
+    })
+    expect(result.body.restored).toEqual(['Secret deal'])
+    expect((await other.get('/api/documents')).body.documents).toHaveLength(1)
+    expect((await other.get('/api/library')).body.isEncrypted).toBe(true)
+  })
+
+  it('says so when it cannot be reached', async () => {
+    const drive = newFolder()
+    const door = await openWithDrive(drive)
+    await encrypt(door)
+    await door.post('/api/library/start-backup', { folder: drive })
+    rmSync(drive, { recursive: true })
+    const { body } = await door.post('/api/library/back-up-now')
+    expect(body.problem).toContain('drive')
+    expect((await door.get('/api/library')).body.backup.problem).toBe(
+      body.problem,
+    )
+  })
+
+  it('has deleted documents to bring back, or to delete', async () => {
+    const drive = newFolder()
+    const door = await openWithDrive(drive)
+    await encrypt(door)
+    const { body: document } = await door.upload()
+    await door.post('/api/library/start-backup', { folder: drive })
+    const remove = async () =>
+      door.fetch(
+        new Request(`http://localhost/api/documents/${document.documentId}`, {
+          method: 'DELETE',
+        }),
+      )
+    const deleted = async () =>
+      (await door.post('/api/library/deleted')).body.documents
+    await remove()
+    const [found] = await deleted()
+    expect(found.title).toBe('Secret deal')
+    await door.post('/api/library/bring-back', found)
+    expect((await door.get('/api/documents')).body.documents).toHaveLength(1)
+    await remove()
+    const [again] = await deleted()
+    await door.post('/api/library/delete-for-good', again)
+    expect(await deleted()).toEqual([])
   })
 })
