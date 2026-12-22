@@ -14,7 +14,7 @@ const plainTextSchema = z.string().refine(isValidXmlText, {
   message: 'Comment text contains an unsupported XML character.',
 })
 
-const commentBodySchema = plainTextSchema
+export const commentBodySchema = plainTextSchema
   .refine((value) => value.trim().length > 0, {
     message: 'Comment body must not be blank.',
   })

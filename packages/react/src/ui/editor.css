@@ -28,6 +28,8 @@
   --scribo-accent-pressed: #1f4260;
   --scribo-accent-fg: #ffffff;
   --scribo-accent-soft: rgba(47, 95, 134, 0.12);
+  --scribo-comment-mark: #fdf0c4;
+  --scribo-comment-mark-active: #f7d774;
   --scribo-danger: #a13f2d;
   --scribo-danger-fg: #ffffff;
   --scribo-danger-soft: #f7e8e2;
@@ -2961,6 +2963,71 @@ button:disabled {
   padding: 0 16px 10px;
 }
 
+.scribo-comment-quote {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  padding-left: 8px;
+  border-left: 2px solid var(--scribo-comment-mark-active);
+  color: var(--scribo-muted);
+  overflow-wrap: anywhere;
+  quotes: none;
+}
+
+.scribo-comment-body {
+  color: var(--scribo-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.scribo-comment-reply {
+  display: grid;
+  gap: 3px;
+  justify-items: start;
+  margin: 0 16px 10px 28px;
+}
+
+.scribo-comment-new {
+  display: grid;
+  gap: 10px;
+  padding: 12px 0 0;
+  border-bottom: 1px solid var(--scribo-line);
+}
+
+.scribo-comment-new > .scribo-comment-quote {
+  margin: 0 16px;
+}
+
+.scribo-comment-form {
+  padding: 0 16px 10px;
+}
+
+.scribo-comment-field {
+  height: auto;
+  padding: 8px 10px;
+  resize: vertical;
+}
+
+.scribo-comment-buttons {
+  display: flex;
+  gap: 14px;
+  padding-top: 6px;
+}
+
+.scribo-comments-resolved {
+  align-self: start;
+  padding: 10px 16px;
+}
+
+::highlight(scribo-comment) {
+  background-color: var(--scribo-comment-mark);
+}
+
+::highlight(scribo-comment-active) {
+  background-color: var(--scribo-comment-mark-active);
+}
+
 .scribo-link-button {
   color: var(--scribo-accent);
   font-size: var(--scribo-text-caption);
@@ -3003,6 +3070,11 @@ button:disabled {
   .scribo-selection-toolbar,
   .scribo-changes-panel {
     display: none !important;
+  }
+
+  ::highlight(scribo-comment),
+  ::highlight(scribo-comment-active) {
+    background-color: transparent;
   }
 }
 

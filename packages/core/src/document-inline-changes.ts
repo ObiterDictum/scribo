@@ -312,13 +312,14 @@ export function inlineSlice(
     editableText,
     toEditable,
     toDisplay,
-    edit(next: string) {
-      const diff = textDiff(text, next)
-      return (
-        editableText.slice(0, toEditable(diff.from)) +
-        diff.insert +
-        editableText.slice(toEditable(diff.to))
-      )
+    /** What typing makes of the editable text, and where it leaves off. */
+    edit(next: string, caret?: number) {
+      const diff = textDiff(text, next, caret)
+      const before = editableText.slice(0, toEditable(diff.from)) + diff.insert
+      return {
+        text: before + editableText.slice(toEditable(diff.to)),
+        caret: before.length,
+      }
     },
   }
 }

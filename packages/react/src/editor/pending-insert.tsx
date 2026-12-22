@@ -91,7 +91,7 @@ export function PendingInsert({
           clearColumn()
           const next = event.target.value
           if (onWordEdit) {
-            const diff = textDiff(text, next)
+            const diff = textDiff(text, next, event.target.selectionStart)
             onWordEdit({
               type: 'replace',
               paragraphId: insert.clientId,

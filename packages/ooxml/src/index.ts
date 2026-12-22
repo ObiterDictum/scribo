@@ -31,6 +31,7 @@ export {
   packageLimitViolationMessage,
 } from './package-loader'
 export { getActiveInflateCount, mapWithConcurrency } from './inflate-pool'
+export { serialiseDocxWithCommentEdit } from './comment-edits'
 export { validateCommentAnchor } from './comment-anchors'
 export {
   isPackageImagePartName,

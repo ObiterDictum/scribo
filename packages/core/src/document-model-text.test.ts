@@ -134,6 +134,15 @@ describe('paragraph text edits', () => {
     })
   })
 
+  it('puts a letter typed beside the same letter where the caret was', () => {
+    expect(textDiff('North', 'NNorth', 1)).toEqual({
+      from: 0,
+      to: 0,
+      insert: 'N',
+    })
+    expect(textDiff('a b c', 'a c', 2)).toEqual({ from: 2, to: 4, insert: '' })
+  })
+
   it('treats the end of the last slice as inside that slice', () => {
     expect(sliceContainsOffset(5, 0, 5, 5)).toBe(true)
     expect(sliceContainsOffset(5, 0, 5, 11)).toBe(false)

@@ -101,11 +101,7 @@ export async function stageInsertion(
     draft: typed,
     place: at,
   }
-  const pending = draftOperations(draft)
-  const before =
-    pending.length > 0 || !hasLastingIds(draft.model)
-      ? await stage(draft.model, pending)
-      : draft.model
+  const before = await stageTyped(draft, stage)
   const start = {
     ...place,
     paragraphId: paragraphAfterStage(draft, before, place),
@@ -115,9 +111,7 @@ export async function stageInsertion(
     const operations = step(model, start)
     if (operations.length > 0) model = await stage(model, operations)
   }
-  const updates = citationUpdates(model)
-  if (updates.length > 0) model = await stage(model, updates)
-  ;({ model } = await refreshCitationTables(model, stage))
+  model = await stageCitations(model, stage)
   const caret = insertion.caret?.(model, start, before) ?? {
     paragraphId: keptParagraph(before, model, start.paragraphId),
     offset: start.offset,
@@ -148,7 +142,32 @@ export function draftOperations({ model, state, format }: InsertionDraft) {
   )
 }
 
-/** A paragraph's id once what was typed has been staged. */
+/**
+ * Makes what has been typed part of the document, so that something else can
+ * follow it. `tracked` says who typed it, when that is to be recorded.
+ */
+export async function stageTyped(
+  draft: InsertionDraft,
+  stage: StageEdits,
+  tracked?: { author: string; date: string },
+) {
+  const { model } = draft
+  const typed = draftOperations(draft)
+  if (typed.length > 0)
+    return stage(model, tracked ? { tracked, operations: typed } : typed)
+  return hasLastingIds(model) ? model : stage(model, [])
+}
+
+/** Puts right the citations that an edit has left out of step. */
+export async function stageCitations(
+  model: DocumentModelWire,
+  stage: StageEdits,
+) {
+  const updates = citationUpdates(model)
+  const cited = updates.length > 0 ? await stage(model, updates) : model
+  return (await refreshCitationTables(cited, stage)).model
+}
+
 /** The id a paragraph has once what was typed is part of the document. */
 export function paragraphAfterStage(
   { model, state }: InsertionDraft,
