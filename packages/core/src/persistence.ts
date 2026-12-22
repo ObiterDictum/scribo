@@ -77,18 +77,26 @@ export interface InMemoryDocumentPersistenceOptions {
   readonly now?: () => string
   readonly hashBytes?: (bytes: Uint8Array) => Promise<string> | string
   readonly nextVersionId?: (documentId: string, versionNumber: number) => string
+  /** Versions saved earlier, oldest first, so that a host can bring them back. */
+  readonly history?: readonly {
+    readonly documentId: string
+    readonly versions: readonly DocumentVersionSnapshot[]
+  }[]
+  /**
+   * Called with each new version before it joins the history, so that a host
+   * can write it somewhere lasting. If this throws, the version is not saved.
+   */
+  readonly onVersion?: (
+    documentId: string,
+    version: DocumentVersionSnapshot,
+  ) => void
 }
 
 const DEFAULT_AUTHOR_ID = 'local-user'
 const DEFAULT_AUTHOR_NAME = 'Local user'
 
-interface StoredVersion {
-  readonly meta: DocumentVersionMeta
-  readonly bytes: Uint8Array
-}
-
 interface DocumentHistory {
-  readonly versions: Map<string, StoredVersion>
+  readonly versions: Map<string, DocumentVersionSnapshot>
   headVersionId: string
   nextVersionNumber: number
 }
@@ -104,6 +112,15 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 
 function cloneMeta(meta: DocumentVersionMeta): DocumentVersionMeta {
   return structuredClone(meta)
+}
+
+function copySnapshot(
+  version: DocumentVersionSnapshot,
+): DocumentVersionSnapshot {
+  return {
+    meta: cloneMeta(version.meta),
+    bytes: new Uint8Array(version.bytes),
+  }
 }
 
 /**
@@ -123,6 +140,33 @@ export function createInMemoryDocumentPersistenceAdapter(
     options.nextVersionId ??
     ((_documentId: string, versionNumber: number) => `ver_${versionNumber}`)
   const documents = new Map<string, DocumentHistory>()
+  for (const { documentId, versions } of options.history ?? []) {
+    const head = versions.at(-1)
+    if (!head) continue
+    documents.set(documentId, {
+      versions: new Map(
+        versions.map((version) => [
+          version.meta.versionId,
+          copySnapshot(version),
+        ]),
+      ),
+      headVersionId: head.meta.versionId,
+      nextVersionNumber: versions.length + 1,
+    })
+  }
+
+  function commit(
+    documentId: string,
+    document: DocumentHistory,
+    version: DocumentVersionSnapshot,
+  ): DocumentVersionMeta {
+    options.onVersion?.(documentId, copySnapshot(version))
+    document.versions.set(version.meta.versionId, version)
+    document.headVersionId = version.meta.versionId
+    document.nextVersionNumber += 1
+    documents.set(documentId, document)
+    return cloneMeta(version.meta)
+  }
 
   function requireDocument(documentId: string): DocumentHistory {
     const document = documents.get(documentId)
@@ -139,7 +183,7 @@ export function createInMemoryDocumentPersistenceAdapter(
     document: DocumentHistory,
     documentId: string,
     versionId: string,
-  ): StoredVersion {
+  ): DocumentVersionSnapshot {
     const version = document.versions.get(versionId)
     if (!version) {
       throw new DocumentPersistenceError(
@@ -163,7 +207,7 @@ export function createInMemoryDocumentPersistenceAdapter(
       readonly authorId?: string
       readonly authorName?: string
     },
-  ): StoredVersion {
+  ): DocumentVersionSnapshot {
     const versionNumber = document.nextVersionNumber
     const meta: DocumentVersionMeta = {
       versionId: nextVersionId(documentId, versionNumber),
@@ -191,10 +235,7 @@ export function createInMemoryDocumentPersistenceAdapter(
       const document = requireDocument(documentId)
       const resolvedVersionId = versionId ?? document.headVersionId
       const version = requireVersion(document, documentId, resolvedVersionId)
-      return {
-        meta: cloneMeta(version.meta),
-        bytes: new Uint8Array(version.bytes),
-      }
+      return copySnapshot(version)
     },
 
     async saveVersion(input) {
@@ -226,11 +267,7 @@ export function createInMemoryDocumentPersistenceAdapter(
           authorId: input.authorId,
           authorName: input.authorName,
         })
-        document.versions.set(version.meta.versionId, version)
-        document.headVersionId = version.meta.versionId
-        document.nextVersionNumber += 1
-        documents.set(input.documentId, document)
-        return cloneMeta(version.meta)
+        return commit(input.documentId, document, version)
       }
 
       if (input.baseVersionId !== existing.headVersionId) {
@@ -249,10 +286,7 @@ export function createInMemoryDocumentPersistenceAdapter(
         authorId: input.authorId,
         authorName: input.authorName,
       })
-      existing.versions.set(version.meta.versionId, version)
-      existing.headVersionId = version.meta.versionId
-      existing.nextVersionNumber += 1
-      return cloneMeta(version.meta)
+      return commit(input.documentId, existing, version)
     },
 
     async listVersions(documentId) {
@@ -287,10 +321,7 @@ export function createInMemoryDocumentPersistenceAdapter(
         authorId: input.authorId,
         authorName: input.authorName,
       })
-      document.versions.set(version.meta.versionId, version)
-      document.headVersionId = version.meta.versionId
-      document.nextVersionNumber += 1
-      return cloneMeta(version.meta)
+      return commit(input.documentId, document, version)
     },
   }
 }

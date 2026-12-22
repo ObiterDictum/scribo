@@ -344,6 +344,8 @@ export interface ScriboEditorProps {
   canUndo?: boolean
   onRedo?: () => void
   canRedo?: boolean
+  onOpen?: () => void
+  onSaveAs?: () => void
   onDownload?: () => void
   versionLabel?: string
   canInsertAuthority?: boolean
@@ -375,6 +377,8 @@ export function ScriboEditor({
   onTrackChangesChange,
   onSave,
   canSave = true,
+  onOpen,
+  onSaveAs,
   saving = false,
   onUndo,
   canUndo = false,
@@ -1517,7 +1521,13 @@ export function ScriboEditor({
     if (key === 's') {
       event.preventDefault()
       if (event.altKey) onDownload?.()
+      else if (event.shiftKey && onSaveAs) onSaveAs()
       else if (onSave && canSave && !saving) onSave()
+      return
+    }
+    if (key === 'o' && onOpen) {
+      event.preventDefault()
+      onOpen()
       return
     }
     if (key === 'p') {
@@ -1603,6 +1613,8 @@ export function ScriboEditor({
     onZoom: setZoom,
     onZoomMode: applyZoomMode,
     onExportText: exportText,
+    onOpen,
+    onSaveAs,
     onDownload,
     onPrint: print,
     onUndo: undo,

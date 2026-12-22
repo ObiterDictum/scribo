@@ -14,7 +14,6 @@ import {
 import {
   TrackerRefusalError,
   createHistoryTracker,
-  createInMemoryMilestoneStore,
   isTrackerRefusalError,
   type HistoryReceipt,
   type VersionMeta as DocumentVersionMeta,
@@ -33,6 +32,7 @@ import {
 
 import { buildConformanceCorpusFixture } from '../../ooxml/conformance/corpus-builder'
 import { conformanceCorpusManifest } from '../../ooxml/conformance/corpus-manifest'
+import { createLibrary, type DocumentInfo } from './library'
 import { summariseDocument, type DocumentSummary } from './model-summary'
 import { PLAYGROUND_HTML } from './ui'
 
@@ -104,11 +104,6 @@ async function clientScript() {
   }
 }
 
-type StoredDocumentInfo = {
-  readonly title: string
-  readonly downloadName: string
-}
-
 type ReadBytesResult =
   | { readonly ok: true; readonly bytes: Uint8Array }
   | { readonly ok: false; readonly tooLarge: boolean }
@@ -145,19 +140,17 @@ export type PlaygroundApp = {
   fetch(request: Request): Promise<Response>
 }
 
-export function createPlaygroundApp(): PlaygroundApp {
-  const adapter = createInMemoryDocumentPersistenceAdapter()
-  const tracker = createHistoryTracker(adapter, {
-    milestones: createInMemoryMilestoneStore(),
+/** Documents are kept in `folder`, or only until the app stops without one. */
+export function createPlaygroundApp(folder?: string): PlaygroundApp {
+  const library = createLibrary(folder)
+  const { documents } = library
+  const adapter = createInMemoryDocumentPersistenceAdapter({
+    history: library.history,
+    onVersion: library.saveVersion,
   })
-  const documents = new Map<string, StoredDocumentInfo>()
-  let nextDocumentNumber = 1
-
-  function nextDocumentId() {
-    const id = `doc_${String(nextDocumentNumber).padStart(4, '0')}`
-    nextDocumentNumber += 1
-    return id
-  }
+  const tracker = createHistoryTracker(adapter, {
+    milestones: library.milestones,
+  })
 
   function jsonResponse(
     body: unknown,
@@ -466,7 +459,7 @@ export function createPlaygroundApp(): PlaygroundApp {
 
   function buildDocumentPayload(
     documentId: string,
-    info: StoredDocumentInfo,
+    info: DocumentInfo,
     version: DocumentVersionMeta,
     versions: readonly DocumentVersionMeta[],
     summary: DocumentSummary,
@@ -521,11 +514,12 @@ export function createPlaygroundApp(): PlaygroundApp {
   }) {
     const { title, bytes, reason, author } = input
     const document = input.document ?? (await parseDocx(bytes))
-    const info: StoredDocumentInfo = {
+    const info: DocumentInfo = {
       title,
       downloadName: input.downloadName ?? safeDownloadFilename(title),
     }
-    const documentId = nextDocumentId()
+    // Never reused: the browser remembers which file belongs to which document.
+    const documentId = `doc_${crypto.randomUUID()}`
     const meta = await adapter.saveVersion({
       documentId,
       baseVersionId: null,
@@ -533,7 +527,7 @@ export function createPlaygroundApp(): PlaygroundApp {
       reason,
       ...authorFields(author),
     })
-    documents.set(documentId, info)
+    library.describe(documentId, info)
     return jsonResponse(
       buildDocumentPayload(
         documentId,
@@ -792,6 +786,60 @@ export function createPlaygroundApp(): PlaygroundApp {
     )
   }
 
+  /**
+   * Opens a file that belongs to a document already here. If the file was
+   * changed somewhere else, what it holds now becomes the latest version.
+   */
+  async function handleReopenFile(documentId: string, request: Request) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const upload = await readUpload(request)
+    if (!upload.ok) return upload.response
+    const head = await adapter.loadVersion(documentId)
+    if (Buffer.compare(head.bytes, upload.bytes) !== 0) {
+      await tracker.saveVersion({
+        documentId,
+        baseVersionId: head.meta.versionId,
+        bytes: upload.bytes,
+        reason: 'Changed outside Scribo',
+        ...authorFields(upload.author),
+      })
+    }
+    return handleGetDocument(documentId)
+  }
+
+  async function handleRename(documentId: string, request: Request) {
+    if (!requireDocumentInfo(documentId)) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const body = await readJsonObject(request)
+    if (!body.ok) return body.response
+    const { filename } = body.value
+    if (typeof filename !== 'string' || filename.trim() === '') {
+      return errorResponse(
+        400,
+        'filename must be a non-empty string.',
+        'invalid_request',
+      )
+    }
+    const title = deriveTitle(filename)
+    library.describe(documentId, {
+      title,
+      downloadName: safeDownloadFilename(title),
+    })
+    return jsonResponse({ title })
+  }
+
+  function handleRemove(documentId: string) {
+    if (!requireDocumentInfo(documentId)) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    library.remove(documentId)
+    return jsonResponse({ removed: true })
+  }
+
   async function handleListDocuments() {
     const list = []
     for (const [documentId, info] of documents) {
@@ -1005,10 +1053,10 @@ export function createPlaygroundApp(): PlaygroundApp {
     const editedDocument = await parseDocx(editedBytes)
     const title =
       info.title === UNTITLED ? firstLine(editedDocument.model) : undefined
-    const named: StoredDocumentInfo = title
+    const named: DocumentInfo = title
       ? { title, downloadName: safeDownloadFilename(title) }
       : info
-    documents.set(documentId, named)
+    if (named !== info) library.describe(documentId, named)
     const summary = summariseDocument(editedDocument)
     return jsonResponse(
       buildDocumentPayload(
@@ -1377,6 +1425,15 @@ export function createPlaygroundApp(): PlaygroundApp {
         segments[2] === 'upload'
       ) {
         return handleUpload(request)
+      }
+      if (segments.length === 3 && method === 'DELETE') {
+        return handleRemove(segments[2]!)
+      }
+      if (segments.length === 4 && method === 'POST') {
+        if (segments[3] === 'file') {
+          return handleReopenFile(segments[2]!, request)
+        }
+        if (segments[3] === 'name') return handleRename(segments[2]!, request)
       }
       if (segments.length === 3 && method === 'GET') {
         return handleGetDocument(segments[2]!)

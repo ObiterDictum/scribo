@@ -5,6 +5,7 @@ import type { DocumentVersionLineage } from '@scribo/contracts'
 import {
   DocumentPersistenceError,
   createInMemoryDocumentPersistenceAdapter,
+  type DocumentVersionSnapshot,
   type DocumentPersistenceErrorCode,
 } from './persistence'
 
@@ -418,5 +419,48 @@ describe('in-memory document persistence adapter', () => {
     expect(second.contentHash).toBe('custom-2')
     expect(second.authorId).toBe('usr_override')
     expect(second.authorName).toBe('Override Author')
+  })
+})
+
+describe('keeping an in-memory history somewhere lasting', () => {
+  it('carries on from versions saved earlier', async () => {
+    const kept: DocumentVersionSnapshot[] = []
+    const first = createInMemoryDocumentPersistenceAdapter({
+      onVersion: (_documentId, version) => kept.push(version),
+    })
+    const saved = await first.saveVersion({
+      documentId: 'doc',
+      baseVersionId: null,
+      bytes: new Uint8Array([1]),
+      reason: null,
+    })
+    const second = createInMemoryDocumentPersistenceAdapter({
+      history: [{ documentId: 'doc', versions: kept }],
+    })
+    const next = await second.saveVersion({
+      documentId: 'doc',
+      baseVersionId: saved.versionId,
+      bytes: new Uint8Array([2]),
+      reason: null,
+    })
+    expect(next.versionId).toBe('ver_2')
+    expect(await second.listVersions('doc')).toEqual([saved, next])
+  })
+
+  it('does not save a version that could not be kept', async () => {
+    const adapter = createInMemoryDocumentPersistenceAdapter({
+      onVersion: () => {
+        throw new Error('The disk is full.')
+      },
+    })
+    await expect(
+      adapter.saveVersion({
+        documentId: 'doc',
+        baseVersionId: null,
+        bytes: new Uint8Array([1]),
+        reason: null,
+      }),
+    ).rejects.toThrow('The disk is full.')
+    await expect(adapter.listVersions('doc')).rejects.toThrow()
   })
 })
