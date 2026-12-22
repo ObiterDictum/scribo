@@ -15,6 +15,7 @@ import {
   applyRunEmphasisRanges,
   applyTrackedRunEmphasisRanges,
 } from './model-run-emphasis'
+import { openTypedRuns } from './typed-runs'
 import {
   createTrackedEditWriter,
   type TrackedEditContext,
@@ -30,6 +31,8 @@ export function applyDocumentEdits(
 ) {
   const parsed = documentEditOperationsSchema.safeParse(operations)
   if (!parsed.success) throw new OoxmlError('invalid-document-edit')
+  // Reading the document again would lose track of where its runs came from.
+  const edits = lineage ? parsed.data : openTypedRuns(document, parsed.data)
 
   const mainStory = document.model.stories.find(
     (story) => story.kind === 'document',
@@ -49,7 +52,7 @@ export function applyDocumentEdits(
       paragraph.runs.map((run) => [run.wire.id, paragraph] as const),
     ),
   )
-  const planned = parsed.data.map((operation) =>
+  const planned = edits.map((operation) =>
     planOperation(document, runParagraphs, operation, styleIds, numberingIds),
   )
   const deletedIds = validatePlannedOperations(

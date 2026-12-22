@@ -4,7 +4,7 @@ import {
 } from '@scribo/contracts'
 import type { DocumentStoryWire } from '@scribo/contracts'
 
-import { locateOffset } from './text-offsets'
+import { keepSplitTextSpace, locateOffset } from './text-offsets'
 import { ensureParagraphBookmark } from './document-bookmarks'
 import type { LineageRecorder } from './document-lineage'
 import { OoxmlError, type OoxmlDocument, type ParagraphAnchor } from './model'
@@ -190,6 +190,7 @@ export function insertTableOfAuthorities(
       const point = locateOffset(source, paragraph, offset, true)
       assertNoPendingAt(overlay, point.sourceOffset)
       refuseInsideStoredHyperlink(overlay, point.sourceOffset)
+      keepSplitTextSpace(overlay, point)
       setOverlayReplacement(
         overlay,
         key,

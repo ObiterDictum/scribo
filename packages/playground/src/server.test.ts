@@ -335,6 +335,45 @@ describe('Scribo playground HTTP app', () => {
     }
   })
 
+  it('saves insertions in stages, then what was typed after them', async () => {
+    const app = createPlaygroundApp()
+    const created = await postJson<DocumentPayload>(
+      app,
+      '/api/documents/from-profile',
+      { profileId: 'mixed-styles-direct-formatting' },
+    )
+    const paragraph = created.body.model.stories
+      .find((story) => story.kind === 'document')
+      ?.paragraphs.find((item) => item.runs.some((run) => run.text.length > 3))
+    const run = paragraph?.runs.find((item) => item.text.length > 3)
+    if (!paragraph || !run) throw new Error('Sample has no text.')
+    const save = (body: Record<string, unknown>) =>
+      postJson<DocumentPayload>(
+        app,
+        `/api/documents/${created.body.documentId}/edits`,
+        { baseVersionId: created.body.version.versionId, ...body },
+      )
+    const footer = { type: 'insert_footer' }
+    for (const body of [
+      { stages: 'none', operations: [] },
+      { stages: [], operations: [] },
+      { stages: [[{ type: 'nonsense' }]], operations: [] },
+    ]) {
+      expect((await save(body)).response.status).toBe(400)
+    }
+
+    const typed = { type: 'replace_run_text', runId: run.id, text: 'Typed' }
+    const saved = await save({
+      stages: [[], [typed], [footer]],
+      operations: [],
+    })
+    expect(saved.response.status).toBe(200)
+    expect(
+      saved.body.model.stories.some((story) => story.kind === 'footer'),
+    ).toBe(true)
+    expect(JSON.stringify(saved.body.model)).toContain('Typed')
+  })
+
   it('records edits as tracked changes by their author when asked to', async () => {
     const app = createPlaygroundApp()
     const created = await postJson<DocumentPayload>(

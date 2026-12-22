@@ -8,6 +8,7 @@ import {
   type DocumentStoryWire,
   type DocumentTextRunWire,
 } from '@scribo/contracts'
+import { isObjectRun, typingPropertiesAfter } from '@scribo/ooxml'
 
 export function documentStory(
   model: DocumentModelWire,
@@ -52,6 +53,28 @@ export function paragraphPlainText(
   return paragraph.runs.map((run) => drafts?.[run.id] ?? run.text).join('')
 }
 
+const TYPED_SUFFIX = '~typed'
+
+/** Words typed straight after a note number or the like, drafted on its run. */
+export function typedRunAfter(
+  runs: readonly DocumentTextRunWire[],
+  index: number,
+  text: string,
+): DocumentTextRunWire {
+  return {
+    id: `${runs[index]?.id ?? ''}${TYPED_SUFFIX}`,
+    text,
+    preservedXmlFragments: typingPropertiesAfter(runs, index),
+  }
+}
+
+/** The run some typed words are drafted on, when they are not their own. */
+export function typedAfterRunId(runId: string): string | undefined {
+  return runId.endsWith(TYPED_SUFFIX)
+    ? runId.slice(0, -TYPED_SUFFIX.length)
+    : undefined
+}
+
 export function effectiveParagraph(
   paragraph: DocumentParagraphWire,
   drafts: Record<string, string> | undefined,
@@ -61,11 +84,15 @@ export function effectiveParagraph(
   const runs =
     extraRuns.length === 0 ? paragraph.runs : [...paragraph.runs, ...extraRuns]
   let changed = extraRuns.length > 0
-  const next = runs.map((run) => {
+  const next = runs.flatMap((run, index) => {
     const text = drafts?.[run.id] ?? run.text
-    if (text === run.text) return run
+    if (text === run.text) return [run]
+    // Layout and painting each apply the drafts, so this one is already here.
+    if (runs[index + 1]?.id === run.id + TYPED_SUFFIX) return [run]
     changed = true
-    return { ...run, text }
+    return isObjectRun(run)
+      ? [run, typedRunAfter(runs, index, text)]
+      : [{ ...run, text }]
   })
   if (!changed) return paragraph
   return { ...paragraph, runs: next }

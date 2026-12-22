@@ -328,7 +328,7 @@ function RibbonGroup({ group }: { group: EditorMenuGroup }) {
         {group.select ? (
           <EditorSelect
             label={group.select.label ?? group.label}
-            className="w-30"
+            className={group.select.wide ? 'w-44' : 'w-30'}
             value={selected.find((command) => command.checked)?.id ?? ''}
             options={selected.map((command) => ({
               value: command.id,

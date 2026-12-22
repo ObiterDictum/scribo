@@ -1,3 +1,5 @@
+import { DOCUMENT_CITATION_STYLES } from '@scribo/core'
+
 import {
   AlignBottom,
   AlignTop,
@@ -7,6 +9,7 @@ import {
   Hash,
   Image,
   Link,
+  LinkBreak,
   ListDashes,
   NotePencil,
   RectangleDashed,
@@ -14,6 +17,7 @@ import {
   SplitVertical,
   Table,
   Tag,
+  Trash,
 } from '../ui/icons'
 
 import type {
@@ -21,6 +25,7 @@ import type {
   EditorChromeActions,
   EditorChromeProps,
   EditorMenu,
+  EditorMenuGroup,
 } from './editor-command-types'
 
 const CITATION_STYLES: ReadonlyArray<{ value: CitationStyle; label: string }> =
@@ -28,6 +33,46 @@ const CITATION_STYLES: ReadonlyArray<{ value: CitationStyle; label: string }> =
     { value: 'oscola', label: 'OSCOLA' },
     { value: 'house', label: 'House style' },
   ]
+
+function citationGroups(
+  citations: EditorChromeProps['citations'],
+): EditorMenuGroup[] {
+  if (!citations) return []
+  const disabled = Boolean(citations.unavailable)
+  const disabledReason = citations.unavailable
+  return [
+    {
+      label: 'Citations',
+      select: { label: 'Citation style', wide: true },
+      commands: [
+        {
+          id: 'add-citation',
+          label: 'Add citation',
+          opensSurface: true,
+          disabled,
+          disabledReason,
+          run: citations.onAdd,
+        },
+        {
+          id: 'edit-citation',
+          label: 'Edit citation',
+          opensSurface: true,
+          hidden: !citations.onEdit,
+          run: citations.onEdit,
+        },
+        ...DOCUMENT_CITATION_STYLES.map(({ value, label }) => ({
+          id: `citation-style-${value}`,
+          label,
+          stayOpen: true,
+          checked: citations.style === value,
+          disabled,
+          disabledReason,
+          run: () => citations.onStyle(value),
+        })),
+      ],
+    },
+  ]
+}
 
 export function buildInsertMenu(
   props: EditorChromeProps,
@@ -124,6 +169,13 @@ export function buildInsertMenu(
             run: actions.openLink,
           },
           {
+            id: 'remove-link',
+            label: 'Remove link',
+            icon: <LinkBreak size={16} aria-hidden />,
+            hidden: !structure?.onRemoveLink,
+            run: structure?.onRemoveLink,
+          },
+          {
             id: 'cross-reference',
             label: 'Cross-reference',
             icon: <Bookmarks size={16} aria-hidden />,
@@ -144,6 +196,7 @@ export function buildInsertMenu(
           },
         ],
       },
+      ...citationGroups(props.citations),
       {
         label: 'Notes',
         commands: [
@@ -162,6 +215,13 @@ export function buildInsertMenu(
               if (story === 'footnotes') actions.closeStory()
               else structure?.onInsertFootnote()
             },
+          },
+          {
+            id: 'delete-footnote',
+            label: 'Delete footnote',
+            icon: <Trash size={16} aria-hidden />,
+            hidden: !structure?.onDeleteFootnote,
+            run: structure?.onDeleteFootnote,
           },
           {
             id: 'page-number',

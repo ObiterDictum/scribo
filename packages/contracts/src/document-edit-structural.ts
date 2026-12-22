@@ -222,6 +222,11 @@ export type DocumentEditInsertPageNumberOperation = z.infer<
   typeof insertPageNumberOperationSchema
 >
 
+/** An empty footer on every page, for a document that has none. */
+export const insertFooterOperationSchema = z
+  .object({ type: z.literal('insert_footer') })
+  .strict()
+
 export const insertFootnoteOperationSchema = z
   .object({
     type: z.literal('insert_footnote'),

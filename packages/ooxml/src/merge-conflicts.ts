@@ -57,7 +57,14 @@ export function operationConflicts(
       changes.paragraphRunChanges.has(operation.paragraphId)
     )
   }
-  if (operation.type === 'delete_paragraph') return true
+  if (
+    operation.type === 'delete_paragraph' ||
+    operation.type === 'insert_footer' ||
+    operation.type === 'split_paragraph' ||
+    // Its number was worked out from the whole document as it was.
+    operation.type === 'update_citation'
+  )
+    return true
   if (operation.type === 'set_paragraph_style') {
     return (
       !changes.paragraphIds.has(operation.paragraphId) ||
@@ -80,7 +87,8 @@ export function operationConflicts(
   if (
     operation.type === 'insert_break' ||
     operation.type === 'insert_page_number' ||
-    operation.type === 'insert_footnote'
+    operation.type === 'insert_footnote' ||
+    operation.type === 'insert_citation'
   ) {
     return (
       !changes.paragraphIds.has(operation.paragraphId) ||

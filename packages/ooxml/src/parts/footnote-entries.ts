@@ -29,6 +29,8 @@ const leaves = new Set([
   'bookmarkStart',
   'bookmarkEnd',
   'proofErr',
+  'fldChar',
+  'instrText',
   'commentRangeStart',
   'commentRangeEnd',
   'commentReference',

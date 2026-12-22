@@ -5,8 +5,10 @@ import type {
 } from '@scribo/contracts'
 
 import {
+  keepSplitTextSpace,
   locateOffset,
   preserveTextOpeningTag,
+  splitTextSpace,
   type InsertionPoint,
 } from './text-offsets'
 import { recordSplitRun, type LineageRecorder } from './document-lineage'
@@ -46,6 +48,7 @@ export function spliceInlineXml(
   const point = locateOffset(overlay.source, paragraph, offset, true)
   assertNoPendingAt(overlay, point.sourceOffset)
   refuseInsideStoredHyperlink(overlay, point.sourceOffset)
+  keepSplitTextSpace(overlay, point)
   setOverlayReplacement(
     overlay,
     key,
@@ -79,7 +82,9 @@ export function spliceIntoPendingRun(
     offset - runStart,
     true,
   )
+  const space = splitTextSpace(view.source, point)
   const serialised = applyFragmentReplacements(view.source, [
+    ...(space ? [space] : []),
     spliceReplacement(view.source, point, xml),
   ])
   if (serialised === undefined) throw new OoxmlError('invalid-document-edit')
@@ -122,7 +127,7 @@ export function assertNoPendingAt(overlay: XmlOverlay, sourceOffset: number) {
   }
 }
 
-function refuseInsideStoredHyperlink(
+export function refuseInsideStoredHyperlink(
   overlay: XmlOverlay,
   sourceOffset: number,
 ) {
@@ -170,7 +175,11 @@ function spliceIntoBlankParagraph(
   })
 }
 
-function spliceReplacement(source: string, point: InsertionPoint, xml: string) {
+export function spliceReplacement(
+  source: string,
+  point: InsertionPoint,
+  xml: string,
+) {
   const split = point.split
   if (!split) {
     return {

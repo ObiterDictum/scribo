@@ -4,6 +4,7 @@ import {
   type TextRunAnchor,
   type XmlElementRange,
 } from './model'
+import type { OverlayReplacement, XmlOverlay } from './parts/overlay'
 import { decodeXmlReferences } from './xml-lexemes'
 
 type RunSplitPoint = {
@@ -180,4 +181,40 @@ export function preserveTextOpeningTag(opening: string) {
     return opening.replace(xmlSpace, ' xml:space="preserve"')
   }
   return opening.replace(/>$/u, ' xml:space="preserve">')
+}
+
+const TEXT_SPACE_KEY = 'text-space:'
+
+export function isTextSpaceKey(key: string) {
+  return key.startsWith(TEXT_SPACE_KEY)
+}
+
+/**
+ * Splitting text can leave a space at the end of its first half, which Word
+ * drops unless the element says to keep it. The change to the opening tag.
+ */
+export function splitTextSpace(
+  source: string,
+  point: InsertionPoint,
+): OverlayReplacement | undefined {
+  const text = point.split?.kind === 'run' ? point.split.textElement : undefined
+  if (
+    !text ||
+    point.split?.kind !== 'run' ||
+    point.split.position !== 'content'
+  )
+    return undefined
+  const head = source.slice(text.startTagEnd, point.sourceOffset)
+  if (!/^\s|\s$/u.test(head)) return undefined
+  const opening = source.slice(text.start, text.startTagEnd)
+  const value = preserveTextOpeningTag(opening)
+  return value === opening
+    ? undefined
+    : { start: text.start, end: text.startTagEnd, value }
+}
+
+export function keepSplitTextSpace(overlay: XmlOverlay, point: InsertionPoint) {
+  const kept = splitTextSpace(overlay.source, point)
+  if (kept)
+    overlay.replacements.set(`${TEXT_SPACE_KEY}${String(kept.start)}`, kept)
 }

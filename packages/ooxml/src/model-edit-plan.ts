@@ -20,13 +20,30 @@ export function planOperation(
   validateParagraphFormat(operation)
   validateNumbering(operation, numberingIds)
   validateCellEdits(operation, styleIds, numberingIds)
-  if (operation.type === 'set_section_properties') return operation
+  if (
+    operation.type === 'set_section_properties' ||
+    operation.type === 'insert_footer' ||
+    operation.type === 'update_citation'
+  )
+    return operation
+  if (operation.type === 'insert_citation') {
+    const paragraph = requireEditableParagraph(document, operation.paragraphId)
+    const kind = storyOfParagraph(document, paragraph)?.kind
+    // A note can hold a citation, but not a note of its own.
+    if (
+      kind !== 'document' &&
+      !(kind === 'footnotes' && operation.placement === 'text')
+    )
+      throw new OoxmlError('model-node-not-editable')
+    return { ...operation, paragraph }
+  }
   if (
     operation.type === 'insert_break' ||
     operation.type === 'insert_section_break' ||
     operation.type === 'insert_table' ||
     operation.type === 'insert_image' ||
     operation.type === 'set_hyperlink' ||
+    operation.type === 'split_paragraph' ||
     operation.type === 'insert_footnote' ||
     operation.type === 'insert_table_of_contents' ||
     operation.type === 'insert_table_of_authorities' ||
@@ -262,7 +279,8 @@ function requireEditableRun(
   const story = paragraph ? storyOfParagraph(document, paragraph) : undefined
   if (
     !(story && EDITABLE_STORY_KINDS.has(story.kind)) ||
-    (requireText && run.textRanges.length === 0)
+    (requireText &&
+      run.textRanges.length + run.textBreaks.length + run.textTabs.length === 0)
   ) {
     throw new OoxmlError('model-node-not-editable')
   }

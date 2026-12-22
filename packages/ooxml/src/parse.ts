@@ -23,6 +23,7 @@ import {
 } from './parts/rels'
 import { parseStory, type IdentityContext } from './parts/stories'
 import { parseStyles } from './parts/styles'
+import { serialisePart } from './serialise'
 import { markUndecidableChanges } from './tracked-change-decisions'
 import { HYPERLINK_RELATIONSHIP_TYPE } from './structure-xml'
 
@@ -49,6 +50,22 @@ export async function parseDocx(
   } catch {
     throw new OoxmlError('invalid-xml-part')
   }
+}
+
+/** Reads a document again after edits that change its structure. */
+export function reparseDocument(document: OoxmlDocument) {
+  const payloads = new Map(
+    [...document.sourceParts].map(([name, part]) => [
+      name,
+      serialisePart(part),
+    ]),
+  )
+  const contentTypes = payloads.get(CONTENT_TYPES_PART)
+  if (!contentTypes) throw new OoxmlError('invalid-package')
+  Object.assign(
+    document,
+    parseParts(payloads, decoder.decode(contentTypes), {}),
+  )
 }
 
 function parseParts(

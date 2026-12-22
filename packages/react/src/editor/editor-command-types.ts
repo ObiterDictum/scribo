@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 import type { ZoomMode } from './zoom'
 import type {
+  DocumentCitationsToolbar,
   DocumentClipboardToolbar,
   DocumentFindToolbar,
   DocumentFormatToolbar,
@@ -43,7 +44,7 @@ export const ALL_COMMANDS_SHORTCUT = ['primary', 'K'] as const
 export type EditorMenuGroup = {
   label: string
   commands: EditorCommand[]
-  select?: { label?: string; placeholder?: string }
+  select?: { label?: string; placeholder?: string; wide?: boolean }
 }
 
 export type EditorMenu = {
@@ -62,6 +63,7 @@ export type InsertRibbonProps = {
   citationStyle?: CitationStyle
   onCitationStyle?: (style: CitationStyle) => void
   canInsertAuthority?: boolean
+  citations?: DocumentCitationsToolbar
 }
 
 export type EditorChromeProps = InsertRibbonProps & {

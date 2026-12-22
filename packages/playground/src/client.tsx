@@ -14,6 +14,7 @@ import type {
 import {
   ScriboEditor,
   clampSidePanelWidth,
+  useWorkingCopy,
   SIDE_PANEL_DEFAULT_WIDTH,
   type ZoomMode,
 } from '@scribo/react'
@@ -610,6 +611,23 @@ function App() {
 
   const activeDocRef = useRef<DocumentPayload | null>(null)
   const pendingOpsRef = useRef<readonly DocumentEditOperation[]>([])
+  // The document as it is with insertions that are not saved yet.
+  const copy = useWorkingCopy(activeDoc?.model, async () => {
+    const doc = activeDocRef.current
+    if (!doc) throw new Error('No document is open.')
+    const response = await fetch(
+      documentPath(
+        doc.documentId,
+        `/versions/${encodeURIComponent(doc.version.versionId)}/download`,
+      ),
+    )
+    if (!response.ok) throw new Error('The document could not be read.')
+    return new Uint8Array(await response.arrayBuffer())
+  })
+  const batchesRef = useRef(copy.batches)
+  batchesRef.current = copy.batches
+  const hasEdits = () =>
+    pendingOpsRef.current.length > 0 || batchesRef.current.length > 0
   const busyRef = useRef(false)
   const initialLoadRef = useRef(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -665,11 +683,9 @@ function App() {
     return {
       kind: 'error',
       title: 'Someone saved a newer version',
-      ...(pendingOpsRef.current.length > 0
-        ? { detail: 'Your edits are not saved yet.' }
-        : {}),
+      ...(hasEdits() ? { detail: 'Your edits are not saved yet.' } : {}),
       actions: [
-        ...(pendingOpsRef.current.length > 0 ? [keepCopyAction] : []),
+        ...(hasEdits() ? [keepCopyAction] : []),
         { label: 'Open the newer version', run: () => void reloadLatest() },
       ],
     }
@@ -784,7 +800,7 @@ function App() {
     void refreshDocumentsList()
   }
 
-  const unsaved = pendingOps.length > 0
+  const unsaved = pendingOps.length > 0 || copy.batches.length > 0
   useEffect(() => {
     if (!unsaved) return undefined
     const warn = (event: BeforeUnloadEvent) => event.preventDefault()
@@ -799,7 +815,7 @@ function App() {
 
   function confirmDiscard() {
     return (
-      pendingOpsRef.current.length === 0 ||
+      !hasEdits() ||
       window.confirm('You have unsaved changes. Continue without saving them?')
     )
   }
@@ -938,14 +954,17 @@ function App() {
     }
   }
 
-  function editPayload(
-    doc: DocumentPayload,
-    operations: readonly DocumentEditOperation[],
-  ) {
+  async function editPayload(doc: DocumentPayload) {
     const trimmedReason = reason.trim()
+    const pending = pendingOpsRef.current
+    const batches = batchesRef.current
+    // Typing can move or remove a footnote that a citation refers back to.
+    const refresh = trackChanges ? [] : await copy.refreshCitations(pending)
     return {
       baseVersionId: doc.version.versionId,
-      operations,
+      ...(refresh.length > 0
+        ? { stages: [...batches, pending], operations: refresh }
+        : { stages: batches, operations: pending }),
       trackChanges,
       ...authorFields(),
       ...(trimmedReason ? { reason: trimmedReason } : {}),
@@ -955,13 +974,12 @@ function App() {
   /** Keeps edits that can't be saved here as a document of their own. */
   async function saveCopy() {
     const doc = activeDocRef.current
-    const operations = pendingOpsRef.current
-    if (!doc || busyRef.current || operations.length === 0) return
+    if (!doc || busyRef.current || !hasEdits()) return
     markBusy(true)
     try {
       const data = await api<DocumentPayload>(
         documentPath(doc.documentId, '/edits'),
-        jsonOptions({ ...editPayload(doc, operations), asCopy: true }),
+        jsonOptions({ ...(await editPayload(doc)), asCopy: true }),
       )
       applyDocumentResponse(data)
       void refreshDocumentsList()
@@ -980,8 +998,7 @@ function App() {
   async function saveEdit() {
     const doc = activeDocRef.current
     if (!doc || saving || busyRef.current) return
-    const operations = pendingOpsRef.current
-    if (operations.length === 0) {
+    if (!hasEdits()) {
       setNotice({
         kind: 'warn',
         title: 'Nothing to save',
@@ -994,7 +1011,7 @@ function App() {
     try {
       const data = await api<DocumentPayload>(
         documentPath(doc.documentId, '/edits'),
-        jsonOptions(editPayload(doc, operations)),
+        jsonOptions(await editPayload(doc)),
       )
       applyDocumentResponse(data, { keepEditor: true })
       if (data.title !== doc.title) void refreshDocumentsList()
@@ -1081,7 +1098,7 @@ function App() {
       } else if (apiError.status === 409) {
         showConflict()
         setHistoryNonce((value) => value + 1)
-        if (pendingOpsRef.current.length === 0) {
+        if (!hasEdits()) {
           try {
             const fresh = await api<DocumentPayload>(
               documentPath(doc.documentId),
@@ -1478,7 +1495,7 @@ function App() {
     }
   }, [blameActive, activeDocumentId, activeHeadVersionId, blameNonce])
 
-  const hasPending = pendingOps.length > 0
+  const hasPending = unsaved
   const milestones = historyData?.milestones ?? []
   const documentFinal = milestones.some((milestone) => milestone.final)
   const canSave =
@@ -2382,7 +2399,8 @@ function App() {
           {activeDoc ? (
             <ScriboEditor
               key={editorKey}
-              model={activeDoc.model}
+              model={copy.model ?? activeDoc.model}
+              workingCopy={copy}
               title={activeDoc.title}
               zoom={zoom}
               onZoomChange={setZoom}

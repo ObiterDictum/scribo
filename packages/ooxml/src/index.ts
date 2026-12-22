@@ -13,6 +13,7 @@ export {
 } from '@scribo/contracts'
 
 export { createBlankDocx } from './blank'
+export { isObjectRun, typingPropertiesAfter } from './typed-runs'
 export { createSyntheticDocx } from './synthetic-document'
 export {
   DEFAULT_OOXML_PACKAGE_LIMITS,

@@ -1,5 +1,8 @@
 import type { ReactNode } from 'react'
-import type { DocumentMarkingsWire } from '@scribo/contracts'
+import type {
+  DocumentCitationStyle,
+  DocumentMarkingsWire,
+} from '@scribo/contracts'
 import type {
   AlignmentValue,
   HighlightValue,
@@ -114,6 +117,8 @@ export type DocumentStructureToolbar = {
   onCloseStory: () => void
   onInsertTable: (rows: number, columns: number) => void
   onInsertLink: (target: string) => StructuralInsertOutcome
+  /** Set when the caret is in a link. */
+  onRemoveLink?: () => void
   onInsertCrossReference: (targetParagraphId: string) => StructuralInsertOutcome
   onMarkDefinedTerm: () => void
   onInsertPageNumber: () => void
@@ -121,6 +126,8 @@ export type DocumentStructureToolbar = {
   onInsertTableOfAuthorities: () => void
   onUpdateTableOfAuthorities: () => void
   onInsertFootnote: () => void
+  /** Set when the caret is in a footnote. */
+  onDeleteFootnote?: () => void
   onInsertPicture: () => void
   picturePicker?: ReactNode
 }
@@ -161,3 +168,12 @@ export type DocumentFindToolbar = {
 }
 
 export type LegalChecksFocus = 'terms' | 'references'
+
+export type DocumentCitationsToolbar = {
+  unavailable?: string
+  onAdd: () => void
+  /** Set when the caret is on a citation. */
+  onEdit?: () => void
+  style: DocumentCitationStyle
+  onStyle: (style: DocumentCitationStyle) => void
+}
