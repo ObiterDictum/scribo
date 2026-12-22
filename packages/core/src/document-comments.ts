@@ -14,13 +14,15 @@ import {
   type StageEdits,
 } from './document-insertions'
 import {
-  documentStory,
   editableParagraphs,
   paragraphPlainText,
+  textDiff,
 } from './document-model-text'
 import { selectionSegments } from './document-selection'
-import { storyFlowOrder } from './document-story-flow'
+import { isNoteStory, sameNoteEntry } from './document-note-guard'
+import { editingStoryOfFlowId, storyFlowOrder } from './document-story-flow'
 import {
+  blockRuns,
   blockText,
   emptyEditorState,
   type EditorCaret,
@@ -102,6 +104,43 @@ export function movedOffset(before: string, after: string, offset: number) {
     : Math.min(offset, after.length - end)
 }
 
+/**
+ * Where a place in a paragraph is once what was typed is recorded as tracked
+ * changes. Words added that way are not yet part of the paragraph's own text.
+ */
+function recordedOffset(
+  { model, state }: InsertionDraft,
+  before: DocumentModelWire,
+  { paragraphId, offset }: EditorCaret,
+  recordedId: string,
+) {
+  const saved = new Map(
+    (
+      editableParagraphs(model).find(({ id }) => id === paragraphId)?.runs ?? []
+    ).map(({ id, text }) => [id, text]),
+  )
+  let typed = 0
+  let own = 0
+  let at: number | undefined
+  let text = ''
+  for (const run of blockRuns(model, state, paragraphId)) {
+    const original = saved.get(run.id) ?? ''
+    const { from, to, insert } = textDiff(original, run.text)
+    const kept = original.slice(0, from) + original.slice(to)
+    if (at === undefined && offset <= typed + run.text.length) {
+      const inside = offset - typed
+      at = own + Math.min(inside, Math.max(from, inside - insert.length))
+    }
+    typed += run.text.length
+    own += kept.length
+    text += kept
+  }
+  const now = blockText(before, emptyEditorState(), recordedId)
+  return at !== undefined && text === now
+    ? at
+    : movedOffset(blockText(model, state, paragraphId), now, offset)
+}
+
 /** Every conversation, in the order of the words they are about. */
 export function commentThreads(model: DocumentModelWire): CommentThread[] {
   const { comments } = model
@@ -149,7 +188,7 @@ export function commentThreads(model: DocumentModelWire): CommentThread[] {
     )
 }
 
-/** Comments are only made on the main text, as in Word. */
+/** Comments go on the text or one of its notes, but not a header, as in Word. */
 export function commentAnchor(
   model: DocumentModelWire,
   state: EditorState,
@@ -159,15 +198,26 @@ export function commentAnchor(
   const start = words[0]
   const end = words.at(-1)
   if (!start || !end) return undefined
-  const body = documentStory(model)?.paragraphs[0]?.id
-  if (body === undefined) return undefined
+  const story = editingStoryOfFlowId(model, state.inserts, start.paragraphId)
+  if (story?.kind !== 'document' && !isNoteStory(story)) return undefined
   const order = storyFlowOrder(
     model,
     state.inserts,
     state.deletedParagraphIds,
-    body,
+    start.paragraphId,
   )
   if (!order.includes(start.paragraphId) || !order.includes(end.paragraphId))
+    return undefined
+  if (
+    isNoteStory(story) &&
+    !sameNoteEntry(
+      story,
+      state.inserts,
+      new Set(editableParagraphs(model).map(({ id }) => id)),
+      start.paragraphId,
+      end.paragraphId,
+    )
+  )
     return undefined
   return {
     paragraphId: start.paragraphId,
@@ -193,20 +243,31 @@ export async function stageComment(
   const before = await stageTyped(draft, stage, tracked)
   const after = (paragraphId: string) =>
     paragraphAfterStage(draft, before, { paragraphId, offset: 0 })
+  const recorded = (paragraphId: string, offset: number) =>
+    tracked && before !== draft.model
+      ? recordedOffset(
+          draft,
+          before,
+          { paragraphId, offset },
+          after(paragraphId),
+        )
+      : offset
+  const placed = ({
+    paragraphId,
+    startOffset,
+    endParagraphId,
+    endOffset,
+  }: DocumentCommentAnchor): DocumentCommentAnchor => ({
+    paragraphId: after(paragraphId),
+    startOffset: recorded(paragraphId, startOffset),
+    ...(endParagraphId === undefined
+      ? {}
+      : { endParagraphId: after(endParagraphId) }),
+    endOffset: recorded(endParagraphId ?? paragraphId, endOffset),
+  })
   let model = await stage(
     before,
-    edit.comment === 'add'
-      ? {
-          ...edit,
-          anchor: {
-            ...edit.anchor,
-            paragraphId: after(edit.anchor.paragraphId),
-            ...(edit.anchor.endParagraphId === undefined
-              ? {}
-              : { endParagraphId: after(edit.anchor.endParagraphId) }),
-          },
-        }
-      : edit,
+    edit.comment === 'add' ? { ...edit, anchor: placed(edit.anchor) } : edit,
   )
   if (!tracked && before !== draft.model)
     model = await stageCitations(model, stage)

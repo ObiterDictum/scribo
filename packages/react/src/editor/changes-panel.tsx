@@ -13,7 +13,7 @@ const KINDS: Record<ReviewItem['kind'], string> = {
 
 function Words({ item }: { item: ReviewItem }) {
   if (item.kind === 'deleted')
-    return item.text ? <del>{item.text}</del> : <>An empty paragraph</>
+    return item.text ? <del>{item.text}</del> : <>A paragraph break</>
   return (
     <>
       {item.replaced ? (
@@ -21,7 +21,7 @@ function Words({ item }: { item: ReviewItem }) {
           <del>{item.replaced}</del>{' '}
         </>
       ) : null}
-      {item.text || 'An empty paragraph'}
+      {item.text || 'A paragraph break'}
     </>
   )
 }

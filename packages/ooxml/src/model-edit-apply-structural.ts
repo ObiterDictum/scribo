@@ -12,6 +12,7 @@ import { insertCitation, updateCitation } from './citation-edits'
 import { deleteFootnote, insertFootnote } from './footnote-edits'
 import { insertFooter } from './footer-edits'
 import { insertPageNumber } from './page-number-edits'
+import { joinParagraph, paragraphBefore } from './paragraph-join'
 import { splitParagraph } from './paragraph-split'
 import { insertTableOfContents } from './table-of-contents-edits'
 import { insertTableOfAuthorities } from './table-of-authorities-edits'
@@ -171,8 +172,19 @@ export function applyStructuralOperation(
       lineage ? { recorder: lineage, operationIndex } : undefined,
     )
   } else if (operation.type === 'split_paragraph') {
-    if (trackedWriter) throw new OoxmlError('model-node-not-editable')
-    splitParagraph(document, mainStory, operation.paragraph, operation.offset)
+    splitParagraph(
+      document,
+      mainStory,
+      operation.paragraph,
+      operation.offset,
+      trackedWriter?.insertedMark(operation.paragraph),
+    )
+  } else if (operation.type === 'join_paragraph') {
+    if (lineage) throw new OoxmlError('model-node-not-editable')
+    if (trackedWriter) {
+      const before = paragraphBefore(document, operation.paragraph)
+      trackedWriter.markParagraphDeleted(before)
+    } else joinParagraph(document, operation.paragraph)
   } else if (operation.type === 'insert_footer') {
     if (trackedWriter) throw new OoxmlError('model-node-not-editable')
     insertFooter(

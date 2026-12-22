@@ -475,7 +475,7 @@ describe('OOXML document edits', () => {
       'word/document.xml',
     )
     expect(xml).toContain('<w:ins ')
-    expect(xml).toMatch(/<w:pPr>[\s\S]*<w:rPr>\s*<w:del /)
+    expect(xml).toMatch(/<w:pPr>[\s\S]*<w:rPr>\s*<w:ins [^>]*>\s*<w:del /)
     expect(xml).not.toMatch(/<w:del[^>]*>\s*<w:p>/)
     expect(xml).toContain('Typed line')
   })

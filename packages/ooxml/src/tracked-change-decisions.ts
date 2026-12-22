@@ -11,7 +11,9 @@ import {
   applyParagraphJoins,
   changesDroppedByJoins,
   planParagraphJoins,
+  planReturnedJoins,
 } from './paragraph-mark-joins'
+import { paragraphLook } from './paragraph-mark'
 import {
   parseXmlElements,
   renameFragmentElements,
@@ -24,23 +26,39 @@ export function applyTrackedChangeDecisions(
   action: DocumentTrackedChangeDecisionRequest['action'],
   removeParagraphIds: readonly string[] = [],
 ) {
+  return decideTrackedChanges(document, changeIds, action, removeParagraphIds)
+    .changeIds
+}
+
+/** Also says which paragraphs took in the ones next to them. */
+export function decideTrackedChanges(
+  document: OoxmlDocument,
+  changeIds: readonly string[],
+  action: DocumentTrackedChangeDecisionRequest['action'],
+  removeParagraphIds: readonly string[] = [],
+) {
   const requested = resolveTargets(document, changeIds)
   const removals =
     action === 'reject'
       ? resolveRemovalParagraphs(document, requested, removeParagraphIds)
       : []
   const joins =
-    action === 'accept' ? planParagraphJoins(document, requested) : []
-  const joinedMarks = new Set(
-    joins.flatMap((join) => join.joined.map(({ mark }) => mark)),
-  )
-  const absorbed =
     action === 'accept'
-      ? uniqueChanges([
-          ...collectParagraphMarkSiblings(document, requested),
-          ...changesDroppedByJoins(document, joins),
-        ])
-      : []
+      ? planParagraphJoins(document, requested)
+      : planReturnedJoins(document, requested, removals)
+  const joinedMarks = new Set(
+    joins.flatMap(({ joined, keeper }) =>
+      joined
+        .filter(({ paragraph }) => paragraph !== keeper.paragraph)
+        .map(({ mark }) => mark),
+    ),
+  )
+  const absorbed = uniqueChanges([
+    ...(action === 'accept'
+      ? collectParagraphMarkSiblings(document, requested)
+      : []),
+    ...changesDroppedByJoins(document, joins),
+  ])
   const absorbedIds = new Set(absorbed.map((change) => change.wire.id))
   const pending = uniqueChanges([...requested, ...absorbed]).filter(
     (target) =>
@@ -111,6 +129,13 @@ export function applyTrackedChangeDecisions(
     const part = requireEditablePart(document, target.partName)
     const range = decisionRanges.get(target)
     if (!range) throw invalidDecision()
+    if (action === 'reject' && target.lookRange) {
+      setOverlayReplacement(
+        part.overlay,
+        `tracked-change:${target.wire.id}:look`,
+        { ...target.lookRange, value: previousLook(target) },
+      )
+    }
     setOverlayReplacement(part.overlay, `tracked-change:${target.wire.id}`, {
       start: range.start,
       end: range.end,
@@ -156,7 +181,21 @@ export function applyTrackedChangeDecisions(
       part.dirty = true
     }
   }
-  return uniqueChanges([...requested, ...absorbed]).map(({ wire }) => wire.id)
+  const kept = new Set(
+    joins.map(
+      ({ partName, keeper }) => `${partName}:${keeper.paragraph.start}`,
+    ),
+  )
+  return {
+    changeIds: uniqueChanges([...requested, ...absorbed]).map(
+      ({ wire }) => wire.id,
+    ),
+    joinedParagraphIds: [...document.paragraphAnchors.values()]
+      .filter(({ partName, paragraphRange }) =>
+        kept.has(`${partName}:${paragraphRange.start}`),
+      )
+      .map(({ wire }) => wire.id),
+  }
 }
 
 export function undecidableReason(
@@ -366,7 +405,7 @@ function decisionRange(
   action: DocumentTrackedChangeDecisionRequest['action'],
 ) {
   if (target.wire.kind === 'property' && action === 'reject') {
-    return target.propertiesRange
+    return target.lookRange ? target.range : target.propertiesRange
   }
   if (action === 'accept' && target.paragraphMarkRange) {
     return target.paragraphMarkRange
@@ -390,7 +429,16 @@ function decisionReplacement(
     }
     return action === 'accept' ? target.innerFragment : ''
   }
-  return action === 'accept' ? '' : (target.previousPropertiesFragment ?? '')
+  return action === 'accept' || target.lookRange
+    ? ''
+    : (target.previousPropertiesFragment ?? '')
+}
+
+/** The mark and section stay as they are, so only the look goes back. */
+function previousLook(target: TrackedChangeNode) {
+  const previous = target.previousPropertiesFragment ?? ''
+  const prefix = /^<(?:([^\s:>/]+):)?/u.exec(previous)?.[1] ?? 'w'
+  return paragraphLook(previous, prefix)
 }
 
 function restoreDeletedText(target: TrackedChangeNode) {

@@ -16,19 +16,27 @@ function CommentForm({
   label,
   action,
   unavailable,
+  written = '',
   onSubmit,
   onCancel,
 }: {
   label: string
   action: string
   unavailable: string | undefined
+  /** What it says already. */
+  written?: string
   onSubmit: (body: string) => Promise<boolean>
   onCancel: () => void
 }) {
-  const [body, setBody] = useState('')
+  const [body, setBody] = useState(written)
   const field = useRef<HTMLTextAreaElement | null>(null)
-  useEffect(() => field.current?.focus(), [])
-  const ready = body.trim().length > 0 && unavailable === undefined
+  useEffect(() => {
+    const input = field.current
+    input?.focus()
+    input?.setSelectionRange(input.value.length, input.value.length)
+  }, [])
+  const ready =
+    body.trim().length > 0 && body !== written && unavailable === undefined
   const submit = () => {
     if (ready) void onSubmit(body)
   }
@@ -77,14 +85,22 @@ function CommentForm({
   )
 }
 
-function Said({ comment }: { comment: DocumentImportedComment }) {
+function Said({
+  comment,
+  editing,
+}: {
+  comment: DocumentImportedComment
+  editing: boolean
+}) {
   return (
     <>
       <span className="scribo-change-who">
         {comment.author || 'Unknown author'}
         {comment.createdAt ? ` · ${formatDateTime(comment.createdAt)}` : ''}
       </span>
-      <span className="scribo-comment-body">{comment.body}</span>
+      {editing ? null : (
+        <span className="scribo-comment-body">{comment.body}</span>
+      )}
     </>
   )
 }
@@ -99,6 +115,7 @@ function Thread({
   const { comment, replies, quote } = thread
   const { unavailable } = comments
   const [replying, setReplying] = useState(false)
+  const [rewording, setRewording] = useState<string>()
   const active = comments.active === thread
   const row = useRef<HTMLLIElement | null>(null)
   useEffect(() => {
@@ -116,6 +133,27 @@ function Thread({
       {label}
     </button>
   )
+  const rewordForm = (said: DocumentImportedComment) => (
+    <CommentForm
+      label="Edit comment"
+      action="Save"
+      unavailable={unavailable}
+      written={said.body}
+      onSubmit={async (body) => {
+        const saved = await comments.reword(said.id, body)
+        if (saved) setRewording(undefined)
+        return saved
+      }}
+      onCancel={() => setRewording(undefined)}
+    />
+  )
+  const editButton = (said: DocumentImportedComment, name: string) =>
+    comments.canReword(said)
+      ? button('Edit', name, () => {
+          setReplying(false)
+          setRewording(said.id)
+        })
+      : null
   return (
     <li ref={row} className="scribo-change" data-active={active || undefined}>
       <button
@@ -125,12 +163,22 @@ function Thread({
         onClick={() => comments.select(thread)}
       >
         {quote ? <q className="scribo-comment-quote">{quote}</q> : null}
-        <Said comment={comment} />
+        <Said comment={comment} editing={rewording === comment.id} />
       </button>
+      {rewording === comment.id ? rewordForm(comment) : null}
       {replies.map((reply) => (
         <div key={reply.id} className="scribo-comment-reply text-caption">
-          <Said comment={reply} />
-          {button('Delete', 'Delete reply', () => comments.remove(reply.id))}
+          <Said comment={reply} editing={rewording === reply.id} />
+          {rewording === reply.id ? (
+            rewordForm(reply)
+          ) : (
+            <div className="scribo-comment-buttons">
+              {editButton(reply, 'Edit reply')}
+              {button('Delete', 'Delete reply', () =>
+                comments.remove(reply.id),
+              )}
+            </div>
+          )}
         </div>
       ))}
       {replying ? (
@@ -145,7 +193,7 @@ function Thread({
           }}
           onCancel={() => setReplying(false)}
         />
-      ) : (
+      ) : rewording === comment.id ? null : (
         <div className="scribo-change-actions">
           {comment.resolved
             ? button('Reopen', 'Reopen comment', () =>
@@ -153,8 +201,10 @@ function Thread({
               )
             : button('Reply', 'Reply to comment', () => {
                 comments.select(thread)
+                setRewording(undefined)
                 setReplying(true)
               })}
+          {comment.resolved ? null : editButton(comment, 'Edit comment')}
           {comment.resolved
             ? null
             : button('Resolve', 'Resolve comment', () =>

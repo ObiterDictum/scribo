@@ -61,6 +61,7 @@ export function operationConflicts(
     operation.type === 'delete_paragraph' ||
     operation.type === 'insert_footer' ||
     operation.type === 'split_paragraph' ||
+    operation.type === 'join_paragraph' ||
     // Its number was worked out from the whole document as it was.
     operation.type === 'update_citation'
   )

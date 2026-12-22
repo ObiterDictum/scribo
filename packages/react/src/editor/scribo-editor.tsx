@@ -39,7 +39,9 @@ import {
   insertPlainText,
   isListItem,
   isPrimaryModifier,
+  holdsTrackedChanges,
   joinIntoPrevious,
+  nextParagraphId,
   layoutDocument,
   modelPlainText,
   modelWithPendingParagraphs,
@@ -181,8 +183,10 @@ function draftSnapshot(
 }
 const CANNOT_SPLIT =
   'This paragraph can’t be split before a footnote, comment, picture or break here.'
+const CANNOT_SPLIT_TRACKED =
+  'Accept or reject the tracked changes in this paragraph before splitting it here.'
 const CANNOT_JOIN =
-  'These paragraphs can’t be joined because of what is in them, such as a comment or a footnote.'
+  'These paragraphs can’t be joined because of where they are, such as at the edge of a table or contents list.'
 const CANNOT_PASTE_LINES =
   'Several paragraphs can’t be pasted before a footnote, comment, picture or break. Press Enter first.'
 const EMPTY_IMAGE_URLS: Record<string, string> = {}
@@ -869,7 +873,14 @@ export function ScriboEditor({
       offset > 0 &&
       splitNeedsDocument(model, editorState, { paragraphId, offset })
     ) {
-      if (!workingCopy || trackChanges) setNotice(CANNOT_SPLIT)
+      // Words typed as tracked changes have to be decided on before a split.
+      const typed =
+        trackChanges &&
+        (holdsTrackedChanges(model, paragraphId) ||
+          blockText(model, editorState, paragraphId) !==
+            blockText(model, EMPTY_EDITOR_STATE, paragraphId))
+      if (!workingCopy) setNotice(CANNOT_SPLIT)
+      else if (typed) setNotice(CANNOT_SPLIT_TRACKED)
       else insertions.splitParagraph({ paragraphId, offset })
       return
     }
@@ -919,8 +930,15 @@ export function ScriboEditor({
       )
     } else if (pasted) {
       setNotice(CANNOT_PASTE_LINES)
-    } else if (wordEditJoinRefusal(model, editorState, edit)) {
-      setNotice(CANNOT_JOIN)
+    } else {
+      const refusal = wordEditJoinRefusal(model, editorState, edit)
+      const joining =
+        edit.type === 'deleteForward'
+          ? nextParagraphId(model, editorState, paragraphId)
+          : paragraphId
+      if (refusal && refusal !== 'structure' && workingCopy && joining)
+        insertions.joinParagraph(joining)
+      else if (refusal) setNotice(CANNOT_JOIN)
     }
     onWordEdit?.(edit)
   })
@@ -1192,6 +1210,7 @@ export function ScriboEditor({
     workingCopy,
     readOnly,
     trackChanges,
+    author: author ?? 'Unknown author',
     place: insertionPlace,
     selectedText:
       insertionPlace?.from === undefined

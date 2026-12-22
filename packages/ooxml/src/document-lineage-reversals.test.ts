@@ -140,7 +140,8 @@ describe('tracked reversal lineage', () => {
     const entry = lineage.paragraphs.find(
       (paragraph) => paragraph.insertedByIntent === 'ins-1',
     )
-    expect(entry?.trackedInsertChangeIds).toHaveLength(1)
+    // One for its words and one for its mark.
+    expect(entry?.trackedInsertChangeIds).toHaveLength(2)
     expect(entry?.toParagraphId).toMatch(/^para-w14-/u)
     expect(entry?.runs).toEqual([])
 
@@ -148,13 +149,17 @@ describe('tracked reversal lineage', () => {
     expect(shape(saved).map((item) => item.text)).toEqual(['Alpha', ''])
     expect(saved.model.changes[0]?.elementName).toBe('ins')
 
-    const insert = saved.model.changes.find(
-      (change) => change.elementName === 'ins',
+    const inserted = saved.model.changes.filter(({ ooxmlId }) =>
+      entry?.trackedInsertChangeIds?.includes(ooxmlId ?? ''),
     )
-    if (!insert || !entry?.toParagraphId) throw new Error('insert')
-    applyTrackedChangeDecisions(saved, [insert.id], 'reject', [
-      entry.toParagraphId,
-    ])
+    expect(inserted).toHaveLength(2)
+    if (!entry?.toParagraphId) throw new Error('insert')
+    applyTrackedChangeDecisions(
+      saved,
+      inserted.map(({ id }) => id),
+      'reject',
+      [entry.toParagraphId],
+    )
     const reverted = await reload(saved)
     expect(shape(reverted).map((item) => item.text)).toEqual(['Alpha'])
     expect(reverted.model.changes).toHaveLength(0)

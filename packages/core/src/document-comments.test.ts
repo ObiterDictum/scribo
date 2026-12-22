@@ -200,4 +200,104 @@ describe('comments', () => {
     ])
     expect(movedOffset('one two three', 'one three', 6)).toBe(5)
   })
+
+  it('changes what a comment says and nothing else about it', async () => {
+    const { copy } = await open()
+    let next = await apply(copy, add(copy.model, [11, 18]))
+    const id = next.model.comments[0]?.id ?? ''
+    next = await apply(
+      next,
+      { comment: 'reply', commentId: id, body: 'Yes.', ...by('Ben') },
+      { comment: 'edit', commentId: id, body: 'Too short\nor too long?' },
+    )
+    expect(summary(next.model)).toEqual([
+      {
+        quote: '30 days',
+        says: 'Ann: Too short\nor too long?',
+        resolved: false,
+        replies: ['Ben: Yes.'],
+      },
+    ])
+  })
+
+  it('goes on the words of a footnote, but not across two', async () => {
+    const { copy } = await open()
+    const [first = ''] = ids(copy.model)
+    const noted = await editWorkingCopy(
+      await editWorkingCopy(copy, [
+        {
+          type: 'insert_footnote',
+          paragraphId: first,
+          offset: 3,
+          text: 'See clause 4.',
+        },
+      ]),
+      [
+        {
+          type: 'insert_footnote',
+          paragraphId: first,
+          offset: 10,
+          text: 'And clause 5.',
+        },
+      ],
+    )
+    const notes = noted.model.stories
+      .find(({ kind }) => kind === 'footnotes')
+      ?.paragraphs.filter(({ runs }) => runs.some(({ text }) => text.trim()))
+    const place = (index: number) => {
+      const paragraph = notes?.[index]
+      const text = paragraph?.runs.map((run) => run.text).join('') ?? ''
+      const from = text.indexOf('clause')
+      return { paragraphId: paragraph?.id ?? '', from, to: from + 8 }
+    }
+    const state = emptyEditorState()
+    expect(
+      commentAnchor(noted.model, state, [place(0), place(1)]),
+    ).toBeUndefined()
+    const anchor = commentAnchor(noted.model, state, [place(0)])
+    if (!anchor) throw new Error('No anchor.')
+    const next = await apply(noted, {
+      comment: 'add',
+      anchor,
+      body: 'Right clause?',
+      ...by('Ann'),
+    })
+    expect(summary(next.model)[0]?.quote).toBe('clause 4')
+  })
+
+  it('finds the words again once what was typed is tracked', async () => {
+    const { copy } = await open()
+    const [first = ''] = ids(copy.model)
+    const typed = applyWordEdit(
+      copy.model,
+      emptyEditorState(),
+      {
+        type: 'replace',
+        paragraphId: first,
+        offset: 0,
+        from: 0,
+        to: 3,
+        insert: 'Payment due',
+      },
+      'new-1',
+    )
+    if (!typed) throw new Error('Not typed.')
+    let last = copy
+    const { model } = await stageComment(
+      { model: copy.model, state: typed.state, format: emptyFormatDrafts },
+      null,
+      {
+        comment: 'add',
+        anchor: { paragraphId: first, startOffset: 19, endOffset: 26 },
+        body: 'Too short?',
+        ...by('Ann'),
+      },
+      async (_, batch) => {
+        last = await editWorkingCopy(last, batch)
+        return last.model
+      },
+      { author: 'Ann', date: '2026-01-01T00:00:00.000Z' },
+    )
+    expect(summary(model)[0]?.quote).toBe('30 days')
+  })
 })

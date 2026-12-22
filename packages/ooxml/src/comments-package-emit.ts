@@ -25,14 +25,9 @@ export function extendedEntryXml(entry: ExtendedCommentEntry) {
   return `<w15:commentEx w15:paraId="${escapeXmlAttribute(entry.paraId)}"${parent}${done}/>`
 }
 
-export function productCommentXml(input: {
-  ooxmlId: number
-  author: string
-  createdAt: string
-  body: string
-  paraId: string | null
-}) {
-  const body = input.body
+/** The words of a comment, with a break between lines. */
+export function commentBodyXml(body: string) {
+  return body
     .split(/\r\n|\r|\n/u)
     .map((line, index) =>
       index === 0
@@ -40,6 +35,16 @@ export function productCommentXml(input: {
         : `<w:br/><w:t xml:space="preserve">${escapeXmlText(line)}</w:t>`,
     )
     .join('')
+}
+
+export function productCommentXml(input: {
+  ooxmlId: number
+  author: string
+  createdAt: string
+  body: string
+  paraId: string | null
+}) {
+  const body = commentBodyXml(input.body)
   const namespace =
     input.paraId === null ? '' : ` xmlns:w14="${WORD_2010_NAMESPACE}"`
   const paraId =

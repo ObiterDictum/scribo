@@ -61,6 +61,13 @@ export const commentEditSchema = z.discriminatedUnion('comment', [
     .strict(),
   z
     .object({
+      comment: z.literal('edit'),
+      commentId: commentIdSchema,
+      body: writtenCommentShape.body,
+    })
+    .strict(),
+  z
+    .object({
       comment: z.literal('resolve'),
       commentId: commentIdSchema,
       resolved: z.boolean(),

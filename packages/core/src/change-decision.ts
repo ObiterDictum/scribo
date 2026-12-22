@@ -1,7 +1,8 @@
 import type { ChangeDecision } from '@scribo/contracts'
 import {
   applyDocumentEdits,
-  applyTrackedChangeDecisions,
+  decideTrackedChanges,
+  movesAsEdits,
   OoxmlError,
   parseDocx,
   serialiseDocx,
@@ -40,9 +41,21 @@ function removeEmptied(document: OoxmlDocument, touched: ReadonlySet<string>) {
 
 /** Accepts or rejects changes. The paragraphs need ids that will last. */
 export async function applyChangeDecision(
-  document: OoxmlDocument,
-  { decision, changeIds }: ChangeDecision,
+  saved: OoxmlDocument,
+  { decision, changeIds: chosen }: ChangeDecision,
 ) {
+  let document = saved
+  let changeIds = chosen
+  const asked = new Set(chosen)
+  if (
+    saved.model.changes.some(
+      ({ id, undecidable }) =>
+        asked.has(id) && undecidable === 'unsupported-move',
+    )
+  ) {
+    changeIds = movesAsEdits(saved, chosen).changeIds
+    document = await parseDocx(await serialiseDocx(saved))
+  }
   const ids = new Set(changeIds)
   const touched = new Set(
     document.model.changes
@@ -54,7 +67,13 @@ export async function applyChangeDecision(
       )
       .map((change) => change.paragraphId ?? ''),
   )
-  applyTrackedChangeDecisions(document, changeIds, decision)
+  const { joinedParagraphIds } = decideTrackedChanges(
+    document,
+    changeIds,
+    decision,
+  )
+  // A paragraph that took in another is one that was there before.
+  for (const id of joinedParagraphIds) touched.delete(id)
   const decided = await parseDocx(await serialiseDocx(document))
   removeEmptied(decided, touched)
   return serialiseDocx(decided)

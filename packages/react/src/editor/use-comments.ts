@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import type {
   CommentEdit,
   DocumentCommentAnchor,
+  DocumentImportedComment,
   DocumentModelWire,
 } from '@scribo/contracts'
 import {
@@ -62,6 +63,9 @@ export type Comments = {
   /** Each of these says whether it worked. */
   add: (body: string) => Promise<boolean>
   reply: (thread: CommentThread, body: string) => Promise<boolean>
+  /** Whether these are this person's own words, to change. */
+  canReword: (comment: DocumentImportedComment) => boolean
+  reword: (commentId: string, body: string) => Promise<boolean>
   resolve: (thread: CommentThread, resolved: boolean) => void
   remove: (commentId: string) => void
   /** The words to mark in the document. */
@@ -139,7 +143,7 @@ export function useComments(context: CommentsContext): Comments {
       ? undefined
       : context.chosen.length === 0
         ? 'Select some words first.'
-        : 'Comments can only be added to the main text.')
+        : 'Word doesn’t allow comments in headers and footers.')
 
   const change = useLatestCallback(async (edit: CommentEdit) => {
     const start = latest.current
@@ -247,6 +251,11 @@ export function useComments(context: CommentsContext): Comments {
         commentId: thread.comment.id,
         ...written(body),
       }),
+    // What someone else said stays as they said it.
+    canReword: (comment) =>
+      comment.author === context.author && !comment.bodyTruncated,
+    reword: (commentId, body) =>
+      change({ comment: 'edit', commentId, body: body.trim() }),
     resolve: (thread, resolved) =>
       void change({
         comment: 'resolve',

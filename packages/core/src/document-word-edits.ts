@@ -1,7 +1,4 @@
-import {
-  revisionOnlyParagraph,
-  storedParagraphChanges,
-} from './document-inline-index'
+import { revisionOnlyParagraph, heldByChanges } from './document-inline-index'
 import type { DocumentModelWire, DocumentTextRunWire } from '@scribo/contracts'
 import {
   fieldBoundarySplitIds,
@@ -201,7 +198,7 @@ export function applyDeleteForward(
   return joinIntoPrevious(model, state, nextId)
 }
 
-function nextParagraphId(
+export function nextParagraphId(
   model: DocumentModelWire,
   state: EditorState,
   paragraphId: string,
@@ -410,7 +407,7 @@ export function holdsTrackedChanges(
   paragraphId: string,
 ) {
   const paragraph = editableParagraph(model, paragraphId)
-  return !!paragraph && storedParagraphChanges(model, paragraph).length > 0
+  return !!paragraph && heldByChanges(model, paragraph)
 }
 
 export function wordEditJoinRefusal(

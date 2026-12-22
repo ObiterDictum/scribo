@@ -151,6 +151,8 @@ const documentChangeWireBaseSchema = z.object({
   id: z.string().min(1),
   ooxmlId: z.string().optional(),
   pairId: z.string().min(1).optional(),
+  /** Shared by everything that was moved in one go, and where it went. */
+  moveId: z.string().min(1).optional(),
   author: z.string().optional(),
   date: z.string().optional(),
   storyPartName: z.string().min(1),

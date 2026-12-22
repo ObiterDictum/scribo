@@ -92,6 +92,8 @@ export async function stageInsertion(
   stage: StageEdits,
   /** Places in other paragraphs to keep track of. */
   elsewhere: readonly EditorCaret[] = [],
+  /** Who is doing this, when it is to be recorded. */
+  tracked?: { author: string; date: string },
 ): Promise<{
   model: DocumentModelWire
   caret: EditorCaret
@@ -101,7 +103,7 @@ export async function stageInsertion(
     draft: typed,
     place: at,
   }
-  const before = await stageTyped(draft, stage)
+  const before = await stageTyped(draft, stage, tracked)
   const start = {
     ...place,
     paragraphId: paragraphAfterStage(draft, before, place),
@@ -109,9 +111,10 @@ export async function stageInsertion(
   let model = before
   for (const step of insertion.steps) {
     const operations = step(model, start)
-    if (operations.length > 0) model = await stage(model, operations)
+    if (operations.length > 0)
+      model = await stage(model, tracked ? { tracked, operations } : operations)
   }
-  model = await stageCitations(model, stage)
+  if (!tracked) model = await stageCitations(model, stage)
   const caret = insertion.caret?.(model, start, before) ?? {
     paragraphId: keptParagraph(before, model, start.paragraphId),
     offset: start.offset,
@@ -302,6 +305,33 @@ export function paragraphSplit(): Insertion {
       const above = paragraphs.findIndex((item) => item.id === paragraphId)
       const next = paragraphs[above + 1]
       return next && { paragraphId: next.id, offset: 0 }
+    },
+  }
+}
+
+/**
+ * Joins a paragraph onto the one before it, with the comments, footnotes and
+ * tracked changes in them. A recorded join leaves the text in place, with the
+ * break between them marked as deleted.
+ */
+export function paragraphJoin(): Insertion {
+  const before = (model: DocumentModelWire, paragraphId: string) => {
+    const paragraphs =
+      model.stories.find((story) =>
+        story.paragraphs.some(({ id }) => id === paragraphId),
+      )?.paragraphs ?? []
+    return paragraphs[paragraphs.findIndex(({ id }) => id === paragraphId) - 1]
+  }
+  return {
+    steps: [(_, { paragraphId }) => [{ type: 'join_paragraph', paragraphId }]],
+    caret: (_, { paragraphId }, model) => {
+      const above = before(model, paragraphId)
+      return (
+        above && {
+          paragraphId: above.id,
+          offset: paragraphPlainText(above).length,
+        }
+      )
     },
   }
 }

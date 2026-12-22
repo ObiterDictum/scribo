@@ -377,6 +377,13 @@ export const documentEditOperationSchema = z.discriminatedUnion('type', [
       offset: characterOffsetSchema,
     })
     .strict(),
+  // Joins a paragraph onto the end of the one before it.
+  z
+    .object({
+      type: z.literal('join_paragraph'),
+      paragraphId: editIdSchema,
+    })
+    .strict(),
   insertTableOperationSchema,
   insertTableRowOperationSchema,
   insertTableColumnOperationSchema,

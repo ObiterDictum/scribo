@@ -3,6 +3,7 @@ import type { DocumentStoryWire } from '@scribo/contracts'
 import { OoxmlError, type OoxmlDocument, type ParagraphAnchor } from './model'
 import { requireEditablePart } from './model-edit-overlay'
 import { allocateModelId } from './model-paragraph-edits'
+import { stripInsertedMark, withParagraphMark } from './paragraph-mark'
 import { parseXmlElements, setOverlayReplacement } from './parts/overlay'
 import { stripPropertyChild } from './property-xml'
 import { activeSectionXml } from './section-xml'
@@ -25,6 +26,8 @@ export function splitParagraph(
   story: DocumentStoryWire,
   paragraph: ParagraphAnchor,
   offset: number,
+  /** Records the split as a tracked change. */
+  insertedMark?: string,
 ) {
   const part = requireEditablePart(document, paragraph.partName)
   const { overlay } = part
@@ -75,6 +78,19 @@ export function splitParagraph(
       }`,
     ),
   )
+  // What follows ends with the mark this paragraph had, and this has a new one.
+  const kept = stripInsertedMark(properties)
+  if (insertedMark || kept !== properties) {
+    const value = insertedMark
+      ? withParagraphMark(kept || '<w:pPr/>', 'w', insertedMark)
+      : kept
+    const at = paragraph.paragraphRange.startTagEnd
+    setOverlayReplacement(overlay, `${paragraph.wire.id}:split-mark`, {
+      start: range?.start ?? at,
+      end: range?.end ?? at,
+      value,
+    })
+  }
   part.dirty = true
 
   const { wire } = paragraph

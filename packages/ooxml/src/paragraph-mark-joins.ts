@@ -1,4 +1,9 @@
-import { OoxmlError, type OoxmlDocument, type TrackedChangeNode } from './model'
+import {
+  OoxmlError,
+  type OoxmlDocument,
+  type ParagraphAnchor,
+  type TrackedChangeNode,
+} from './model'
 import { requireEditablePart } from './model-edit-overlay'
 import {
   applyFragmentReplacements,
@@ -7,7 +12,12 @@ import {
   type OverlayReplacement,
   type XmlOverlay,
 } from './parts/overlay'
-import { childrenByParent, isWord, type XmlElement } from './parts/xml-elements'
+import {
+  childrenByParent,
+  isWord,
+  nearestWordAncestor,
+  type XmlElement,
+} from './parts/xml-elements'
 
 /** Markup that may sit between two paragraphs without separating them. */
 const RANGE_MARKERS = new Set([
@@ -24,19 +34,22 @@ const RANGE_MARKERS = new Set([
   'proofErr',
 ])
 
-type Shell = {
+export type Shell = {
   paragraph: XmlElement
   properties: XmlElement | undefined
   /** End of the start tag and paragraph properties, where content begins. */
   headEnd: number
+  endsSection: boolean
 }
 
 export type ParagraphJoin = {
   partName: string
   /** Paragraphs whose deleted mark is accepted, in order. */
   joined: Array<Shell & { mark: TrackedChangeNode }>
-  /** The paragraph whose mark survives, and with it its properties. */
+  /** The paragraph whose mark survives, and usually its properties. */
   survivor: Shell
+  /** The paragraph whose properties and identity the joined one takes. */
+  keeper: Shell
 }
 
 /**
@@ -71,62 +84,163 @@ export function planParagraphJoins(
   )
 }
 
+/**
+ * Plans the joins that take back added paragraph marks. A paragraph with
+ * nothing left in it gives way to the one it is joined to.
+ */
+export function planReturnedJoins(
+  document: OoxmlDocument,
+  rejected: readonly TrackedChangeNode[],
+  removed: readonly { partName: string; start: number }[],
+): ParagraphJoin[] {
+  const marksByPart = new Map<string, Map<number, TrackedChangeNode>>()
+  for (const change of rejected) {
+    if (!change.insertedMarkRange) continue
+    const marks = marksByPart.get(change.partName) ?? new Map()
+    marks.set(change.insertedMarkRange.start, change)
+    marksByPart.set(change.partName, marks)
+  }
+  return [...marksByPart].flatMap(([partName, marks]) => {
+    const { source } = requireEditablePart(document, partName).overlay
+    const elements = parseXmlElements(source)
+    const taken = rejected.filter(
+      (change) =>
+        change.partName === partName &&
+        (change.wire.elementName === 'ins' ||
+          change.wire.elementName === 'moveTo'),
+    )
+    const filled = new Set(
+      elements.flatMap((element) => {
+        const paragraph = nearestWordAncestor(element, 'p')
+        const content =
+          element.localName === 'oMath' ||
+          (element.parent &&
+            isWord(element.parent, 'r') &&
+            !isWord(element, 'rPr') &&
+            !isWord(element, 'commentReference'))
+        return content &&
+          paragraph &&
+          !taken.some(
+            ({ range }) =>
+              range.start <= element.start && range.end >= element.end,
+          )
+          ? [paragraph.start]
+          : []
+      }),
+    )
+    const gone = new Set(
+      removed
+        .filter((item) => item.partName === partName)
+        .map(({ start }) => start),
+    )
+    return planPart(partName, source, marks, gone, elements).map((join) => {
+      const { survivor, joined } = join
+      if (filled.has(survivor.paragraph.start) || survivor.endsSection)
+        return join
+      const keeper = [...joined]
+        .reverse()
+        .find(({ paragraph }) => filled.has(paragraph.start))
+      return { ...join, keeper: keeper ?? survivor }
+    })
+  })
+}
+
+/** Whether a paragraph has another directly after it, which it could join. */
+export function followingParagraph(source: string, anchor: ParagraphAnchor) {
+  const elements = parseXmlElements(source)
+  const paragraph = elements.find(
+    (element) =>
+      isWord(element, 'p') && element.start === anchor.paragraphRange.start,
+  )
+  return (
+    paragraph && nextParagraph(childrenByParent(elements), paragraph, new Set())
+  )
+}
+
+/** The parts of a paragraph that a join takes apart. */
+export function paragraphShell(
+  children: ReturnType<typeof childrenByParent>,
+  paragraph: XmlElement,
+): Shell {
+  const properties = children
+    .get(paragraph)
+    ?.find((element) => isWord(element, 'pPr'))
+  return {
+    paragraph,
+    properties,
+    headEnd: properties?.end ?? paragraph.startTagEnd,
+    endsSection:
+      properties !== undefined &&
+      (children.get(properties) ?? []).some((element) =>
+        isWord(element, 'sectPr'),
+      ),
+  }
+}
+
+/** The paragraph directly before another, which it could be joined onto. */
+export function precedingParagraph(
+  children: ReturnType<typeof childrenByParent>,
+  paragraph: XmlElement,
+) {
+  const siblings = (paragraph.parent && children.get(paragraph.parent)) ?? []
+  return siblings
+    .slice(0, siblings.indexOf(paragraph))
+    .reverse()
+    .find(
+      (element) =>
+        (isWord(element, 'p') &&
+          nextParagraph(children, element, new Set()) === paragraph) ||
+        !isWord(element, element.localName) ||
+        !RANGE_MARKERS.has(element.localName),
+    )
+}
+
+function nextParagraph(
+  children: ReturnType<typeof childrenByParent>,
+  paragraph: XmlElement,
+  removed: ReadonlySet<number>,
+) {
+  const siblings = (paragraph.parent && children.get(paragraph.parent)) ?? []
+  for (const next of siblings.slice(siblings.indexOf(paragraph) + 1)) {
+    if (isWord(next, 'p')) {
+      if (!removed.has(next.start)) return next
+    } else if (
+      !RANGE_MARKERS.has(next.localName) ||
+      !isWord(next, next.localName)
+    ) {
+      return undefined
+    }
+  }
+  return undefined
+}
+
 function planPart(
   partName: string,
   source: string,
   marks: ReadonlyMap<number, TrackedChangeNode>,
   removed: ReadonlySet<number>,
+  elements = parseXmlElements(source),
 ): ParagraphJoin[] {
-  const elements = parseXmlElements(source)
   const children = childrenByParent(elements)
-  const shell = (paragraph: XmlElement): Shell => {
-    const properties = children
-      .get(paragraph)
-      ?.find((element) => isWord(element, 'pPr'))
-    return {
-      paragraph,
-      properties,
-      headEnd: properties?.end ?? paragraph.startTagEnd,
-    }
-  }
-  const endsSection = (item: Shell) =>
-    item.properties !== undefined &&
-    (children.get(item.properties) ?? []).some((element) =>
-      isWord(element, 'sectPr'),
-    )
-  const paragraphAfter = (paragraph: XmlElement) => {
-    const siblings = (paragraph.parent && children.get(paragraph.parent)) ?? []
-    for (const next of siblings.slice(siblings.indexOf(paragraph) + 1)) {
-      if (isWord(next, 'p')) {
-        if (!removed.has(next.start)) return next
-      } else if (
-        !RANGE_MARKERS.has(next.localName) ||
-        !isWord(next, next.localName)
-      ) {
-        return undefined
-      }
-    }
-    return undefined
-  }
-
   const joins: ParagraphJoin[] = []
   const visited = new Set<number>()
   for (const element of elements) {
     if (!isWord(element, 'p') || visited.has(element.start)) continue
     const joined: ParagraphJoin['joined'] = []
-    let current = shell(element)
+    let current = paragraphShell(children, element)
     for (;;) {
       const mark = marks.get(current.paragraph.start)
       const next =
-        mark && !endsSection(current)
-          ? paragraphAfter(current.paragraph)
+        mark && !current.endsSection
+          ? nextParagraph(children, current.paragraph, removed)
           : undefined
       if (!mark || !next) break
       visited.add(current.paragraph.start)
       joined.push({ ...current, mark })
-      current = shell(next)
+      current = paragraphShell(children, next)
     }
-    if (joined.length > 0) joins.push({ partName, joined, survivor: current })
+    if (joined.length > 0)
+      joins.push({ partName, joined, survivor: current, keeper: current })
   }
   return joins
 }
@@ -136,11 +250,15 @@ export function changesDroppedByJoins(
   document: OoxmlDocument,
   joins: readonly ParagraphJoin[],
 ): TrackedChangeNode[] {
+  const marks = new Set(
+    joins.flatMap(({ joined }) => joined.map(({ mark }) => mark)),
+  )
   return joins.flatMap((join) =>
-    join.joined.flatMap(({ mark, properties }) =>
+    [...join.joined, join.survivor].flatMap(({ paragraph, properties }) =>
       [...document.trackedChanges.values()].filter(
         (change) =>
-          change !== mark &&
+          paragraph !== join.keeper.paragraph &&
+          !marks.has(change) &&
           change.partName === join.partName &&
           properties !== undefined &&
           change.range.start >= properties.start &&
@@ -151,24 +269,24 @@ export function changesDroppedByJoins(
 }
 
 /**
- * Joins the text in place. The first paragraph takes the survivor's start tag
+ * Joins the text in place. The first paragraph takes the keeper's start tag
  * and properties, and the boundaries between them are removed, so other
  * replacements inside the paragraphs still apply. Runs after every other
- * decision so that those made in the survivor's properties move with them.
+ * decision so that those made in the keeper's properties move with them.
  */
 export function applyParagraphJoins(
   document: OoxmlDocument,
-  joins: readonly ParagraphJoin[],
+  joins: readonly (Omit<ParagraphJoin, 'joined'> & { joined: Shell[] })[],
 ) {
-  for (const { partName, joined, survivor } of joins) {
+  for (const { partName, joined, survivor, keeper } of joins) {
     const part = requireEditablePart(document, partName)
     const { overlay } = part
     const first = joined[0]
     if (!first) continue
-    const start = survivor.paragraph.start
+    const start = keeper.paragraph.start
     const value = applyFragmentReplacements(
-      overlay.source.slice(start, survivor.headEnd),
-      takeReplacements(overlay, start, survivor.headEnd).map((item) => ({
+      overlay.source.slice(start, keeper.headEnd),
+      takeReplacements(overlay, start, keeper.headEnd).map((item) => ({
         ...item,
         start: item.start - start,
         end: item.end - start,
@@ -184,11 +302,11 @@ export function applyParagraphJoins(
         value: text,
       })
     }
-    const selfClosing = survivor.paragraph.selfClosing
+    const { selfClosing } = survivor.paragraph
     cut(
       first.paragraph.start,
       first.headEnd,
-      selfClosing ? value.replace(/\/\s*>$/u, '>') : value,
+      keeper.paragraph.selfClosing ? value.replace(/\/\s*>$/u, '>') : value,
     )
     joined.forEach((item, index) => {
       const next = joined[index + 1] ?? survivor
@@ -200,7 +318,7 @@ export function applyParagraphJoins(
       if (
         change.partName === partName &&
         change.range.start >= start &&
-        change.range.end <= survivor.headEnd
+        change.range.end <= keeper.headEnd
       ) {
         change.relocated = true
       }
