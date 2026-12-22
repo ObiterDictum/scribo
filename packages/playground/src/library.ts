@@ -11,9 +11,12 @@ import { join } from 'node:path'
 
 import type { DocumentVersionSnapshot } from '@scribo/core'
 import {
+  createInMemoryDraftStore,
   createInMemoryMilestoneStore,
+  type DraftStore,
   type Milestone,
   type MilestoneStore,
+  type SeparateDraft,
 } from '@scribo/tracker'
 
 export type DocumentInfo = {
@@ -30,6 +33,7 @@ export type Library = {
   readonly documents: ReadonlyMap<string, DocumentInfo>
   readonly history: readonly DocumentHistory[]
   readonly milestones: MilestoneStore
+  readonly drafts: DraftStore
   saveVersion(documentId: string, version: DocumentVersionSnapshot): void
   describe(documentId: string, info: DocumentInfo): void
   /** Forgets a document and every version of it. */
@@ -52,13 +56,15 @@ function readJson<T>(path: string): T {
 
 /**
  * The documents on this computer. Each has a folder holding its name
- * (`document.json`), its milestones and, for every version, a numbered .docx
- * with a .json beside it saying who saved it and when.
+ * (`document.json`), its milestones, what it is a draft of (`draft.json`) and,
+ * for every version, a numbered .docx with a .json beside it saying who saved
+ * it and when.
  */
 export function createLibrary(folder?: string): Library {
   const documents = new Map<string, DocumentInfo>()
   const history: DocumentHistory[] = []
   const milestones = new Map<string, Milestone[]>()
+  const drafts = new Map<string, SeparateDraft>()
   const versionCounts = new Map<string, number>()
 
   function load(root: string, documentId: string) {
@@ -80,7 +86,12 @@ export function createLibrary(folder?: string): Library {
     }))
     const marked = join(home, 'milestones.json')
     const loaded = existsSync(marked) ? readJson<Milestone[]>(marked) : []
+    const started = join(home, 'draft.json')
+    const draft = existsSync(started)
+      ? readJson<SeparateDraft>(started)
+      : undefined
     documents.set(documentId, info)
+    if (draft) drafts.set(documentId, draft)
     history.push({ documentId, versions })
     versionCounts.set(documentId, versions.length)
     milestones.set(documentId, loaded)
@@ -100,6 +111,7 @@ export function createLibrary(folder?: string): Library {
   }
 
   const memory = createInMemoryMilestoneStore()
+  const memoryDrafts = createInMemoryDraftStore()
 
   return {
     documents,
@@ -124,6 +136,29 @@ export function createLibrary(folder?: string): Library {
               )
               milestones.set(documentId, next)
               return structuredClone(milestone)
+            },
+          },
+
+    drafts:
+      folder === undefined
+        ? memoryDrafts
+        : {
+            async loadDraft(draftId) {
+              return structuredClone(drafts.get(draftId) ?? null)
+            },
+            async listDrafts(documentId) {
+              return structuredClone(
+                [...drafts.values()].filter(
+                  (draft) => draft.documentId === documentId,
+                ),
+              )
+            },
+            async saveDraft(draft) {
+              writeWhole(
+                join(folder, draft.draftId, 'draft.json'),
+                JSON.stringify(draft),
+              )
+              drafts.set(draft.draftId, structuredClone(draft))
             },
           },
 
@@ -157,6 +192,7 @@ export function createLibrary(folder?: string): Library {
       }
       documents.delete(documentId)
       milestones.delete(documentId)
+      drafts.delete(documentId)
       versionCounts.delete(documentId)
     },
   }

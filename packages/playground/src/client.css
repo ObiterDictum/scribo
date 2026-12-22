@@ -1543,6 +1543,29 @@ body {
   border-top: 1px solid var(--scribo-line);
 }
 
+.pg-draft-of {
+  display: grid;
+  gap: 4px;
+}
+
+.pg-draft-of .pg-muted-line .pg-text-btn {
+  display: inline;
+  font-size: inherit;
+  text-align: left;
+}
+
+.pg-draft-title {
+  color: var(--scribo-ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.pg-draft-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 4px;
+}
+
 .pg-choice {
   display: grid;
   gap: 8px;

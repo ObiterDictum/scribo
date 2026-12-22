@@ -20,6 +20,7 @@ import {
   isTrackerRefusalError,
   type CombineChoice,
   type HistoryReceipt,
+  type SeparateDraft,
   type VersionMeta as DocumentVersionMeta,
 } from '@scribo/tracker'
 import {
@@ -125,15 +126,17 @@ type UploadResult =
     }
   | { readonly ok: false; readonly response: Response }
 
-function readChoices(
-  json: string | undefined,
-): Record<string, CombineChoice> | undefined {
-  let value: unknown
+function parseJson(json: string | undefined): unknown {
   try {
-    value = JSON.parse(json ?? '')
+    return JSON.parse(json ?? '')
   } catch {
     return undefined
   }
+}
+
+function readChoices(
+  value: unknown,
+): Record<string, CombineChoice> | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return undefined
   }
@@ -174,6 +177,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
   })
   const tracker = createHistoryTracker(adapter, {
     milestones: library.milestones,
+    drafts: library.drafts,
   })
 
   function jsonResponse(
@@ -212,6 +216,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
       case 'version_id_conflict':
       case 'document_final':
       case 'milestone_conflict':
+      case 'undecided_changes':
         return 409
       case 'document_not_found':
       case 'version_not_found':
@@ -843,7 +848,7 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
     const upload = await readUpload(request)
     if (!upload.ok) return upload.response
     const { currentVersionId } = upload.fields
-    const choices = readChoices(upload.fields.choices)
+    const choices = readChoices(parseJson(upload.fields.choices))
     if (upload.baseVersionId === null || !currentVersionId || !choices) {
       return errorResponse(
         400,
@@ -883,6 +888,109 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
         document.model,
       ),
     )
+  }
+
+  /** A draft starts as a copy of the latest version, with its own history. */
+  async function handleStartDraft(documentId: string, request: Request) {
+    const info = requireDocumentInfo(documentId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const body = await readJsonObject(request)
+    if (!body.ok) return body.response
+    const authorResult = parseOptionalAuthor(body.value.author)
+    if (!authorResult.ok) {
+      return errorResponse(400, authorResult.error, 'invalid_author')
+    }
+    const author = authorResult.value
+    const versions = await adapter.listVersions(documentId)
+    const draftId = `doc_${crypto.randomUUID()}`
+    await tracker.startDraft({
+      documentId,
+      draftId,
+      reason: `Started from version ${String(versions.length)} of ${info.title}`,
+      ...authorFields(author),
+    })
+    const name = author ? `${author.name}’s draft` : 'draft'
+    const taken = new Set([...documents.values()].map(({ title }) => title))
+    let title = `${info.title} (${name})`
+    for (let count = 2; taken.has(title); count += 1) {
+      title = `${info.title} (${name} ${String(count)})`
+    }
+    library.describe(draftId, {
+      title,
+      downloadName: safeDownloadFilename(title),
+    })
+    return handleGetDocument(draftId)
+  }
+
+  /** Combines a separate draft with its document, and saves nothing. */
+  async function handleCombineDraft(draftId: string) {
+    if (!requireDocumentInfo(draftId)) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const { bytes: _bytes, ...combined } = await tracker.combineSeparateDraft({
+      draftId,
+    })
+    return jsonResponse({ combined })
+  }
+
+  async function handleSaveDraftCombined(draftId: string, request: Request) {
+    const info = requireDocumentInfo(draftId)
+    if (!info) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const body = await readJsonObject(request)
+    if (!body.ok) return body.response
+    const { draftVersionId, currentVersionId } = body.value
+    const choices = readChoices(body.value.choices)
+    if (
+      typeof draftVersionId !== 'string' ||
+      typeof currentVersionId !== 'string' ||
+      !choices
+    ) {
+      return errorResponse(
+        400,
+        'draftVersionId, currentVersionId and choices are required.',
+        'invalid_request',
+      )
+    }
+    const authorResult = parseOptionalAuthor(body.value.author)
+    if (!authorResult.ok) {
+      return errorResponse(400, authorResult.error, 'invalid_author')
+    }
+    await tracker.saveCombinedDraft({
+      draftId,
+      draftVersionId,
+      currentVersionId,
+      choices,
+      reason: `Combined with ${info.title}`,
+      ...authorFields(authorResult.value),
+    })
+    const { documentId } = (await tracker.draftOf(draftId))!
+    return handleGetDocument(documentId)
+  }
+
+  /** How a draft stands with its document, with versions by their number. */
+  async function describeDraft(draft: SeparateDraft) {
+    const numberOf = (versions: readonly DocumentVersionMeta[], id: string) =>
+      versions.findIndex(({ versionId }) => versionId === id) + 1
+    const versions = await adapter.listVersions(draft.documentId)
+    const own = await adapter.listVersions(draft.draftId)
+    const latest = own.at(-1)?.versionId
+    return {
+      draftId: draft.draftId,
+      title: documents.get(draft.draftId)?.title ?? '',
+      documentId: draft.documentId,
+      documentTitle: documents.get(draft.documentId)?.title ?? '',
+      startedFrom: numberOf(versions, draft.versionId),
+      combinedInto: draft.combined
+        ? numberOf(versions, draft.combined.versionId)
+        : null,
+      hasNewChanges: draft.combined
+        ? latest !== draft.combined.draftVersionId
+        : own.length > 1,
+    }
   }
 
   /**
@@ -1249,7 +1357,15 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
       return errorResponse(404, 'Document not found.', 'document_not_found')
     }
     const listing = await tracker.listHistory(documentId)
+    const drafts = (await tracker.listDrafts(documentId)).filter(
+      ({ draftId }) => documents.has(draftId),
+    )
+    const own = await tracker.draftOf(documentId)
     return jsonResponse({
+      drafts: await Promise.all(drafts.map(describeDraft)),
+      // The document it was started from may have been removed since.
+      draftOf:
+        own && documents.has(own.documentId) ? await describeDraft(own) : null,
       documentId: listing.documentId,
       latestVersionId: listing.latestVersionId,
       rootVersionId: listing.rootVersionId,
@@ -1537,6 +1653,10 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
           return handleReopenFile(segments[2]!, request)
         }
         if (segments[3] === 'name') return handleRename(segments[2]!, request)
+        if (segments[3] === 'drafts') {
+          return handleStartDraft(segments[2]!, request)
+        }
+        if (segments[3] === 'combine') return handleCombineDraft(segments[2]!)
       }
       if (segments.length === 3 && method === 'GET') {
         return handleGetDocument(segments[2]!)
@@ -1569,6 +1689,14 @@ export function createPlaygroundApp(folder?: string): PlaygroundApp {
         segments[3] === 'restore'
       ) {
         return handleRestoreDocument(segments[2]!, request)
+      }
+      if (
+        segments.length === 5 &&
+        method === 'POST' &&
+        segments[3] === 'combine' &&
+        segments[4] === 'save'
+      ) {
+        return handleSaveDraftCombined(segments[2]!, request)
       }
       if (method === 'POST' && segments[3] === 'returned-draft') {
         if (segments.length === 4) {
