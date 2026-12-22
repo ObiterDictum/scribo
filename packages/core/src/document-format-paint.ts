@@ -19,10 +19,15 @@ import type {
   PendingEmphasis,
 } from './document-format-types'
 
+/** A model with the formatting that is still held by position in its text. */
+export type PaintedModel = DocumentModelWire & {
+  pendingEmphasis?: readonly PendingEmphasis[]
+}
+
 export function formattedModel(
   model: DocumentModelWire,
   format: FormatDrafts,
-): DocumentModelWire {
+): PaintedModel {
   const emphasisByRun = runEmphasisIndex(format)
   const numbering = paintedNumbering(model, format)
   const paintedFormat = numbering.instances.length
@@ -30,6 +35,7 @@ export function formattedModel(
     : format
   return {
     ...model,
+    pendingEmphasis: format.emphasis,
     numbering: numbering.instances.length
       ? [...model.numbering, ...numbering.instances]
       : model.numbering,
@@ -151,20 +157,42 @@ export function formattedParagraphDraft(
   return formattedParagraph(paragraph, format, runEmphasisIndex(format))
 }
 
+type PaintedInsert = {
+  style: string | null | undefined
+  numbering: NumberingDraft | undefined
+  paragraph: ParagraphFormatDraft | undefined
+  insert: LocalInsert
+}
+
+const paintedInserts = new WeakMap<LocalInsert, PaintedInsert>()
+
 /** New paragraphs with their pending style, list and alignment to display. */
 export function formattedInserts(
   inserts: readonly LocalInsert[],
   format: FormatDrafts,
 ): LocalInsert[] {
   return inserts.map((insert) => {
+    const style = format.paragraphStyles[insert.clientId]
+    const numbering = format.numbering[insert.clientId]
+    const paragraph = format.paragraphFormats[insert.clientId]
+    const known = paintedInserts.get(insert)
+    if (
+      known &&
+      known.style === style &&
+      known.numbering === numbering &&
+      known.paragraph === paragraph
+    )
+      return known.insert
     const { styleId, preservedXmlFragments } = formattedParagraphDraft(
       insertParagraphWire(insert),
       format,
     )
-    return {
+    const painted = {
       ...insert,
       painted: { ...(styleId ? { styleId } : {}), preservedXmlFragments },
     }
+    paintedInserts.set(insert, { style, numbering, paragraph, insert: painted })
+    return painted
   })
 }
 
@@ -295,6 +323,13 @@ function formattedParagraph(
   const styleId = format.paragraphStyles[paragraph.id]
   const numbering = format.numbering[paragraph.id]
   const paragraphFormat = format.paragraphFormats[paragraph.id]
+  if (
+    styleId === undefined &&
+    !numbering &&
+    !paragraphFormat &&
+    !paragraph.runs.some((run) => emphasisByRun.has(run.id))
+  )
+    return paragraph
   return {
     ...paragraph,
     ...(styleId !== undefined

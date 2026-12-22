@@ -44,7 +44,7 @@ export {
   normaliseEditText,
 } from './document-edit-shared'
 
-export const DOCUMENT_EDIT_OPERATION_MAX_COUNT = 100
+export const DOCUMENT_EDIT_OPERATION_MAX_COUNT = 10_000
 export {
   DOCUMENT_EDIT_COLOUR_PATTERN,
   DOCUMENT_EDIT_RUN_MAX_COUNT,

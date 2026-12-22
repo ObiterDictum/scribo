@@ -11,12 +11,17 @@ export type ParagraphSelectionBinding = {
   onReplaceRange: (text: string) => void
   onDeleteRange: () => void
   onSplitRange: () => void
+  onLineBreakRange: () => void
   onCopyRange: (clipboard: DataTransfer | null) => void
   onCutRange: (clipboard: DataTransfer | null) => void
   onPasteText?: (text: string, from: number, to: number) => void
+  onDocumentEdge: (
+    edge: 'start' | 'end',
+    anchor: SelectionEndpoint | null,
+  ) => void
   onClear: () => void
   onRejectInput: () => void
-  onEscapeBlur: () => void
+  onEscapeBlur?: () => void
 }
 
 export type ParagraphSelectionHandlers = Omit<

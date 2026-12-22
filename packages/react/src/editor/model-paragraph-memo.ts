@@ -40,6 +40,35 @@ function draftsEqual(
   )
 }
 
+function emphasisEqual(
+  prev: ModelParagraphProps,
+  next: ModelParagraphProps,
+): boolean {
+  if (prev.emphasis === next.emphasis) return true
+  const own = (props: ModelParagraphProps) =>
+    (props.emphasis ?? []).filter(
+      (item) => item.paragraphId === props.paragraph.id,
+    )
+  const before = own(prev)
+  const after = own(next)
+  return (
+    before.length === after.length &&
+    before.every((item, index) => item === after[index])
+  )
+}
+
+function listMarkerEqual(
+  prev: ModelParagraphProps['listMarker'],
+  next: ModelParagraphProps['listMarker'],
+): boolean {
+  return (
+    prev === next ||
+    (prev?.text === next?.text &&
+      prev?.leftPx === next?.leftPx &&
+      prev?.hangingPx === next?.hangingPx)
+  )
+}
+
 function restoreCaretEqual(
   prev: ModelParagraphProps,
   next: ModelParagraphProps,
@@ -61,7 +90,7 @@ function modelParagraphPropsEqual(
     draftsEqual(prev, next) &&
     prev.changes === next.changes &&
     prev.pendingChanges === next.pendingChanges &&
-    prev.emphasis === next.emphasis &&
+    emphasisEqual(prev, next) &&
     prev.editing === next.editing &&
     prev.presence === next.presence &&
     prev.currentUserId === next.currentUserId &&
@@ -78,10 +107,11 @@ function modelParagraphPropsEqual(
     prev.pageStart === next.pageStart &&
     prev.pageNumber === next.pageNumber &&
     prev.selectionSegment === next.selectionSegment &&
-    prev.listMarker === next.listMarker &&
+    listMarkerEqual(prev.listMarker, next.listMarker) &&
     prev.noteMark === next.noteMark &&
     prev.noteKind === next.noteKind &&
-    prev.story === next.story &&
+    prev.story?.kind === next.story?.kind &&
+    prev.story?.partName === next.story?.partName &&
     prev.linkOverlay === next.linkOverlay &&
     prev.picture === next.picture &&
     prev.onSelectParagraph === next.onSelectParagraph &&

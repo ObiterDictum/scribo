@@ -72,6 +72,11 @@ export function EditorFindBar({
             type="text"
             value={find.replace}
             onChange={(event) => find.onReplace?.(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+              event.preventDefault()
+              if (find.canReplace) find.onReplaceOne?.()
+            }}
             placeholder="Replace with"
             aria-label="Replace in document"
             className="h-7 w-40 rounded-sm bg-fill px-2 text-caption text-ink placeholder:text-subtle focus:outline-2 focus:outline-offset-1 focus:outline-ring pointer-coarse:h-11"

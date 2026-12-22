@@ -2,7 +2,7 @@ import type { PendingRedlines } from '@scribo/core'
 import { useMemo } from 'react'
 import type { DocumentModelWire, DocumentStoryWire } from '@scribo/contracts'
 import type { DocumentPresence } from './document-presence'
-import { storyFlowParagraphIds, type LocalInsert } from '@scribo/core'
+import type { LocalInsert } from '@scribo/core'
 import { emptyFormatDrafts, type PendingEmphasis } from '@scribo/core'
 import type { ExtraRuns } from '@scribo/core'
 import {
@@ -20,6 +20,7 @@ import type { PageFloat, PageTextBox } from '@scribo/core'
 import type { ParagraphLinkOverlay } from '@scribo/core'
 import {
   cachedDocumentNoteNumbers,
+  cachedFlow,
   cachedListMarkers,
   cachedModelDerived,
 } from './model-derived-cache'
@@ -28,10 +29,7 @@ import { useLatestCallback } from '../use-latest-callback'
 import type { ParagraphWordEdit } from './model-paragraph'
 import { NoteNumbersContext, type ParagraphSelectionRange } from './model-run'
 import { PageOverlays, renderBlock } from './model-page-blocks'
-import {
-  paragraphNeighborResolver,
-  type VerticalCaretColumn,
-} from '@scribo/core'
+import type { VerticalCaretColumn } from '@scribo/core'
 import type { ParagraphSelectionHandlers } from './paragraph-editor'
 import type { PictureInteraction } from './picture-frame'
 import { PageMarginBand, type EditableMargin } from './page-margin-band'
@@ -160,18 +158,12 @@ function ModelPage({
     pendingRedlines,
   )
 
-  const { order, neighbors } = useMemo(() => {
-    const order = storyFlowParagraphIds(story, inserts, deletedParagraphIds)
-    const neighbors = paragraphNeighborResolver({
-      model,
-      extraRuns,
-      inserts,
-      deletedParagraphIds,
-      paragraphs: story?.paragraphs ?? [],
-      order,
-    })
-    return { order, neighbors }
-  }, [model, story, extraRuns, inserts, deletedParagraphIds])
+  const { order, neighbors } = cachedFlow(
+    model,
+    extraRuns,
+    inserts,
+    deletedParagraphIds,
+  )
   const latestNeighbors = useLatestCallback(neighbors)
 
   const headers = marginStories(

@@ -1,5 +1,10 @@
 import { useParagraphFocus } from './paragraph-focus'
-import { arrowKey, printableKey, moveInlineSelection } from './paragraph-keys'
+import {
+  arrowKey,
+  extendedEndpoint,
+  moveInlineSelection,
+  printableKey,
+} from './paragraph-keys'
 import { useRef } from 'react'
 import type { CSSProperties } from 'react'
 import { cn } from '../ui'
@@ -122,8 +127,9 @@ export function ParagraphEditor({
     const from = editable(node.selectionStart)
     const to = editable(node.selectionEnd)
     if (selection?.active) {
-      if (data.length > 0) selection.onPasteText?.(data, from, to)
-      else selection.onRejectInput()
+      if (data.length === 0) selection.onRejectInput()
+      else if (selection.onPasteText) selection.onPasteText(data, from, to)
+      else selection.onReplaceRange(data)
       return true
     }
     if (!selection?.onPasteText || data.length === 0) return false
@@ -243,6 +249,41 @@ export function ParagraphEditor({
             : null
         if (!verticalKey) clearColumn()
         if (
+          selection &&
+          lineJump &&
+          !event.altKey &&
+          (event.ctrlKey || event.metaKey)
+        ) {
+          event.preventDefault()
+          selection.onDocumentEdge(
+            event.key === 'Home' ? 'start' : 'end',
+            event.shiftKey
+              ? { paragraphId, offset: focusEnd(node).anchor }
+              : null,
+          )
+          return
+        }
+        if (
+          selection &&
+          event.shiftKey &&
+          (lineJump || (arrow && (event.ctrlKey || event.altKey)))
+        ) {
+          const { anchor, focus } = focusEnd(node)
+          const step = extendedEndpoint(event.key, {
+            paragraphId,
+            text,
+            lines,
+            offset: selection.active ? (selectionFocus ?? focus) : focus,
+            previous,
+            next,
+          })
+          if (selection.active || step.paragraphId !== paragraphId) {
+            event.preventDefault()
+            selection.onExtend(step, { paragraphId, offset: anchor })
+            return
+          }
+        }
+        if (
           moveInlineSelection(event, {
             projection,
             text,
@@ -314,7 +355,7 @@ export function ParagraphEditor({
         if (event.key === 'Enter' && selection?.active) {
           if (event.ctrlKey || event.altKey || event.metaKey) return
           event.preventDefault()
-          if (event.shiftKey) selection.onReplaceRange('\n')
+          if (event.shiftKey) selection.onLineBreakRange()
           else selection.onSplitRange()
           return
         }

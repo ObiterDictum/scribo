@@ -161,8 +161,10 @@ type Notice = {
   readonly kind: 'ok' | 'warn' | 'error' | 'info'
   readonly title: string
   readonly detail?: string
-  readonly action?: { readonly label: string; readonly run: () => void }
+  readonly actions?: readonly NoticeAction[]
 }
+
+type NoticeAction = { readonly label: string; readonly run: () => void }
 
 type PanelTab = 'history' | 'compare' | 'authorship' | 'info'
 
@@ -654,17 +656,27 @@ function App() {
     })
   }
 
+  const keepCopyAction: NoticeAction = {
+    label: 'Save mine as a copy',
+    run: () => void saveCopy(),
+  }
+
   function conflictNotice(): Notice {
     return {
       kind: 'error',
       title: 'Someone saved a newer version',
-      detail: 'Reload to continue.',
-      action: { label: 'Reload', run: () => void reloadLatest() },
+      ...(pendingOpsRef.current.length > 0
+        ? { detail: 'Your edits are not saved yet.' }
+        : {}),
+      actions: [
+        ...(pendingOpsRef.current.length > 0 ? [keepCopyAction] : []),
+        { label: 'Open the newer version', run: () => void reloadLatest() },
+      ],
     }
   }
 
   function showConflict() {
-    setConflictBanner('Someone saved a newer version — reload to continue')
+    setConflictBanner('Someone saved a newer version')
     setNotice(conflictNotice())
   }
 
@@ -792,14 +804,17 @@ function App() {
     )
   }
 
-  async function openProfile(profileId: string) {
+  const openProfile = (profileId: string) =>
+    openNew('/api/documents/from-profile', { profileId })
+
+  async function openNew(path: string, body: Record<string, unknown> = {}) {
     if (busyRef.current || !confirmDiscard()) return
     markBusy(true)
     setNotice(null)
     try {
       const data = await api<DocumentPayload>(
-        '/api/documents/from-profile',
-        jsonOptions({ profileId, ...authorFields() }),
+        path,
+        jsonOptions({ ...body, ...authorFields() }),
       )
       applyDocumentResponse(data)
       setNotice({
@@ -807,7 +822,7 @@ function App() {
         title: `Opened ${data.title}`,
       })
     } catch (error) {
-      showError(error, 'Could not load profile')
+      showError(error, 'Could not open the document')
     } finally {
       markBusy(false)
     }
@@ -923,6 +938,45 @@ function App() {
     }
   }
 
+  function editPayload(
+    doc: DocumentPayload,
+    operations: readonly DocumentEditOperation[],
+  ) {
+    const trimmedReason = reason.trim()
+    return {
+      baseVersionId: doc.version.versionId,
+      operations,
+      trackChanges,
+      ...authorFields(),
+      ...(trimmedReason ? { reason: trimmedReason } : {}),
+    }
+  }
+
+  /** Keeps edits that can't be saved here as a document of their own. */
+  async function saveCopy() {
+    const doc = activeDocRef.current
+    const operations = pendingOpsRef.current
+    if (!doc || busyRef.current || operations.length === 0) return
+    markBusy(true)
+    try {
+      const data = await api<DocumentPayload>(
+        documentPath(doc.documentId, '/edits'),
+        jsonOptions({ ...editPayload(doc, operations), asCopy: true }),
+      )
+      applyDocumentResponse(data)
+      void refreshDocumentsList()
+      setNotice({
+        kind: 'ok',
+        title: 'Saved as a copy',
+        detail: 'You are now editing the copy.',
+      })
+    } catch (error) {
+      showError(error, 'Couldn’t save a copy')
+    } finally {
+      markBusy(false)
+    }
+  }
+
   async function saveEdit() {
     const doc = activeDocRef.current
     if (!doc || saving || busyRef.current) return
@@ -938,19 +992,12 @@ function App() {
     setSaving(true)
     markBusy(true)
     try {
-      const payload: Record<string, unknown> = {
-        baseVersionId: doc.version.versionId,
-        operations,
-        trackChanges,
-        ...authorFields(),
-      }
-      const trimmedReason = reason.trim()
-      if (trimmedReason) payload.reason = trimmedReason
       const data = await api<DocumentPayload>(
         documentPath(doc.documentId, '/edits'),
-        jsonOptions(payload),
+        jsonOptions(editPayload(doc, operations)),
       )
       applyDocumentResponse(data, { keepEditor: true })
+      if (data.title !== doc.title) void refreshDocumentsList()
       const savedVersion =
         versionNumber(data.versions, data.version.versionId) ??
         data.versions.length
@@ -961,7 +1008,18 @@ function App() {
     } catch (error) {
       const apiError = error as ApiError
       if (apiError.status === 409 && apiError.code === 'document_final') {
-        await reloadAfterFinalRefusal()
+        setNotice({
+          kind: 'warn',
+          title: 'This document is final',
+          detail: 'Your edits can’t be saved to it.',
+          actions: [
+            keepCopyAction,
+            {
+              label: 'Discard my edits',
+              run: () => void reloadLatest(),
+            },
+          ],
+        })
       } else if (
         apiError.status === 409 &&
         apiError.code === 'stale_base_version'
@@ -2075,6 +2133,33 @@ function App() {
           width: newMenuAnchor.width,
         }}
       >
+        <button
+          type="button"
+          role="menuitem"
+          className="pg-menu-item pg-menu-item-row"
+          disabled={busy}
+          onClick={() => {
+            setNewMenuOpen(false)
+            void openNew('/api/documents/blank')
+          }}
+        >
+          <IconPlus size={15} />
+          <span className="pg-menu-title">Blank document</span>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          className="pg-menu-item pg-menu-item-row"
+          disabled={busy}
+          onClick={() => {
+            setNewMenuOpen(false)
+            fileInputRef.current?.click()
+          }}
+        >
+          <IconUpload size={15} />
+          <span className="pg-menu-title">Upload .docx…</span>
+        </button>
+        <div className="pg-menu-divider" role="separator" />
         <p className="pg-menu-label">From a sample</p>
         {profiles.length === 0 ? (
           <p className="pg-hint pg-menu-empty">Loading samples…</p>
@@ -2096,20 +2181,6 @@ function App() {
             <span className="pg-menu-desc">{profile.description}</span>
           </button>
         ))}
-        <div className="pg-menu-divider" role="separator" />
-        <button
-          type="button"
-          role="menuitem"
-          className="pg-menu-item pg-menu-item-row"
-          disabled={busy}
-          onClick={() => {
-            setNewMenuOpen(false)
-            fileInputRef.current?.click()
-          }}
-        >
-          <IconUpload size={15} />
-          <span className="pg-menu-title">Upload .docx…</span>
-        </button>
       </div>
     )
   }
@@ -2215,7 +2286,7 @@ function App() {
                 onClick={toggleNewMenu}
               >
                 <IconPlus size={15} />
-                <span>New from sample…</span>
+                <span>New document</span>
               </button>
               <section aria-labelledby="pg-documents-heading">
                 <h2 id="pg-documents-heading" className="pg-section-title">
@@ -2373,15 +2444,16 @@ function App() {
               {notice.detail ? (
                 <span className="pg-toast-detail">{notice.detail}</span>
               ) : null}
-              {notice.action ? (
+              {notice.actions?.map((action) => (
                 <button
+                  key={action.label}
                   type="button"
                   className="pg-toast-action"
-                  onClick={() => notice.action?.run()}
+                  onClick={action.run}
                 >
-                  {notice.action.label}
+                  {action.label}
                 </button>
-              ) : null}
+              ))}
             </div>
             <button
               type="button"

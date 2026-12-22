@@ -27,7 +27,7 @@ import {
 import {
   flowIds,
   insertRuns,
-  resolveInsertAnchor,
+  insertAnchorResolver,
   type LocalInsert,
 } from './document-story-flow'
 import {
@@ -191,13 +191,14 @@ export function collectEditOperations(
       deleted,
     ),
   )
+  const anchorOf = insertAnchorResolver(insertById, realIds)
   for (const id of insertOrder) {
     const insert = insertById.get(id)
     if (!insert) continue
     const style = format.paragraphStyles[insert.clientId]
     const numbering = format.numbering[insert.clientId]
     const paragraphFormat = format.paragraphFormats[insert.clientId]
-    const anchor = resolveInsertAnchor(insert, insertById, realIds)
+    const anchor = anchorOf(insert)
     const before = insert.beforeParagraphId !== undefined
     operations.push({
       type: before ? 'insert_paragraph_before' : 'insert_paragraph_after',

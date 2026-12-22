@@ -1,6 +1,9 @@
 import type { DocumentModelWire, DocumentStoryWire } from '@scribo/contracts'
 import {
   documentListMarkers,
+  paragraphNeighborResolver,
+  storyFlowParagraphIds,
+  type ExtraRuns,
   modelWithPendingParagraphs,
   pendingParagraphDeletion,
   type LocalInsert,
@@ -90,4 +93,35 @@ export function cachedListMarkers(
   )
   latestListMarkers = { input, markers }
   return markers
+}
+
+type FlowInput = [
+  model: DocumentModelWire,
+  extraRuns: ExtraRuns | undefined,
+  inserts: LocalInsert[],
+  deletedParagraphIds: string[],
+]
+type Flow = {
+  order: string[]
+  neighbors: ReturnType<typeof paragraphNeighborResolver>
+}
+let latestFlow: { input: FlowInput; flow: Flow } | undefined
+
+/** The order paragraphs are read in; every page asks for the same one. */
+export function cachedFlow(...input: FlowInput): Flow {
+  if (latestFlow?.input.every((item, index) => item === input[index]))
+    return latestFlow.flow
+  const [model, extraRuns, inserts, deletedParagraphIds] = input
+  const { story } = cachedModelDerived(model)
+  const order = storyFlowParagraphIds(story, inserts, deletedParagraphIds)
+  const neighbors = paragraphNeighborResolver({
+    model,
+    extraRuns,
+    inserts,
+    deletedParagraphIds,
+    paragraphs: story?.paragraphs ?? [],
+    order,
+  })
+  latestFlow = { input, flow: { order, neighbors } }
+  return latestFlow.flow
 }

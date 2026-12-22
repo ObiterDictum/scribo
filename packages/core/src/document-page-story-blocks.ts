@@ -5,11 +5,17 @@ import {
 } from './document-story-flow'
 import type { StoryBlock } from './document-page-tables'
 
+/**
+ * Puts new paragraphs in place. `removed` paragraphs are left out here, not by
+ * the caller, because new paragraphs may follow them. New paragraphs that are
+ * already among the blocks stay where they are.
+ */
 export function storyBlocksWithInserts(
   blocks: StoryBlock[],
   inserts: LocalInsert[],
+  removed: ReadonlySet<string> = new Set(),
 ): StoryBlock[] {
-  if (inserts.length === 0) return blocks
+  if (inserts.length === 0 && removed.size === 0) return blocks
   const insertById = new Map(inserts.map((item) => [item.clientId, item]))
   const hostIds: string[] = []
   const hostBlock = new Map<string, StoryBlock>()
@@ -26,8 +32,9 @@ export function storyBlocksWithInserts(
   }
   const seen = new Set<StoryBlock>()
   const result: StoryBlock[] = []
-  for (const id of flowIds(hostIds, inserts)) {
-    const insert = insertById.get(id)
+  const pending = inserts.filter((item) => !hostBlock.has(item.clientId))
+  for (const id of flowIds(hostIds, pending)) {
+    const insert = hostBlock.has(id) ? undefined : insertById.get(id)
     if (insert) {
       result.push({
         type: 'paragraph',
@@ -37,6 +44,7 @@ export function storyBlocksWithInserts(
     }
     const block = hostBlock.get(id)
     if (!block || seen.has(block)) continue
+    if (block.type === 'paragraph' && removed.has(id)) continue
     seen.add(block)
     result.push(block)
   }

@@ -8,7 +8,12 @@ import type {
 } from '@scribo/contracts'
 import type { ExtraRuns } from './document-word-edits'
 import { effectiveParagraph } from './document-model-text'
+import {
+  projectRangeEmphasis,
+  type PaintedModel,
+} from './document-format-paint'
 import { countLines, firstLineIndentPx } from './document-page-flow'
+import { fontFrom, paragraphFont, type TextFont } from './document-text-font'
 import {
   drawingFloat,
   paragraphAnchorXml,
@@ -49,6 +54,7 @@ export type ParagraphMeasure = {
   face: ParagraphFace
   linePx: number
   fontSize: number
+  font: TextFont | undefined
   indent: number
   textIndentPx: number
   imagePx: number
@@ -64,6 +70,7 @@ type Measured = {
   changes: DocumentModelWire['changes']
   stories: DocumentModelWire['stories']
   pending: PendingRedlines | undefined
+  emphasis: string
   measure: ParagraphMeasure
 }
 
@@ -88,7 +95,7 @@ function watchFontLoads() {
 
 export function paragraphMeasure(
   source: DocumentParagraphWire,
-  model: DocumentModelWire,
+  model: PaintedModel,
   drafts: Record<string, string> | undefined,
   extraRuns: ExtraRuns,
   pendingRedlines?: PendingRedlines,
@@ -99,6 +106,10 @@ export function paragraphMeasure(
     drafts,
     extraRuns[source.id] ?? [],
   )
+  const emphasis = (model.pendingEmphasis ?? []).filter(
+    (item) => item.paragraphId === paragraph.id,
+  )
+  const emphasisKey = emphasis.length > 0 ? JSON.stringify(emphasis) : ''
   const cached = measured.get(paragraph)
   if (
     cached &&
@@ -106,13 +117,14 @@ export function paragraphMeasure(
     cached.numbering === model.numbering &&
     cached.changes === model.changes &&
     cached.stories === model.stories &&
-    cached.pending === pendingRedlines
+    cached.pending === pendingRedlines &&
+    cached.emphasis === emphasisKey
   ) {
     return cached.measure
   }
   const partName = paragraphPartName(model, source)
   const projection = inlineChanges(
-    paragraph,
+    projectRangeEmphasis(paragraph, emphasis),
     model.changes,
     partName,
     pendingParagraphChanges(pendingRedlines, paragraph.id, partName),
@@ -132,6 +144,7 @@ export function paragraphMeasure(
     face,
     linePx,
     fontSize: face.run.fontSizePx ?? linePx,
+    font: paragraphFont(projection.paragraph, face, model.styles),
     indent:
       (list?.leftPx ?? face.indentLeftPx ?? 0) + (face.indentRightPx ?? 0),
     textIndentPx: firstLineIndentPx(face, Boolean(list)),
@@ -150,6 +163,7 @@ export function paragraphMeasure(
     changes: model.changes,
     stories: model.stories,
     pending: pendingRedlines,
+    emphasis: emphasisKey,
     measure,
   })
   return measure
@@ -207,7 +221,7 @@ export function paragraphLineCount(
     measure.text.slice(offset),
     measure.fontSize,
     widthPx,
-    measure.face.run.fontFamily,
+    fontFrom(measure.font, offset),
     textIndentPx,
   )
   if (measure.lineCounts.size >= MAX_LINE_COUNTS) measure.lineCounts.clear()

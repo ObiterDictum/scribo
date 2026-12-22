@@ -23,7 +23,7 @@ import {
   conflictingStructure,
   structuralKindNoun,
 } from './document-structure-conflicts'
-import { resolveInsertAnchor } from './document-story-flow'
+import { insertAnchorResolver } from './document-story-flow'
 import {
   isTableOfContentsHeading,
   tableOfContentsAnchorBlock,
@@ -193,9 +193,7 @@ export function partitionStructureSlots({
         state.inserts.map((item) => [item.clientId, item]),
       )
       insertAnchors = new Set(
-        keep.inserts.map((insert) =>
-          resolveInsertAnchor(insert, insertById, paragraphIds),
-        ),
+        keep.inserts.map(insertAnchorResolver(insertById, paragraphIds)),
       )
     }
     const refreshBlock =

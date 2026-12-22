@@ -59,34 +59,3 @@ export function paintedTextOffset(
   }
   return Number(line.getAttribute('data-line-from')) + count
 }
-
-/** A mouse selection made in the page, when it stays in one paragraph. */
-export function selectedParagraphText(
-  root: Element,
-):
-  | { paragraph: HTMLElement; from: number; to: number; backward: boolean }
-  | undefined {
-  const selection = window.getSelection()
-  const { anchorNode, focusNode } = selection ?? {}
-  if (!selection || selection.isCollapsed || !anchorNode || !focusNode) return
-  const paragraph = anchorNode.parentElement?.closest('[data-paragraph-id]')
-  if (
-    !(paragraph instanceof HTMLElement) ||
-    !root.contains(paragraph) ||
-    !paragraph.contains(focusNode)
-  )
-    return
-  const anchor = paintedTextOffset(
-    paragraph,
-    anchorNode,
-    selection.anchorOffset,
-  )
-  const focus = paintedTextOffset(paragraph, focusNode, selection.focusOffset)
-  if (anchor === undefined || focus === undefined || anchor === focus) return
-  return {
-    paragraph,
-    from: Math.min(anchor, focus),
-    to: Math.max(anchor, focus),
-    backward: focus < anchor,
-  }
-}

@@ -15,8 +15,10 @@ import {
 import {
   applyInsertEmphasis,
   applyPasteText,
+  applyReplaceSegments,
   applyWordEdit,
   blockText,
+  carryEmphasis,
   collectEditOperations,
   documentDefaultFace,
   documentFormatToolbar,
@@ -42,7 +44,12 @@ import {
   paragraphPlainText,
   rulerContextFor,
   storyBlocks,
+  storyBlocksWithInserts,
   storyFlowOrder,
+  wordEditSpan,
+  type EditorCaret,
+  type EditorResult,
+  type EditSpan,
   type EditorState,
   type EmphasisPatch,
   type FormatDrafts,
@@ -51,6 +58,8 @@ import {
   type ParagraphRange,
 } from '@scribo/core'
 import {
+  ListBullets,
+  ListNumbers,
   TextAa,
   TextAlignCenter,
   TextAlignJustify,
@@ -60,6 +69,7 @@ import {
   TextItalic,
   TextStrikethrough,
   TextUnderline,
+  TreeStructure,
 } from '../ui/icons'
 import {
   useWorkspaceDraftHistory,
@@ -109,6 +119,7 @@ import {
 import { EditorIconButton, EditorSelect } from './editor-controls'
 import { refocusCaret, revealParagraph } from './document-actions'
 import { useToolbarLayout } from './toolbar-layout'
+import { useDocumentSelection } from './use-document-selection'
 
 type EditingKind = 'document' | 'header' | 'footer' | 'footnotes'
 
@@ -230,6 +241,16 @@ function useZoomScrollAnchor(
     }
     anchor.current = { zoom, scrollTop: desk.scrollTop }
   }, [deskRef, zoom])
+}
+
+/** The word a position is inside of, not one it is only at the edge of. */
+function wordAround(text: string, offset: number) {
+  const before =
+    /[\p{L}\p{N}\p{M}_'’]*$/u.exec(text.slice(0, offset))?.[0] ?? ''
+  const after = /^[\p{L}\p{N}\p{M}_'’]*/u.exec(text.slice(offset))?.[0] ?? ''
+  return before && after
+    ? { from: offset - before.length, to: offset + after.length }
+    : undefined
 }
 
 function safeCssEscape(value: string) {
@@ -368,7 +389,13 @@ export function ScriboEditor({
     paragraphId: string
     offset: number
   } | null>(null)
-  const [selection, setSelection] = useState<SelectionState | null>(null)
+  const [fieldSelection, setFieldSelection] = useState<SelectionState | null>(
+    null,
+  )
+  const [typingFormat, setTypingFormat] = useState<
+    (EditorCaret & { patch: EmphasisPatch }) | null
+  >(null)
+  const [notice, setNotice] = useState<string | null>(null)
   const [editingKind, setEditingKind] = useState<EditingKind>('document')
   const [internalRuler, setInternalRuler] = useState(true)
   const [internalZoom, setInternalZoom] = useState(100)
@@ -387,6 +414,7 @@ export function ScriboEditor({
     matchCase: false,
     wholeWord: false,
   })
+  const [replaceText, setReplaceText] = useState('')
   const [findIndex, setFindIndex] = useState<number | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [formattingOpen, setFormattingOpen] = useState(false)
@@ -435,7 +463,8 @@ export function ScriboEditor({
       order(model, [], []),
     )
     setSession(currentSession)
-    setSelection(null)
+    documentSelection.clear()
+    setFieldSelection(null)
     setSelectedParagraphId(saved ?? firstParagraphId)
     setRestoreCaret((caret) =>
       saved && caret?.paragraphId === selectedParagraphId
@@ -460,15 +489,23 @@ export function ScriboEditor({
 
   const history = useWorkspaceDraftHistory()
   const historyModel = useRef(model)
+  const lastRecorded = useRef<Pick<EditorSession, 'editor' | 'format'> | null>(
+    null,
+  )
   const recordHistory = useLatestCallback((edit?: HistoryEdit) => {
     if (historyModel.current !== model) {
       historyModel.current = model
       history.clear()
     }
+    // One command can change several paragraphs; it is one step to undo.
+    const last = lastRecorded.current
+    if (last?.editor === editorState && last.format === formatDrafts) return
+    lastRecorded.current = { editor: editorState, format: formatDrafts }
     history.record(draftSnapshot(editorState, formatDrafts), edit)
   })
   const commitEditorState = (next: EditorState, edit?: HistoryEdit) => {
     recordHistory(edit)
+    setNotice(null)
     applyEditorState(next)
   }
   const updateFormat = (update: (current: FormatDrafts) => FormatDrafts) => {
@@ -501,7 +538,8 @@ export function ScriboEditor({
     const { drafts, inserts, deletedParagraphIds, extraRuns, format } = snapshot
     const editor = { drafts, inserts, deletedParagraphIds, extraRuns }
     setSession({ model, editor, format })
-    setSelection(null)
+    documentSelection.clear()
+    setFieldSelection(null)
     if (selectedParagraphId === null) return
     const before = storyFlowOrder(
       model,
@@ -589,11 +627,12 @@ export function ScriboEditor({
 
   const selectParagraph = useLatestCallback(
     (paragraphId: string, offset?: number) => {
+      documentSelection.clear()
       setSelectedParagraphId(paragraphId)
       if (offset !== undefined) {
         setRestoreCaret({ paragraphId, offset })
       }
-      setSelection((current) =>
+      setFieldSelection((current) =>
         current && current.paragraphId === paragraphId ? current : null,
       )
     },
@@ -604,21 +643,23 @@ export function ScriboEditor({
   })
 
   const moveCaret = useLatestCallback((paragraphId: string, offset: number) => {
+    documentSelection.clear()
     setSelectedParagraphId(paragraphId)
     setRestoreCaret({ paragraphId, offset })
-    setSelection((current) =>
+    setFieldSelection((current) =>
       current && current.paragraphId === paragraphId ? current : null,
     )
   })
 
   const handleTextSelection = useLatestCallback(
     (paragraphId: string, from: number, to: number) => {
+      if (documentSelection.selection) return
       setSelectedParagraphId(paragraphId)
       if (from === to) {
-        setSelection(null)
+        setFieldSelection(null)
         setRestoreCaret({ paragraphId, offset: from })
       } else {
-        setSelection({
+        setFieldSelection({
           paragraphId,
           from: Math.min(from, to),
           to: Math.max(from, to),
@@ -626,6 +667,93 @@ export function ScriboEditor({
       }
     },
   )
+
+  const placeCaret = (caret: EditorCaret) => {
+    setFieldSelection(null)
+    setSelectedParagraphId(caret.paragraphId)
+    setRestoreCaret({ paragraphId: caret.paragraphId, offset: caret.offset })
+  }
+
+  const typingPatchAt = (caret: EditorCaret | null) =>
+    typingFormat &&
+    typingFormat.paragraphId === caret?.paragraphId &&
+    typingFormat.offset === caret.offset
+      ? typingFormat.patch
+      : undefined
+
+  /** Applies an edit; paragraphs it adds take after the one it started in. */
+  const commitResult = (
+    result: EditorResult,
+    source: { paragraphId: string; atEnd: boolean },
+    span: EditSpan,
+    edit: HistoryEdit,
+  ) => {
+    const patch = typingPatchAt(span.start)
+    const carried = carryEmphasis({
+      model,
+      before: editorState,
+      result,
+      span,
+      format: formatDrafts,
+      typing: patch,
+    })
+    commitEditorState(carried.state, edit)
+    updateFormat(() => carried.format)
+    // Formatting chosen before Enter applies to the paragraph it starts.
+    const typed =
+      result.caret.paragraphId === span.start.paragraphId &&
+      result.caret.offset > span.start.offset
+    setTypingFormat(patch && !typed ? { ...result.caret, patch } : null)
+    const known = new Set(editorState.inserts.map((item) => item.clientId))
+    const added = result.state.inserts
+      .map((item) => item.clientId)
+      .filter((id) => !known.has(id))
+    const stored = editableOrInsertParagraph(
+      model,
+      editorState.inserts,
+      source.paragraphId,
+    )
+    if (stored && added.length > 0)
+      updateFormat((current) =>
+        inheritParagraphFormat(
+          model,
+          current,
+          formattedParagraphDraft(stored, current),
+          added,
+          source.atEnd,
+        ),
+      )
+    placeCaret(result.caret)
+  }
+
+  const documentSelection = useDocumentSelection({
+    model,
+    state: editorState,
+    paragraphId: selectedParagraphId,
+    readOnly,
+    desk: deskRef,
+    anchor: fieldSelection
+      ? {
+          paragraphId: fieldSelection.paragraphId,
+          offset: fieldSelection.from,
+        }
+      : restoreCaret,
+    newId: newDraftId,
+    onPlaceCaret: placeCaret,
+    onCommit: (result, start, end) => {
+      const length = blockText(model, editorState, start.paragraphId).length
+      commitResult(
+        result,
+        {
+          paragraphId: start.paragraphId,
+          atEnd: start.offset > 0 && start.offset >= length,
+        },
+        { start, end },
+        { kind: 'structural' },
+      )
+    },
+    onRefused: setNotice,
+  })
 
   const handleWordEdit = useLatestCallback((edit: ParagraphWordEdit) => {
     if (readOnly) return
@@ -658,30 +786,14 @@ export function ScriboEditor({
           )
         : applyWordEdit(model, editorState, edit, newDraftId())
     if (result) {
-      commitEditorState(
-        result.state,
+      commitResult(
+        result,
+        { paragraphId, atEnd: to >= length },
+        wordEditSpan(model, editorState, edit, result.caret),
         edit.type === 'replace' && edit.from === edit.to && !pasted
-          ? {
-              kind: 'typing',
-              paragraphId: edit.paragraphId,
-              inserted: edit.insert ?? '',
-            }
+          ? { kind: 'typing', paragraphId, inserted: insert ?? '' }
           : { kind: 'structural' },
       )
-      const known = new Set(editorState.inserts.map((item) => item.clientId))
-      const added = result.state.inserts
-        .map((item) => item.clientId)
-        .filter((id) => !known.has(id))
-      if (source && added.length > 0)
-        updateFormat((current) =>
-          inheritParagraphFormat(model, current, source, added, to >= length),
-        )
-      setSelection(null)
-      setSelectedParagraphId(result.caret.paragraphId)
-      setRestoreCaret({
-        paragraphId: result.caret.paragraphId,
-        offset: result.caret.offset,
-      })
     }
     onWordEdit?.(edit)
   })
@@ -786,21 +898,20 @@ export function ScriboEditor({
     [view, webWidthPx],
   )
 
-  const blocks = useMemo(() => {
-    const story = documentStory(painted)
-    if (!story) return undefined
-    const source = storyBlocks(story)
-    if (editorState.deletedParagraphIds.length === 0) return source
-    const deleted = new Set(editorState.deletedParagraphIds)
-    return source.filter(
-      (block) => block.type !== 'paragraph' || !deleted.has(block.paragraph.id),
-    )
-  }, [painted, editorState.deletedParagraphIds])
-
   const paintedInserts = useMemo(
     () => formattedInserts(editorState.inserts, formatDrafts),
     [editorState.inserts, formatDrafts],
   )
+
+  const blocks = useMemo(() => {
+    const story = documentStory(painted)
+    if (!story) return undefined
+    return storyBlocksWithInserts(
+      storyBlocks(story),
+      paintedInserts,
+      new Set(editorState.deletedParagraphIds),
+    )
+  }, [painted, paintedInserts, editorState.deletedParagraphIds])
 
   const pages = useMemo(
     () =>
@@ -902,7 +1013,14 @@ export function ScriboEditor({
     }
   }, [painted, pages.length, editorState, model])
 
+  const { segments: selectedSegments } = documentSelection
+  const selection: SelectionState | null = documentSelection.selection
+    ? (selectedSegments.find(({ from, to }) => to > from) ?? null)
+    : fieldSelection
+
   const formatTarget: FormatTarget = useMemo(() => {
+    if (selectedSegments.length > 0)
+      return { kind: 'selection', ranges: selectedSegments }
     if (selection && selection.from !== selection.to) {
       return {
         kind: 'selection',
@@ -916,18 +1034,42 @@ export function ScriboEditor({
       }
     }
     const paragraphId = selectedParagraphId ?? ''
-    const caret =
+    const offset =
       restoreCaret?.paragraphId === paragraphId ? restoreCaret.offset : 0
-    return { kind: 'caret', paragraphId, from: caret, to: caret }
-  }, [selection, selectedParagraphId, restoreCaret])
+    const word = wordAround(blockText(model, editorState, paragraphId), offset)
+    if (word) return { kind: 'selection', ranges: [{ paragraphId, ...word }] }
+    return { kind: 'caret', paragraphId, from: offset, to: offset }
+  }, [
+    model,
+    editorState,
+    selection,
+    selectedSegments,
+    selectedParagraphId,
+    restoreCaret,
+  ])
 
   const handleInsertEmphasis = useLatestCallback(
     (range: ParagraphRange, patch: EmphasisPatch) => {
       if (readOnly) return
-      commitEditorState(applyInsertEmphasis(model, editorState, range, patch))
+      recordHistory()
+      // Called once for each new paragraph in the selection.
+      setSession((current) => ({
+        model,
+        format: current.model === model ? current.format : EMPTY_FORMAT,
+        editor: applyInsertEmphasis(
+          model,
+          current.model === model ? current.editor : EMPTY_EDITOR_STATE,
+          range,
+          patch,
+        ),
+      }))
     },
   )
 
+  const caret =
+    formatTarget.kind === 'caret' && formatTarget.paragraphId
+      ? { paragraphId: formatTarget.paragraphId, offset: formatTarget.from }
+      : null
   const format = useMemo(
     () =>
       documentFormatToolbar(
@@ -941,6 +1083,12 @@ export function ScriboEditor({
         editorState.extraRuns,
         editorState.inserts,
         handleInsertEmphasis,
+        caret
+          ? {
+              patch: typingPatchAt(caret) ?? {},
+              onChange: (patch) => setTypingFormat({ ...caret, patch }),
+            }
+          : undefined,
       ),
     [
       painted,
@@ -953,6 +1101,7 @@ export function ScriboEditor({
       editorState.extraRuns,
       editorState.inserts,
       handleInsertEmphasis,
+      typingFormat,
     ],
   )
 
@@ -999,14 +1148,14 @@ export function ScriboEditor({
     findIndex === null
       ? undefined
       : findMatches[Math.min(findIndex, findMatches.length - 1)]
-  const matchSegments = useMemo(
+  const paintedSegments = useMemo(
     () =>
       new Map(
-        findOpen && currentMatch
-          ? [[currentMatch.paragraphId, currentMatch] as const]
-          : [],
+        (findOpen && currentMatch ? [currentMatch] : selectedSegments).map(
+          (segment) => [segment.paragraphId, segment] as const,
+        ),
       ),
-    [findOpen, currentMatch],
+    [findOpen, currentMatch, selectedSegments],
   )
   const matchLabel =
     findQuery.length === 0
@@ -1041,8 +1190,42 @@ export function ScriboEditor({
     requestAnimationFrame(refocusCaret)
   })
 
+  const replaceMatches = (matches: readonly FindMatch[]) => {
+    if (readOnly) return
+    const result = applyReplaceSegments(
+      model,
+      editorState,
+      matches,
+      replaceText,
+    )
+    if (result) commitEditorState(result.state, { kind: 'structural' })
+  }
+
   const findToolbar: DocumentFindToolbar = {
     query: findQuery,
+    replace: replaceText,
+    canReplace: findMatches.length > 0,
+    onReplace: setReplaceText,
+    onReplaceOne: () => {
+      if (!currentMatch) {
+        goToMatch(1)
+        return
+      }
+      const index = findMatches.indexOf(currentMatch)
+      replaceMatches([currentMatch])
+      // The match is gone, so the same place in the list is now the next one,
+      // unless the new text matches as well.
+      const again = findMatchesInText(
+        currentMatch.paragraphId,
+        replaceText,
+        findQuery,
+        findOptions,
+      ).length
+      const next = findMatches[index + 1] ?? findMatches[0]
+      setFindIndex(index + 1 < findMatches.length ? index + again : 0)
+      if (next) revealParagraph(next.paragraphId, { keepFocus: true })
+    },
+    onReplaceAll: readOnly ? undefined : () => replaceMatches(findMatches),
     matchLabel,
     options: findOptions,
     onQuery: (query) => {
@@ -1173,6 +1356,22 @@ export function ScriboEditor({
     }
   }
 
+  const handleKeyDownCapture = (event: ReactKeyboardEvent<HTMLElement>) => {
+    // Tab at the start of a list item moves it a level, as in Word.
+    if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey)
+      return
+    const field = event.target
+    if (readOnly || !(field instanceof HTMLTextAreaElement)) return
+    if (field.closest('[data-table-cell]')) return
+    const atStart = field.selectionStart === 0 && field.selectionEnd === 0
+    if (!format.listKind) return
+    if (selectedSegments.length < 2 && !atStart) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.shiftKey) format.onIndent()
+    else if (format.canOutdent) format.onOutdent()
+  }
+
   const editing = !readOnly && selectedParagraphId !== null
 
   const actions: EditorChromeActions = {
@@ -1274,6 +1473,7 @@ export function ScriboEditor({
       data-scribo-editor
       aria-label={title ?? 'Document editor'}
       className="relative flex h-full min-h-0 flex-col overflow-hidden bg-surface text-ink"
+      onKeyDownCapture={handleKeyDownCapture}
       onKeyDown={handleKeyDown}
     >
       <EditorRibbon
@@ -1307,7 +1507,10 @@ export function ScriboEditor({
           horizontalScroll={activeZoomMode !== 'fit-width'}
           paddingX={deskPaddingX}
         >
-          <div className="flex w-full min-w-0 flex-col items-center gap-6">
+          <div
+            className="flex w-full min-w-0 flex-col items-center gap-6"
+            onMouseDownCapture={documentSelection.onMouseDownCapture}
+          >
             {rulerShown && ruler && view === 'print' ? (
               <div className="flex w-full justify-center">
                 <div style={{ paddingLeft: 28 }}>
@@ -1371,7 +1574,8 @@ export function ScriboEditor({
                       pageLayout={laid}
                       selectedParagraphId={selectedParagraphId}
                       onSelectParagraph={selectParagraph}
-                      selectionSegments={matchSegments}
+                      selectionSegments={paintedSegments}
+                      selectionHandlers={documentSelection.handlers}
                       onTextSelection={handleTextSelection}
                       drafts={editorState.drafts}
                       onRunTextChange={handleRunTextChange}
@@ -1455,6 +1659,11 @@ export function ScriboEditor({
         {view === 'web' ? (
           <span className="scribo-status-flag">Web layout</span>
         ) : null}
+        {notice ? (
+          <span role="status" className="scribo-status-flag truncate">
+            {notice}
+          </span>
+        ) : null}
         {statusBarText ? (
           <span className="ms-auto truncate" title={statusBarText}>
             {statusBarText}
@@ -1469,6 +1678,27 @@ export function ScriboEditor({
     </section>
   )
 }
+
+const LIST_BUTTONS = [
+  {
+    kind: 'bullet',
+    label: 'Bullets',
+    canApply: 'canApplyBullet',
+    Icon: ListBullets,
+  },
+  {
+    kind: 'number',
+    label: 'Numbering',
+    canApply: 'canApplyNumber',
+    Icon: ListNumbers,
+  },
+  {
+    kind: 'multilevel',
+    label: 'Multilevel numbering',
+    canApply: 'canApplyMultilevel',
+    Icon: TreeStructure,
+  },
+] as const
 
 function FormatBar({
   format,
@@ -1600,6 +1830,21 @@ function FormatBar({
         onClick={() => format.onAlignment('both')}
         icon={<TextAlignJustify size={16} aria-hidden />}
       />
+      <FormatDivider />
+      {LIST_BUTTONS.map(({ kind, label, canApply, Icon }) => (
+        <EditorIconButton
+          key={kind}
+          label={label}
+          hint={label}
+          pressed={format.listKind === kind}
+          disabled={disabled || !format[canApply]}
+          disabledReason={
+            editing ? 'This document has no such list style.' : disabledReason
+          }
+          onClick={() => format.onToggleList(kind)}
+          icon={<Icon size={16} aria-hidden />}
+        />
+      ))}
       <FormatDivider />
       <EditorSelect
         label="Text colour"

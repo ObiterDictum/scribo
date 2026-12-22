@@ -108,20 +108,33 @@ export function deleteParagraph(
   }
 }
 
+const allocatedSequences = new WeakMap<OoxmlDocument, Map<string, number>>()
+
+/** An id no part of the document has. Ids already given out are not reused. */
 export function allocateModelId(document: OoxmlDocument, prefix: string) {
-  const used = new Set(
-    document.model.stories.flatMap((story) =>
-      story.paragraphs.flatMap((paragraph) => [
-        paragraph.id,
-        ...paragraph.runs.map(({ id }) => id),
-      ]),
-    ),
-  )
-  let sequence = 1
-  while (used.has(`${prefix}-${String(sequence).padStart(6, '0')}`)) {
-    sequence += 1
+  let sequences = allocatedSequences.get(document)
+  if (!sequences) {
+    sequences = new Map()
+    allocatedSequences.set(document, sequences)
   }
-  return `${prefix}-${String(sequence).padStart(6, '0')}`
+  const last = sequences.get(prefix) ?? highestSequence(document, `${prefix}-`)
+  sequences.set(prefix, last + 1)
+  return `${prefix}-${String(last + 1).padStart(6, '0')}`
+}
+
+function highestSequence(document: OoxmlDocument, prefix: string): number {
+  let highest = 0
+  const read = (id: string) => {
+    if (!id.startsWith(prefix)) return
+    const sequence = Number.parseInt(id.slice(prefix.length), 10)
+    if (sequence > highest) highest = sequence
+  }
+  for (const story of document.model.stories)
+    for (const paragraph of story.paragraphs) {
+      read(paragraph.id)
+      for (const run of paragraph.runs) read(run.id)
+    }
+  return highest
 }
 
 function resolvedInsertFormat(

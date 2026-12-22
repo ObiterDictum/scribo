@@ -18,7 +18,7 @@ import { footnoteNoteParagraphId } from './document-structural-drafts'
 import { partitionFormatDrafts } from './document-format-partition'
 import { storyTables } from './document-page-tables'
 import { emphasisSlotKey } from './document-save-slots'
-import { resolveInsertAnchor } from './document-story-flow'
+import { insertAnchorResolver } from './document-story-flow'
 import { partitionStructureSlots } from './document-structure-partition'
 
 export type ResolvedRejection = {
@@ -132,8 +132,9 @@ export function partitionDraftState(
     })
   }
 
+  const anchorOf = insertAnchorResolver(insertById, realIds)
   for (const insert of state.inserts) {
-    const anchor = resolveInsertAnchor(insert, insertById, realIds)
+    const anchor = anchorOf(insert)
     if (!paragraphIds.has(anchor)) {
       blocked.push({
         slot: {

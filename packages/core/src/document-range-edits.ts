@@ -51,13 +51,14 @@ export function documentRangeRefusal(
     if (!body.has(id) && !insertIds.has(id)) return 'structure'
   }
   if (startIndex !== endIndex) {
+    const kept = from.offset === 0 ? to.paragraphId : from.paragraphId
     const removed = order
-      .slice(startIndex + 1, endIndex + 1)
-      .filter((id) => body.has(id))
-    const first = editableParagraph(model, from.paragraphId)
+      .slice(startIndex, endIndex + 1)
+      .filter((id) => id !== kept && body.has(id))
+    const keptParagraph = editableParagraph(model, kept)
     if (
       removed.some((id) => holdsTrackedChanges(model, id)) ||
-      (first && revisionOnlyParagraph(model, first))
+      (keptParagraph && revisionOnlyParagraph(model, keptParagraph))
     ) {
       return 'tracked-change'
     }
@@ -68,6 +69,12 @@ export function documentRangeRefusal(
       )
     ) {
       return 'structure'
+    }
+    if (
+      from.offset === 0 ||
+      to.offset >= blockText(model, state, to.paragraphId).length
+    ) {
+      return null
     }
     const head = blockRuns(model, state, from.paragraphId)
     const moving = blockRuns(model, state, to.paragraphId)
@@ -108,17 +115,33 @@ export function applyReplaceDocumentRange(
   }
   if (startIndex > endIndex) return undefined
 
-  let current = trimSuffix(model, state, from.paragraphId, from.offset)
-  current = trimPrefix(model, current, to.paragraphId, to.offset)
-  for (let index = startIndex + 1; index < endIndex; index += 1) {
-    const paragraphId = order[index]
-    if (paragraphId !== undefined) {
-      current = removeParagraph(current, paragraphId)
-    }
+  const remove = (current: EditorState, first: number, last: number) =>
+    order.slice(first, last).reduce(removeParagraph, current)
+
+  // As in Word, the last paragraph survives when the first is selected from
+  // its start, so body text below a removed heading does not become one.
+  if (from.offset === 0) {
+    const trimmed = trimPrefix(model, state, to.paragraphId, to.offset)
+    return applyReplaceRange(
+      model,
+      remove(trimmed, startIndex, endIndex),
+      to.paragraphId,
+      0,
+      0,
+      insert,
+    )
   }
-  const joined = joinIntoPrevious(model, current, to.paragraphId)
-  if (!joined) return undefined
-  current = joined.state
+
+  let current = trimSuffix(model, state, from.paragraphId, from.offset)
+  if (to.offset >= blockText(model, state, to.paragraphId).length) {
+    current = remove(current, startIndex + 1, endIndex + 1)
+  } else {
+    current = trimPrefix(model, current, to.paragraphId, to.offset)
+    current = remove(current, startIndex + 1, endIndex)
+    const joined = joinIntoPrevious(model, current, to.paragraphId)
+    if (!joined) return undefined
+    current = joined.state
+  }
 
   const insertAt = Math.min(
     from.offset,
