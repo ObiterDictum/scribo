@@ -16,8 +16,9 @@ here and what does not — is described in
 
 The first package is `@scribo/ooxml` in [`packages/ooxml`](packages/ooxml):
 the OOXML document model, `.docx` package parsing and serialisation, and
-round-trip editing primitives. It is not published yet (pre-1.0); the package
-exports and API documentation will be finalised as extraction lands.
+round-trip editing primitives. It needs nothing from the editor.
+`bun run pack:ooxml` builds it as a self-contained package in `release/`. It is
+pre-1.0, so its exports may still change.
 
 ## Repository layout
 
@@ -72,15 +73,15 @@ bun run test
 bun run build
 ```
 
-| Command                | What it does                                               |
-| ---------------------- | ---------------------------------------------------------- |
-| `bun run build`        | Run `build` in every workspace package that defines it     |
-| `bun run typecheck`    | Run `typecheck` in every workspace package that defines it |
-| `bun run test`         | Run `test` in every workspace package that defines it      |
-| `bun run lint`         | Run oxlint and the private-path/public-safety check        |
-| `bun run format`       | Format the repository with Prettier                        |
-| `bun run format:check` | Verify formatting without writing                          |
-| `bun run check`        | Run `typecheck`, `lint` and `format:check`                 |
+| Command                | What it does                                                |
+| ---------------------- | ----------------------------------------------------------- |
+| `bun run build`        | Build every package that needs it, and pack `@scribo/ooxml` |
+| `bun run typecheck`    | Run `typecheck` in every workspace package that defines it  |
+| `bun run test`         | Run `test` in every workspace package that defines it       |
+| `bun run lint`         | Run oxlint and the private-path/public-safety check         |
+| `bun run format`       | Format the repository with Prettier                         |
+| `bun run format:check` | Verify formatting without writing                           |
+| `bun run check`        | Run `typecheck`, `lint` and `format:check`                  |
 
 ### Trying the editor
 

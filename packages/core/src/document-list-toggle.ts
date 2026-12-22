@@ -3,9 +3,12 @@ import type {
   DocumentNumberingWire,
   DocumentParagraphWire,
 } from '@scribo/contracts'
-import { hasPureStartOverride, levelStartOverride } from '@scribo/ooxml'
+import {
+  hasPureStartOverride,
+  levelStartOverride,
+  paragraphNumPr,
+} from '@scribo/ooxml'
 import type { FormatDrafts } from './document-format-edits'
-import { paragraphNumPr } from './document-page-lists'
 
 export type ListKind = 'bullet' | 'number' | 'multilevel'
 

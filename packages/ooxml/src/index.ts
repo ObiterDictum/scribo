@@ -1,5 +1,7 @@
 export {
   documentModelWireSchema,
+  TRACKED_DECISION_MAX_IDS,
+  type DocumentChangeWire,
   type DocumentFieldWire,
   type DocumentModelWire,
   type DocumentNumberingLevelWire,
@@ -33,6 +35,18 @@ export {
 export { getActiveInflateCount, mapWithConcurrency } from './inflate-pool'
 export { serialiseDocxWithCommentEdit } from './comment-edits'
 export { commentsInText } from './comment-carry'
+export { dropLostComments } from './lost-comments'
+export {
+  listNumbers,
+  nextListNumber,
+  paragraphListLevel,
+  paragraphNumPr,
+} from './list-numbers'
+export {
+  withoutTrackedParagraphProperties,
+  withoutTrackedRunProperties,
+  xmlMarkupEnd,
+} from './tracked-history'
 export { tableParagraphIds } from './table-cell-paragraphs'
 export { movedTogether, movesAsEdits } from './moves-as-edits'
 export { validateCommentAnchor } from './comment-anchors'

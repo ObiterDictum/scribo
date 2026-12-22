@@ -6,7 +6,7 @@ import type {
   FormatDrafts,
   ParagraphFormatDraft,
 } from './document-format-types'
-import { paragraphNumPr } from './document-page-lists'
+import { paragraphNumPr } from '@scribo/ooxml'
 import { xmlAttr, xmlNumber, xmlTagAttrs } from './document-page-units'
 import { paragraphFormatOf } from './document-paragraph-format'
 import {

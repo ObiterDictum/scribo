@@ -1,3 +1,4 @@
+import { withoutTrackedRunProperties } from '@scribo/ooxml'
 import { revisionOnlyParagraph } from './document-inline-index'
 import {
   type DocumentEditOperation,
@@ -22,7 +23,6 @@ import {
   runHighlight,
   runUnderline,
   runVertAlign,
-  withoutTrackedRunProperties,
 } from './document-run-properties'
 import {
   flowIds,

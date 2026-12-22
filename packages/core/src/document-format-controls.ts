@@ -16,7 +16,7 @@ import {
   runUnderline,
   runVertAlign,
 } from './document-run-properties'
-import { paragraphNumPr } from './document-page-lists'
+import { paragraphNumPr } from '@scribo/ooxml'
 import {
   findNumberingInstance,
   paragraphListKind,
