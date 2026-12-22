@@ -3,6 +3,7 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
@@ -79,4 +80,44 @@ export async function bringOverOldDocuments(
     renameSync(`${note}.part`, note)
   }
   return count
+}
+
+/** Whether the library has every version that is in the old folder. */
+async function isInLibrary(
+  old: DocumentHistory,
+  { store }: DocumentLibrary,
+): Promise<boolean> {
+  for (const { meta, bytes } of old.versions) {
+    const kept = await store
+      .loadVersion(old.documentId, meta.versionId)
+      .catch(() => null)
+    if (!kept || !Buffer.from(kept.bytes).equals(bytes)) return false
+  }
+  return old.versions.length > 0
+}
+
+export function oldDocumentsIn(folder: string): string[] {
+  if (!existsSync(folder)) return []
+  return readdirSync(folder).filter((name) => DOCUMENT_ID.test(name))
+}
+
+/**
+ * Deletes the old copies of documents that the library has in full, and says how
+ * many are left.
+ */
+export async function deleteOldDocuments(
+  folder: string,
+  library: DocumentLibrary,
+): Promise<number> {
+  for (const name of oldDocumentsIn(folder)) {
+    const home = join(folder, name)
+    try {
+      if (await isInLibrary(readHistory(home, name), library)) {
+        rmSync(home, { recursive: true })
+      }
+    } catch (error) {
+      console.warn(`Could not delete ${home}:`, error)
+    }
+  }
+  return oldDocumentsIn(folder).length
 }

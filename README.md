@@ -96,13 +96,23 @@ bun run start   # http://localhost:4173
 In Chrome and Edge, documents open from and save to `.docx` files on your
 computer. Other browsers can't write to files, so there you download a copy.
 
-Every version of a document you open is also kept, unencrypted, in `.stet` in
-your home folder. That is the
+Every version of a document you open is also kept in `.stet` in your home folder.
+That is the
 [Stet library](https://github.com/ObiterDictum/stet/blob/main/docs/library.md),
-which any app that uses Stet can share. Set `STET_LIBRARY` to keep it elsewhere.
-Documents an earlier Scribo kept in `.scribo` are copied there the first time it
-starts, and you can then delete that folder. To delete a document and its
-versions, remove it from the sidebar. Edits you haven't saved are kept in the browser until you save them.
+which any app that uses Stet can share. Set `STET_LIBRARY` to keep it elsewhere. To
+delete a document and its versions, remove it from the sidebar. Edits you haven't
+saved are kept in the browser until you save them.
+
+The library and those edits are not encrypted until you choose **Set up** at the top
+of the side panel. Scribo then opens them with a key that your computer keeps for
+you, or with a recovery code. On Linux that needs a desktop keyring and
+`secret-tool`; without them it asks for the code each time it starts. `.docx` files
+are never encrypted, and the browser still remembers their names.
+
+Documents an earlier Scribo kept in `.scribo` are copied to the library when it
+starts. Those copies are not encrypted. Scribo offers to delete them once the library
+is, or you can delete the folder yourself.
+
 Scribo only answers requests made to this computer; list any other
 host names it is served from in `SCRIBO_HOSTS`.
 

@@ -634,6 +634,22 @@ body {
   outline-offset: 2px;
 }
 
+.pg-encryption-bar {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 12px;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--scribo-line);
+  color: var(--scribo-muted);
+  font-size: 12px;
+}
+
+.pg-encryption-bar span {
+  flex: 1;
+  min-width: 0;
+}
+
 .pg-tabs {
   display: flex;
   flex-shrink: 0;
@@ -1091,6 +1107,119 @@ body {
   font-size: 11px;
   line-height: 1.4;
   resize: vertical;
+}
+
+/* ── Encryption ─────────────────────────────────────────────────────── */
+
+.pg-modal.pg-encryption-dialog {
+  width: min(460px, 100%);
+}
+
+.pg-encryption {
+  display: grid;
+  gap: 14px;
+  padding: 24px;
+  overflow-y: auto;
+  color: var(--scribo-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.pg-encryption p {
+  margin: 0;
+}
+
+.pg-code-file {
+  position: relative;
+  justify-self: start;
+}
+
+.pg-code-file:focus-within {
+  border-radius: 2px;
+  outline: 2px solid var(--scribo-ring);
+  outline-offset: 2px;
+}
+
+.pg-code-file:hover {
+  color: var(--scribo-accent-hover);
+  text-decoration: underline;
+}
+
+.pg-code-file input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.pg-recovery-code {
+  padding: 14px 8px;
+  border: 1px solid var(--scribo-line);
+  border-radius: var(--scribo-radius-sm);
+  background: var(--scribo-raised);
+  color: var(--scribo-ink);
+  font-family: var(--scribo-font-mono);
+  font-size: 14px;
+  text-align: center;
+  user-select: all;
+}
+
+.pg-encryption-links {
+  display: flex;
+  gap: 16px;
+}
+
+.pg-encryption-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+  margin-top: 6px;
+}
+
+.pg-primary-btn {
+  padding: 7px 14px;
+  border: 0;
+  border-radius: var(--scribo-radius-sm);
+  background: var(--scribo-accent);
+  color: var(--scribo-accent-fg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.pg-primary-btn:hover:not(:disabled) {
+  background: var(--scribo-accent-hover);
+}
+
+.pg-primary-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.pg-primary-btn:focus-visible {
+  outline: 2px solid var(--scribo-ring);
+  outline-offset: 2px;
+}
+
+.pg-unlock {
+  display: grid;
+  place-items: center;
+  height: 100vh;
+  padding: 24px;
+}
+
+.pg-unlock .pg-encryption {
+  width: min(420px, 100%);
+}
+
+.pg-start-problem {
+  margin: 0;
+  padding: 48px 24px;
+  color: var(--scribo-muted);
+  font-size: 14px;
+  text-align: center;
 }
 
 /* ── Version preview modal ──────────────────────────────────────────── */
