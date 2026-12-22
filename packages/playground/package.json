@@ -17,7 +17,7 @@
     "@scribo/react": "workspace:*",
     "react": "^19.2.0",
     "react-dom": "^19.2.5",
-    "stet": "https://github.com/ObiterDictum/stet/releases/download/v0.1.0-alpha.3/stet-0.1.0-alpha.3.tgz"
+    "stet": "https://github.com/ObiterDictum/stet/releases/download/v0.1.0-alpha.4/stet-0.1.0-alpha.4.tgz"
   },
   "devDependencies": {
     "@types/react": "^19.2.2",

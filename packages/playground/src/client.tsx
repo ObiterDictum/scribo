@@ -55,8 +55,16 @@ import {
 import type { DocumentSummary } from './model-summary'
 import { ReturnedDraftView } from './returned-draft-view'
 import { DraftOf, SeparateDrafts, type DraftSummary } from './separate-drafts'
+import {
+  EncryptionBar,
+  EncryptionDialog,
+  EncryptionInfo,
+  UnlockLibrary,
+  type LibraryState,
+} from './library-encryption'
 import { YourName } from './your-name'
 import {
+  encryptUnsavedEdits,
   keepUnsavedEdits,
   unsavedEditsOf,
   type UnsavedEdits,
@@ -524,7 +532,14 @@ function CountGrid({ counts }: { counts: DocumentSummary['counts'] }) {
   )
 }
 
-function App() {
+function App({
+  library,
+  onLibraryChange,
+}: {
+  readonly library: LibraryState
+  onLibraryChange(): Promise<void>
+}) {
+  const [encryptionOpen, setEncryptionOpen] = useState(false)
   const [profiles, setProfiles] = useState<readonly ProfileInfo[]>([])
   const [documentsList, setDocumentsList] = useState<
     readonly DocumentListItem[]
@@ -2615,6 +2630,11 @@ function App() {
           </section>
         ) : null}
 
+        <EncryptionInfo
+          library={library}
+          onOpen={() => setEncryptionOpen(true)}
+        />
+
         <div className="pg-details pg-info-technical">
           <button
             type="button"
@@ -2860,6 +2880,10 @@ function App() {
         <div className="pg-author-bar">
           <YourName person={person} onChange={changeName} />
         </div>
+        <EncryptionBar
+          library={library}
+          onOpen={() => setEncryptionOpen(true)}
+        />
         <div className="pg-tabs" role="tablist" aria-label="Document panel">
           {(
             [
@@ -3144,6 +3168,14 @@ function App() {
         ) : null}
       </main>
 
+      {encryptionOpen ? (
+        <EncryptionDialog
+          library={library}
+          onChange={onLibraryChange}
+          onClose={() => setEncryptionOpen(false)}
+        />
+      ) : null}
+
       {viewedVersion ? (
         <div
           className="pg-modal-backdrop"
@@ -3228,7 +3260,27 @@ function App() {
   )
 }
 
+/** Shows the documents once the library that holds them is open. */
+function Root() {
+  const [library, setLibrary] = useState<LibraryState | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  const refresh = useLatestCallback(async () => {
+    const next = await api<LibraryState>('/api/library')
+    if (!next.isLocked) await encryptUnsavedEdits(next.unsavedEditsKey)
+    setLibrary(next)
+  })
+  useEffect(() => {
+    refresh().catch((error: unknown) => setProblem(errorMessage(error)))
+  }, [])
+
+  if (problem) return <p className="pg-start-problem">{problem}</p>
+  if (!library) return null
+  if (library.isLocked) return <UnlockLibrary onUnlock={refresh} />
+  return <App library={library} onLibraryChange={refresh} />
+}
+
 const rootElement = document.getElementById('root')
 if (rootElement) {
-  createRoot(rootElement).render(<App />)
+  createRoot(rootElement).render(<Root />)
 }
