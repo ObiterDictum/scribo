@@ -30,7 +30,7 @@ import type {
   ReturnedDraftReview,
   TrackerRefusal,
   VersionComparison,
-} from '@scribo/tracker'
+} from 'stet'
 
 import {
   AuthorshipView,

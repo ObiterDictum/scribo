@@ -2,7 +2,7 @@ import type {
   ParagraphComparison,
   ReturnedDraftReview,
   TrackedRevision,
-} from '@scribo/tracker'
+} from 'stet'
 
 import {
   Redline,

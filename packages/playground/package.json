@@ -15,12 +15,13 @@
     "@scribo/ooxml": "workspace:*",
     "@scribo/core": "workspace:*",
     "@scribo/react": "workspace:*",
-    "@scribo/tracker": "workspace:*",
     "react": "^19.2.0",
-    "react-dom": "^19.2.5"
+    "react-dom": "^19.2.5",
+    "stet": "https://github.com/ObiterDictum/stet/releases/download/v0.1.0-alpha.1/stet-0.1.0-alpha.1.tgz"
   },
   "devDependencies": {
     "@types/react": "^19.2.2",
-    "@types/react-dom": "^19.2.3"
+    "@types/react-dom": "^19.2.3",
+    "jszip": "^3.10.1"
   }
 }

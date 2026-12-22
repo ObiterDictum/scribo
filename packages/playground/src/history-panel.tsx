@@ -9,7 +9,7 @@ import type {
   TextDeltaSegment,
   VersionComparison,
   TrackerRefusal,
-} from '@scribo/tracker'
+} from 'stet'
 
 export function formatTimestamp(value: string) {
   const date = new Date(value)

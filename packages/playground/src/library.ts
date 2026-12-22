@@ -17,7 +17,7 @@ import {
   type Milestone,
   type MilestoneStore,
   type SeparateDraft,
-} from '@scribo/tracker'
+} from 'stet'
 
 export type DocumentInfo = {
   readonly title: string

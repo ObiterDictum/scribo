@@ -12,7 +12,7 @@ import type {
   ReturnedDraftReview,
   TrackerRefusal,
   VersionComparison,
-} from '@scribo/tracker'
+} from 'stet'
 
 import { buildConformanceCorpusFixture } from '../../ooxml/conformance/corpus-builder'
 import { conformanceCorpusManifest } from '../../ooxml/conformance/corpus-manifest'

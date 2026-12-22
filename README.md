@@ -35,6 +35,9 @@ pre-1.0, so its exports may still change.
   (`useWorkspaceDraftHistory`, `useDocumentPersistence`, `useLatestCallback`,
   `useLatestHandlers`, caret lineage remapping) and save-state helpers, with
   `react` as a peer dependency.
+- `packages/playground` — a local app to try the editor in. Its History tab uses
+  [Stet](https://github.com/ObiterDictum/stet), a separate project that keeps
+  and compares the versions of a document.
 - `docs/` — extraction boundary, normative OOXML specs, and conformance corpus
   / Word acceptance runbook.
 - `scripts/test/vitest-compat.ts` — Bun test preload with a small `vi`

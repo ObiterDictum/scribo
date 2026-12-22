@@ -8,8 +8,8 @@ import {
 
 import { buildConformanceCorpusFixture } from '../../ooxml/conformance/corpus-builder'
 import { conformanceCorpusManifest } from '../../ooxml/conformance/corpus-manifest'
-import { alignDrafts } from './combine-drafts'
-import { docxFormat } from './formats/docx/format'
+import { alignDrafts } from 'stet'
+import { docxFormat } from 'stet/docx'
 
 const wordsOf = ({ model }: OoxmlDocument) =>
   model.stories

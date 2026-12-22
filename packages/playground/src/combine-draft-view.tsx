@@ -1,10 +1,6 @@
 import { useState, type ReactNode } from 'react'
 
-import type {
-  CombineChoice,
-  CombinedDraft,
-  CombinedDraftItem,
-} from '@scribo/tracker'
+import type { CombineChoice, CombinedDraft, CombinedDraftItem } from 'stet'
 
 import { Redline, versionLabel } from './history-panel'
 
