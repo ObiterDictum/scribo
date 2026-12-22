@@ -167,6 +167,20 @@ function currentLook(properties: XmlElement, children: readonly XmlElement[]) {
     : undefined
 }
 
+/** The look of a paragraph's mark, after a record of its being changed. */
+function markLook(properties: XmlElement, children: readonly XmlElement[]) {
+  const change = children.find((child) => isWord(child, 'rPrChange'))
+  const marks = children.filter((child) =>
+    ['ins', 'del', 'moveFrom', 'moveTo'].some((name) => isWord(child, name)),
+  )
+  return change && marks.length > 0
+    ? {
+        start: marks.at(-1)?.end ?? properties.startTagEnd,
+        end: change.start,
+      }
+    : undefined
+}
+
 const movedTogether = (moveId: string | undefined) =>
   moveId === undefined ? {} : { moveId }
 
@@ -291,7 +305,9 @@ export function trackedChange(
   const lookRange =
     elementName === 'pPrChange' && propertiesParent
       ? currentLook(propertiesParent, lookup.childrenOf(propertiesParent))
-      : undefined
+      : propertiesParent && isOnParagraphMark(element)
+        ? markLook(propertiesParent, lookup.childrenOf(propertiesParent))
+        : undefined
   const insertedMark = isParagraphMarkInsertion(element)
     ? nearestWordAncestor(element, 'p')
     : undefined

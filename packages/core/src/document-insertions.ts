@@ -314,6 +314,23 @@ export function paragraphSplit(): Insertion {
  * tracked changes in them. A recorded join leaves the text in place, with the
  * break between them marked as deleted.
  */
+export function nextParagraphJoin(): Insertion {
+  return {
+    steps: [
+      (model, { paragraphId }) => {
+        const paragraphs =
+          model.stories.find((story) =>
+            story.paragraphs.some(({ id }) => id === paragraphId),
+          )?.paragraphs ?? []
+        const next =
+          paragraphs[paragraphs.findIndex(({ id }) => id === paragraphId) + 1]
+        if (!next) throw new OoxmlError('model-node-not-editable')
+        return [{ type: 'join_paragraph', paragraphId: next.id }]
+      },
+    ],
+  }
+}
+
 export function paragraphJoin(): Insertion {
   const before = (model: DocumentModelWire, paragraphId: string) => {
     const paragraphs =

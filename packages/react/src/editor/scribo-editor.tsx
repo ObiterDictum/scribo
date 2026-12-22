@@ -187,6 +187,10 @@ const CANNOT_SPLIT_TRACKED =
   'Accept or reject the tracked changes in this paragraph before splitting it here.'
 const CANNOT_JOIN =
   'These paragraphs can’t be joined because of where they are, such as at the edge of a table or contents list.'
+const LEFT_APART =
+  'The words were deleted, but what is left on each side couldn’t be joined.'
+const LEFT_APART_TRACKED =
+  'The words were replaced. To join what is left on each side, delete the paragraph break between them.'
 const CANNOT_PASTE_LINES =
   'Several paragraphs can’t be pasted before a footnote, comment, picture or break. Press Enter first.'
 const EMPTY_IMAGE_URLS: Record<string, string> = {}
@@ -821,6 +825,7 @@ export function ScriboEditor({
     placeCaret(result.caret)
   }
 
+  const [unjoined, setUnjoined] = useState<EditorCaret | null>(null)
   const documentSelection = useDocumentSelection({
     model,
     state: editorState,
@@ -847,6 +852,36 @@ export function ScriboEditor({
         { kind: 'structural' },
       )
     },
+    onUnjoined: workingCopy
+      ? (result, start, end) => {
+          const { paragraphId } = end
+          const before = editorState
+          const length = blockText(model, before, start.paragraphId).length
+          const head = carryEmphasis({
+            model,
+            before,
+            result,
+            span: { start, end: { ...start, offset: length } },
+            format: formatDrafts,
+          })
+          const from = { paragraphId, offset: 0 }
+          const carried = carryEmphasis({
+            model,
+            before,
+            result: { state: head.state, caret: from },
+            span: { start: from, end },
+            format: head.format,
+          })
+          commitEditorState(carried.state, { kind: 'structural' })
+          updateFormat(() => carried.format)
+          setTypingFormat(null)
+          placeCaret(result.caret)
+          // Recorded words are not part of the paragraph until accepted.
+          if (trackChanges && result.caret.offset > start.offset)
+            setNotice(LEFT_APART_TRACKED)
+          else setUnjoined(result.caret)
+        }
+      : undefined,
     onRefused: setNotice,
   })
 
@@ -1230,6 +1265,19 @@ export function ScriboEditor({
     },
     onNotice: setNotice,
   })
+
+  useEffect(() => {
+    if (!unjoined) return
+    setUnjoined(null)
+    // Deleting the words and joining what is left is one step to undo.
+    const step = { editor: editorState, format: formatDrafts }
+    lastRecorded.current = step
+    void insertions.joinNext(unjoined).then((joined) => {
+      if (joined) return
+      if (lastRecorded.current === step) lastRecorded.current = null
+      setNotice(LEFT_APART)
+    })
+  }, [unjoined])
 
   const review = useChangeReview({
     model,

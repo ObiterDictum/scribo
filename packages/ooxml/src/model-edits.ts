@@ -1,5 +1,6 @@
 import { documentEditOperationsSchema } from '@scribo/contracts'
-import { OoxmlError } from './model'
+import { carryComments } from './comment-carry'
+import { OoxmlError, type ParagraphAnchor } from './model'
 import {
   dropTrackedChanges,
   recordTrackedChanges,
@@ -89,6 +90,16 @@ export function applyDocumentEdits(
 
   for (const [paragraph, ranges] of state.rangeEmphasis) {
     applyRunEmphasisRanges(document, paragraph, ranges, lineage)
+  }
+  if (!tracking) {
+    const removed = new Map<string, ParagraphAnchor['paragraphRange'][]>()
+    for (const operation of planned) {
+      if (operation.type !== 'delete_paragraph') continue
+      const { partName, paragraphRange } = operation.paragraph
+      removed.set(partName, [...(removed.get(partName) ?? []), paragraphRange])
+    }
+    for (const [partName, ranges] of removed)
+      carryComments(document, partName, ranges)
   }
   if (trackedWriter) {
     for (const [paragraph, entry] of state.trackedRangeEmphasis) {

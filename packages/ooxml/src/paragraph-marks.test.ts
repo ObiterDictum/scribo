@@ -297,3 +297,127 @@ describe('join_paragraph and split_paragraph', () => {
     expect(back.xml).toContain('commentRangeEnd')
   })
 })
+
+const del = (id: number, inner = '') =>
+  inner
+    ? `<w:del w:id="${id}" ${by}>${inner}</w:del>`
+    : `<w:del w:id="${id}" ${by}/>`
+
+describe('a whole paragraph deleted with changes tracked', () => {
+  const remove = async (body: string, ...at: number[]) => {
+    const document = await open(body)
+    const ids = main(document).map(({ id }) => id)
+    applyDocumentEdits(
+      document,
+      at.map((index) => ({
+        type: 'delete_paragraph' as const,
+        paragraphId: ids[index] ?? '',
+      })),
+      tracked,
+    )
+    return saved(document)
+  }
+
+  it('records its end too, still shows it, and leaves no gap', async () => {
+    const { xml, document } = await remove(
+      p(run('One')) + p(run('Two')) + p(run('Three')),
+      1,
+    )
+    expect(xml).toMatch(
+      /<w:pPr><w:rPr><w:del [^>]*\/><\/w:rPr><\/w:pPr><w:del /u,
+    )
+    expect(texts(document)).toEqual(['One', '', 'Three'])
+    expect(document.model.changes.map(({ text }) => text)).toEqual(['', 'Two'])
+    const accepted = await decide(document, 'accept')
+    expect(texts(accepted.document)).toEqual(['One', 'Three'])
+    const rejected = await decide(document, 'reject')
+    expect(texts(rejected.document)).toEqual(['One', 'Two', 'Three'])
+    expect(rejected.document.model.changes).toEqual([])
+  })
+
+  it('keeps the last paragraph of the text, a cell or a section', async () => {
+    const cell = `<w:tbl><w:tr><w:tc>${p(run('In'))}</w:tc></w:tr></w:tbl>`
+    const section = p(run('Ends'), '<w:sectPr/>')
+    const { xml } = await remove(cell + section + p(run('Last')), 0, 1, 2)
+    expect(xml.match(/<w:del /gu)).toHaveLength(3)
+    expect(xml).not.toMatch(/<w:rPr><w:del/u)
+  })
+
+  it('joins the paragraphs on each side of a deleted empty one', async () => {
+    const { document } = await remove(
+      p(run('One')) + p('') + p(run('Three')),
+      1,
+    )
+    expect(texts(document)).toEqual(['One', 'Three'])
+    applyDocumentEdits(
+      document,
+      [{ type: 'join_paragraph', paragraphId: main(document)[1]?.id ?? '' }],
+      tracked,
+    )
+    const joined = (await saved(document)).document
+    expect(texts((await decide(joined, 'accept')).document)).toEqual([
+      'OneThree',
+    ])
+    expect(texts((await decide(joined, 'reject')).document)).toEqual([
+      'One',
+      '',
+      'Three',
+    ])
+  })
+})
+
+describe('formatting recorded as changed from none', () => {
+  const body = p(
+    `<w:r><w:rPr><w:b/><w:rPrChange w:id="2" ${by}/></w:rPr><w:t>Bold</w:t></w:r>`,
+    `<w:jc w:val="center"/><w:pPrChange w:id="1" ${by}></w:pPrChange>`,
+  )
+
+  it('can be kept or taken off', async () => {
+    const document = await open(body)
+    expect(document.model.changes.map((item) => item.undecidable)).toEqual([
+      undefined,
+      undefined,
+    ])
+    const accepted = await decide(document, 'accept')
+    expect(accepted.xml).toContain('<w:b/>')
+    expect(accepted.xml).toContain('<w:jc w:val="center"/>')
+    expect(accepted.document.model.changes).toEqual([])
+    const rejected = await decide(document, 'reject')
+    expect(rejected.xml).not.toMatch(/<w:b\/>|<w:jc|Change/u)
+    expect(texts(rejected.document)).toEqual(['Bold'])
+  })
+
+  it('goes back without undoing the deletion of the paragraph’s end', async () => {
+    const document = await open(
+      p(
+        run('One'),
+        '',
+        `${del(1)}<w:i/><w:rPrChange w:id="2" ${by}><w:rPr><w:b/></w:rPr></w:rPrChange>`,
+      ) + p(run('Two')),
+    )
+    const formatting = document.model.changes.filter(
+      ({ kind }) => kind === 'property',
+    )
+    decideTrackedChanges(
+      document,
+      formatting.map(({ id }) => id),
+      'reject',
+    )
+    const { xml } = await saved(document)
+    expect(xml).toMatch(/<w:rPr><w:del [^>]*\/><w:b\/><\/w:rPr>/u)
+    const both = await decide((await saved(document)).document, 'reject')
+    expect(texts(both.document)).toEqual(['One', 'Two'])
+  })
+
+  it('rejects both at once', async () => {
+    const document = await open(
+      p(
+        run('One'),
+        '',
+        `${del(1)}<w:i/><w:rPrChange w:id="2" ${by}><w:rPr/></w:rPrChange>`,
+      ) + p(run('Two')),
+    )
+    const { xml } = await decide(document, 'reject')
+    expect(xml).not.toMatch(/<w:del|<w:i\/>|Change/u)
+  })
+})

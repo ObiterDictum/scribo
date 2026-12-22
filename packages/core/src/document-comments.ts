@@ -76,13 +76,25 @@ export function commentSegments(
       blockText(model, state, id),
       offset,
     )
+  const { paragraphId, endParagraphId = paragraphId } = anchor
+  const deleted = new Set(state.deletedParagraphIds)
+  const whole = storyFlowOrder(model, [], [], paragraphId)
+  // One that has lost the paragraph it starts or ends in keeps the rest.
+  const left = whole
+    .slice(whole.indexOf(paragraphId), whole.indexOf(endParagraphId) + 1)
+    .filter((id) => !deleted.has(id))
+  const first = left[0]
+  const last = left.at(-1)
+  if (!first || !last) return []
   return anchorSegments(model, state, {
-    ...anchor,
-    startOffset: moved(anchor.paragraphId, anchor.startOffset),
-    endOffset: moved(
-      anchor.endParagraphId ?? anchor.paragraphId,
-      anchor.endOffset,
-    ),
+    paragraphId: first,
+    startOffset:
+      first === paragraphId ? moved(paragraphId, anchor.startOffset) : 0,
+    endParagraphId: last,
+    endOffset:
+      last === endParagraphId
+        ? moved(endParagraphId, anchor.endOffset)
+        : blockText(model, state, last).length,
   })
 }
 

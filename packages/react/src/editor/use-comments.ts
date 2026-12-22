@@ -94,7 +94,22 @@ const segmentText = (
 
 export function useComments(context: CommentsContext): Comments {
   const { model, editorState, readOnly, workingCopy } = context
-  const threads = useMemo(() => commentThreads(model), [model])
+  const all = useMemo(() => commentThreads(model), [model])
+  // A comment goes with the last of its words, unless that is only recorded.
+  const threads = useMemo(
+    () =>
+      context.trackChanges
+        ? all
+        : all.filter(
+            ({ comment: { anchor }, quote }) =>
+              !anchor ||
+              !quote ||
+              commentSegments(model, editorState, anchor).some(
+                ({ from, to }) => to > from,
+              ),
+          ),
+    [all, model, editorState, context.trackChanges],
+  )
   const [activeId, setActiveId] = useState<string | null>(null)
   const [started, setWriting] = useState<NewComment>()
   const [busy, setBusy] = useState(false)

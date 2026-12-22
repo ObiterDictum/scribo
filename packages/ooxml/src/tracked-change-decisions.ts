@@ -4,6 +4,7 @@ import {
   type DocumentTrackedChangeDecisionRequest,
 } from '@scribo/contracts'
 
+import { carryComments } from './comment-carry'
 import { fieldBoundarySplit } from './field-spans'
 import { OoxmlError, type OoxmlDocument, type TrackedChangeNode } from './model'
 import { requireEditablePart } from './model-edit-overlay'
@@ -181,6 +182,9 @@ export function decideTrackedChanges(
       part.dirty = true
     }
   }
+  for (const [partName, ranges] of removalsByPart)
+    carryComments(document, partName, ranges)
+
   const kept = new Set(
     joins.map(
       ({ partName, keeper }) => `${partName}:${keeper.paragraph.start}`,
@@ -206,9 +210,13 @@ export function undecidableReason(
       ? undefined
       : 'unsupported-move'
   }
+  // An empty record says there was no formatting. Anything else in place of
+  // the earlier formatting can't be read, so it can't be put back.
   if (
     change.wire.kind === 'property' &&
-    (!change.propertiesRange || !change.previousPropertiesFragment)
+    (!change.propertiesRange ||
+      (!change.previousPropertiesFragment &&
+        change.innerFragment.trim() !== ''))
   ) {
     return 'missing-property-snapshot'
   }
@@ -319,10 +327,17 @@ function wouldRemoveLastParagraph(
     mainStory.paragraphs.map((paragraph) => paragraph.id),
   )
   const markRanges: Array<{ start: number; end: number }> = []
-  let bodyCount = mainStory.paragraphs.length
+  let bodyCount = 0
+  const listed = new Set<number>()
+  for (const anchor of document.paragraphAnchors.values()) {
+    if (!mainParagraphIds.has(anchor.wire.id)) continue
+    listed.add(anchor.paragraphRange.start)
+    bodyCount += 1
+  }
   for (const change of document.trackedChanges.values()) {
     if (change.partName !== mainStory.partName) continue
     if (!change.paragraphMarkRange) continue
+    if (listed.has(change.paragraphMarkRange.start)) continue
     markRanges.push(change.paragraphMarkRange)
     bodyCount += 1
   }
@@ -437,6 +452,11 @@ function decisionReplacement(
 /** The mark and section stay as they are, so only the look goes back. */
 function previousLook(target: TrackedChangeNode) {
   const previous = target.previousPropertiesFragment ?? ''
+  if (target.wire.elementName === 'rPrChange')
+    return previous
+      .replace(/^<[^>]*>/u, '')
+      .replace(/<\/[^<]*$/u, '')
+      .replace(/<(?:[^\s:>/]+:)?(?:ins|del|moveFrom|moveTo)\s[^>]*\/>/gu, '')
   const prefix = /^<(?:([^\s:>/]+):)?/u.exec(previous)?.[1] ?? 'w'
   return paragraphLook(previous, prefix)
 }

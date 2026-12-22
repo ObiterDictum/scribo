@@ -157,6 +157,27 @@ export function followingParagraph(source: string, anchor: ParagraphAnchor) {
   )
 }
 
+/** Whether a paragraph can go without leaving a place that needs one. */
+export function canGoWhole(source: string, anchor: ParagraphAnchor) {
+  const elements = parseXmlElements(source)
+  const children = childrenByParent(elements)
+  const paragraph = elements.find(
+    (element) =>
+      isWord(element, 'p') && element.start === anchor.paragraphRange.start,
+  )
+  if (!paragraph || paragraphShell(children, paragraph).endsSection)
+    return false
+  const siblings = (paragraph.parent && children.get(paragraph.parent)) ?? []
+  const next = siblings
+    .slice(siblings.indexOf(paragraph) + 1)
+    .find(
+      (element) =>
+        !isWord(element, element.localName) ||
+        !RANGE_MARKERS.has(element.localName),
+    )
+  return !!next && (isWord(next, 'p') || isWord(next, 'tbl'))
+}
+
 /** The parts of a paragraph that a join takes apart. */
 export function paragraphShell(
   children: ReturnType<typeof childrenByParent>,

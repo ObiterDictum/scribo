@@ -38,7 +38,7 @@ import {
   paragraphMarkReplacement,
   withParagraphMark,
 } from './paragraph-mark'
-import { followingParagraph } from './paragraph-mark-joins'
+import { canGoWhole, followingParagraph } from './paragraph-mark-joins'
 import {
   setTrackedProperties,
   setTrackedStyleProperties,
@@ -305,6 +305,16 @@ export function createTrackedEditWriter(
           end: run.runRange.end,
           value: `<${prefix}:del ${attributes(prefix, 'del')}>${deletedRun}</${prefix}:del>`,
         })
+      }
+      // As in Word, the last paragraph of the text or a cell has to stay.
+      if (canGoWhole(source, anchor)) {
+        const prefix = wordPrefix(source, anchor.paragraphRange, 'p')
+        markParagraph(
+          part.overlay,
+          anchor,
+          prefix,
+          `<${prefix}:del ${attributes(prefix, 'del')}/>`,
+        )
       }
       part.dirty = true
     },
