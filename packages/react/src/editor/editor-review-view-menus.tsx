@@ -63,7 +63,6 @@ export function buildReviewMenu(props: EditorChromeProps): EditorMenu {
             id: 'accept-change',
             label: 'Accept change',
             icon: <Check size={16} aria-hidden />,
-            shortcut: ['A'],
             disabled: !review || Boolean(review.targetUnavailable),
             disabledReason: review?.targetUnavailable ?? REVIEW_ABSENT,
             run: review?.onAcceptChange,
@@ -72,7 +71,6 @@ export function buildReviewMenu(props: EditorChromeProps): EditorMenu {
             id: 'reject-change',
             label: 'Reject change',
             icon: <X size={16} aria-hidden />,
-            shortcut: ['R'],
             disabled: !review || Boolean(review.targetUnavailable),
             disabledReason: review?.targetUnavailable ?? REVIEW_ABSENT,
             run: review?.onRejectChange,
@@ -121,7 +119,6 @@ export function buildReviewMenu(props: EditorChromeProps): EditorMenu {
             id: 'previous-change',
             label: 'Previous change',
             icon: <CaretLeft size={16} aria-hidden />,
-            shortcut: ['K'],
             disabled: !review || !review.canPrevious,
             disabledReason: review
               ? 'There is no earlier change.'
@@ -132,7 +129,6 @@ export function buildReviewMenu(props: EditorChromeProps): EditorMenu {
             id: 'next-change',
             label: 'Next change',
             icon: <CaretRight size={16} aria-hidden />,
-            shortcut: ['J'],
             disabled: !review || !review.canNext,
             disabledReason: review
               ? 'There is no later change.'

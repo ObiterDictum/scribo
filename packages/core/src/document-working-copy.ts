@@ -1,6 +1,8 @@
 import type {
+  ChangeDecision,
   DocumentEditOperation,
   DocumentModelWire,
+  TrackedEdits,
 } from '@scribo/contracts'
 import {
   applyDocumentEdits,
@@ -9,10 +11,12 @@ import {
   serialiseDocx,
 } from '@scribo/ooxml'
 
+import { applyChangeDecision } from './change-decision'
 import { editableParagraphs } from './document-model-text'
 
 /** Edits that belong together, applied after the batches before them. */
-export type EditBatch = readonly DocumentEditOperation[]
+export type EditBatch =
+  readonly DocumentEditOperation[] | TrackedEdits | ChangeDecision
 
 /** A document with edits applied to it that have not been saved. */
 export type WorkingCopy = {
@@ -40,7 +44,16 @@ export function hasLastingIds(model: DocumentModelWire) {
 /** Every paragraph is left with an id that later edits will not move. */
 export async function applyEditBatch(bytes: Uint8Array, batch: EditBatch) {
   const document = await parseDocx(bytes)
-  if (batch.length > 0) applyDocumentEdits(document, batch)
+  if ('decision' in batch) {
+    if (hasLastingIds(document.model))
+      return applyChangeDecision(document, batch)
+    canonicaliseParagraphIdentities(document)
+    const lasting = await serialiseDocx(document)
+    return applyChangeDecision(await parseDocx(lasting), batch)
+  }
+  if ('tracked' in batch) {
+    applyDocumentEdits(document, batch.operations, batch.tracked)
+  } else if (batch.length > 0) applyDocumentEdits(document, batch)
   if (!hasLastingIds(document.model)) canonicaliseParagraphIdentities(document)
   return serialiseDocx(document)
 }

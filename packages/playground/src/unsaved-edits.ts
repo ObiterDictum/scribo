@@ -1,4 +1,5 @@
 import type { DocumentEditOperation } from '@scribo/contracts'
+import type { EditBatch } from '@scribo/core'
 import type { EditorDraft } from '@scribo/react'
 
 import { browserStore, settled } from './browser-store'
@@ -7,7 +8,7 @@ import { browserStore, settled } from './browser-store'
 export type UnsavedEdits = {
   readonly baseVersionId: string
   readonly trackChanges: boolean
-  readonly batches: readonly (readonly DocumentEditOperation[])[]
+  readonly batches: readonly EditBatch[]
   readonly operations: readonly DocumentEditOperation[]
   readonly draft: EditorDraft
 }

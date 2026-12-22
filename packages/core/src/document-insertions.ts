@@ -34,7 +34,7 @@ import {
   savedParagraphId,
   storyFlowOrder,
 } from './document-story-flow'
-import { hasLastingIds } from './document-working-copy'
+import { hasLastingIds, type EditBatch } from './document-working-copy'
 import {
   applyWordEdit,
   blockText,
@@ -78,7 +78,7 @@ export type Insertion = {
 
 export type StageEdits = (
   model: DocumentModelWire,
-  operations: readonly DocumentEditOperation[],
+  batch: EditBatch,
 ) => Promise<DocumentModelWire>
 
 /**
@@ -101,7 +101,7 @@ export async function stageInsertion(
     draft: typed,
     place: at,
   }
-  const pending = pendingOperations(draft)
+  const pending = draftOperations(draft)
   const before =
     pending.length > 0 || !hasLastingIds(draft.model)
       ? await stage(draft.model, pending)
@@ -136,7 +136,8 @@ export async function stageInsertion(
   }
 }
 
-function pendingOperations({ model, state, format }: InsertionDraft) {
+/** What has been typed and formatted, as edits to the document. */
+export function draftOperations({ model, state, format }: InsertionDraft) {
   return collectEditOperations(
     model,
     state.drafts,
@@ -148,7 +149,8 @@ function pendingOperations({ model, state, format }: InsertionDraft) {
 }
 
 /** A paragraph's id once what was typed has been staged. */
-function paragraphAfterStage(
+/** The id a paragraph has once what was typed is part of the document. */
+export function paragraphAfterStage(
   { model, state }: InsertionDraft,
   next: DocumentModelWire,
   { paragraphId }: InsertionPlace,
@@ -173,7 +175,8 @@ function paragraphAfterStage(
   )
 }
 
-function keptParagraph(
+/** The paragraph, or if it has gone the one now in its place. */
+export function keptParagraph(
   before: DocumentModelWire,
   after: DocumentModelWire,
   paragraphId: string,

@@ -123,6 +123,9 @@ import {
 } from './editor-selection-toolbar'
 import { EditorIconButton, EditorSelect } from './editor-controls'
 import { refocusCaret, revealParagraph } from './document-actions'
+import { ChangesPanel } from './changes-panel'
+import { InlineChangeReview } from './inline-change-review'
+import { useChangeReview } from './use-change-review'
 import { useSpelling } from './spelling'
 import { useToolbarLayout } from './toolbar-layout'
 import { useDocumentSelection } from './use-document-selection'
@@ -347,6 +350,8 @@ export interface ScriboEditorProps {
   /** Whether saved edits should be recorded as tracked changes. */
   trackChanges?: boolean
   /** Without it the host cannot track edits, and the control is off. */
+  /** Whose name goes on tracked changes made while deciding on others. */
+  author?: string
   onTrackChangesChange?: (on: boolean) => void
   onSave?: () => void
   canSave?: boolean
@@ -388,6 +393,7 @@ export function ScriboEditor({
   workingCopy,
   trackChanges = false,
   onTrackChangesChange,
+  author,
   onSave,
   canSave = true,
   onOpen,
@@ -1116,7 +1122,6 @@ export function ScriboEditor({
       pages: pages.length,
       paragraphs: texts.length,
       words,
-      changes: model.changes.length,
       comments: model.comments.length,
       footnotes: notes.filter((note) => note.kind === 'footnote').length,
     }
@@ -1194,6 +1199,25 @@ export function ScriboEditor({
       )
     },
     onNotice: setNotice,
+  })
+
+  const review = useChangeReview({
+    model,
+    editorState,
+    formatDrafts,
+    workingCopy,
+    readOnly,
+    tracked: trackChanges ? (author ?? 'Unknown author') : undefined,
+    caret: insertionPlace,
+    onStaged: (next, caret) => {
+      recordHistory()
+      showDocument(
+        { model: next, editor: EMPTY_EDITOR_STATE, format: EMPTY_FORMAT },
+        caret,
+      )
+    },
+    onNotice: setNotice,
+    onSelect: () => setChangesOpen(true),
   })
 
   /** A pasted citation goes in as it came, then takes the citation style. */
@@ -1618,7 +1642,7 @@ export function ScriboEditor({
     authoritiesOpen: false,
     infoOpen: infoOpen ?? false,
     commentCount: model.comments.length,
-    changeCount: model.changes.length,
+    changeCount: review.items.length,
     canUndo: undoable,
     canRedo: redoable,
     onToggleChanges: () => setChangesOpen((value) => !value),
@@ -1629,6 +1653,7 @@ export function ScriboEditor({
     onZoom: setZoom,
     onZoomMode: applyZoomMode,
     onExportText: exportText,
+    review: review.toolbar,
     onOpen,
     onSaveAs,
     onDownload,
@@ -1686,14 +1711,11 @@ export function ScriboEditor({
       ? handleWordEdit
       : undefined
 
-  const activeSidePanel = changesOpen
-    ? renderChangesPanel(model, (paragraphId) => {
-        setSelectedParagraphId(paragraphId)
-        revealParagraph(paragraphId)
-      })
-    : navOpen
-      ? sidePanel
-      : undefined
+  const activeSidePanel = changesOpen ? (
+    <ChangesPanel review={review} />
+  ) : navOpen ? (
+    sidePanel
+  ) : undefined
 
   return (
     <section
@@ -1728,107 +1750,109 @@ export function ScriboEditor({
       ) : null}
 
       <div className="flex min-h-0 flex-1 items-stretch overflow-hidden">
-        <DocumentDesk
-          deskRef={deskRef}
-          paperWidth={pages[0]?.box.widthPx ?? null}
-          horizontalScroll={activeZoomMode !== 'fit-width'}
-          paddingX={deskPaddingX}
-        >
-          <div
-            spellCheck={spelling}
-            className="flex w-full min-w-0 flex-col items-center gap-6"
-            onMouseDownCapture={documentSelection.onMouseDownCapture}
-            onPasteCapture={handlePasteCapture}
+        <InlineChangeReview.Provider value={review.inline}>
+          <DocumentDesk
+            deskRef={deskRef}
+            paperWidth={pages[0]?.box.widthPx ?? null}
+            horizontalScroll={activeZoomMode !== 'fit-width'}
+            paddingX={deskPaddingX}
           >
-            {rulerShown && ruler && view === 'print' ? (
-              <div className="flex w-full justify-center">
-                <div style={{ paddingLeft: 28 }}>
-                  <DocumentRuler
-                    geometry={ruler.geometry}
-                    face={ruler.face}
-                    list={ruler.list}
-                    zoom={currentZoom}
-                  />
-                </div>
-              </div>
-            ) : null}
-            <FootnoteNavigation
-              model={painted}
-              onOpen={openNote}
-              onClose={closeMarginEditing}
+            <div
+              spellCheck={spelling}
+              className="flex w-full min-w-0 flex-col items-center gap-6"
+              onMouseDownCapture={documentSelection.onMouseDownCapture}
+              onPasteCapture={handlePasteCapture}
             >
-              {pages.map((laid, index) => (
-                <div
-                  key={`page-${index + 1}`}
-                  className="flex items-start gap-2"
-                >
-                  {rulerShown && ruler && view === 'print' ? (
-                    <DocumentVerticalRuler
-                      geometry={{
-                        box: laid.box,
-                        frame: laid.frame,
-                        column: laid.columns[0] ?? {
-                          left: 0,
-                          widthPx:
-                            laid.box.widthPx -
-                            laid.frame.left -
-                            laid.frame.right,
-                        },
-                      }}
+              {rulerShown && ruler && view === 'print' ? (
+                <div className="flex w-full justify-center">
+                  <div style={{ paddingLeft: 28 }}>
+                    <DocumentRuler
+                      geometry={ruler.geometry}
+                      face={ruler.face}
+                      list={ruler.list}
                       zoom={currentZoom}
                     />
-                  ) : null}
-                  <DocumentPage
-                    pageIndex={index}
-                    zoom={currentZoom}
-                    width={laid.box.widthPx}
-                    height={
-                      view === 'web'
-                        ? (laid.contentPx ?? laid.frame.heightPx)
-                        : laid.box.heightPx
-                    }
-                    fontFamily={fontFamily}
-                  >
-                    <DocumentModelPage
-                      model={painted}
-                      emphasis={formatDrafts.emphasis}
-                      marginEditing={marginEditing}
-                      onExitMarginEditing={closeMarginEditing}
-                      onOpenNoteEditing={openNote}
-                      pageNumber={index + 1}
-                      pageReferences={pageReferences}
-                      pageBlocks={laid.blocks}
-                      pageFloats={laid.floats}
-                      pageTextBoxes={laid.textBoxes}
-                      pageLayout={laid}
-                      selectedParagraphId={selectedParagraphId}
-                      onSelectParagraph={selectParagraph}
-                      selectionSegments={paintedSegments}
-                      selectionHandlers={documentSelection.handlers}
-                      onTextSelection={handleTextSelection}
-                      drafts={editorState.drafts}
-                      onRunTextChange={handleRunTextChange}
-                      editing={!readOnly}
-                      inserts={paintedInserts}
-                      deletedParagraphIds={editorState.deletedParagraphIds}
-                      extraRuns={editorState.extraRuns}
-                      onInsertTextChange={handleInsertTextChange}
-                      onInsertParagraph={handleInsertParagraph}
-                      onDeleteParagraph={handleDeleteParagraph}
-                      onJoinPrevious={handleJoinPrevious}
-                      onWordEdit={wordEditHandler}
-                      restoreCaret={restoreCaret}
-                      imageUrls={workingCopy?.imageUrls ?? EMPTY_IMAGE_URLS}
-                      onFocusParagraph={focusParagraph}
-                      onMoveCaret={moveCaret}
-                      chromeless={view === 'web'}
-                    />
-                  </DocumentPage>
+                  </div>
                 </div>
-              ))}
-            </FootnoteNavigation>
-          </div>
-        </DocumentDesk>
+              ) : null}
+              <FootnoteNavigation
+                model={painted}
+                onOpen={openNote}
+                onClose={closeMarginEditing}
+              >
+                {pages.map((laid, index) => (
+                  <div
+                    key={`page-${index + 1}`}
+                    className="flex items-start gap-2"
+                  >
+                    {rulerShown && ruler && view === 'print' ? (
+                      <DocumentVerticalRuler
+                        geometry={{
+                          box: laid.box,
+                          frame: laid.frame,
+                          column: laid.columns[0] ?? {
+                            left: 0,
+                            widthPx:
+                              laid.box.widthPx -
+                              laid.frame.left -
+                              laid.frame.right,
+                          },
+                        }}
+                        zoom={currentZoom}
+                      />
+                    ) : null}
+                    <DocumentPage
+                      pageIndex={index}
+                      zoom={currentZoom}
+                      width={laid.box.widthPx}
+                      height={
+                        view === 'web'
+                          ? (laid.contentPx ?? laid.frame.heightPx)
+                          : laid.box.heightPx
+                      }
+                      fontFamily={fontFamily}
+                    >
+                      <DocumentModelPage
+                        model={painted}
+                        emphasis={formatDrafts.emphasis}
+                        marginEditing={marginEditing}
+                        onExitMarginEditing={closeMarginEditing}
+                        onOpenNoteEditing={openNote}
+                        pageNumber={index + 1}
+                        pageReferences={pageReferences}
+                        pageBlocks={laid.blocks}
+                        pageFloats={laid.floats}
+                        pageTextBoxes={laid.textBoxes}
+                        pageLayout={laid}
+                        selectedParagraphId={selectedParagraphId}
+                        onSelectParagraph={selectParagraph}
+                        selectionSegments={paintedSegments}
+                        selectionHandlers={documentSelection.handlers}
+                        onTextSelection={handleTextSelection}
+                        drafts={editorState.drafts}
+                        onRunTextChange={handleRunTextChange}
+                        editing={!readOnly}
+                        inserts={paintedInserts}
+                        deletedParagraphIds={editorState.deletedParagraphIds}
+                        extraRuns={editorState.extraRuns}
+                        onInsertTextChange={handleInsertTextChange}
+                        onInsertParagraph={handleInsertParagraph}
+                        onDeleteParagraph={handleDeleteParagraph}
+                        onJoinPrevious={handleJoinPrevious}
+                        onWordEdit={wordEditHandler}
+                        restoreCaret={restoreCaret}
+                        imageUrls={workingCopy?.imageUrls ?? EMPTY_IMAGE_URLS}
+                        onFocusParagraph={focusParagraph}
+                        onMoveCaret={moveCaret}
+                        chromeless={view === 'web'}
+                      />
+                    </DocumentPage>
+                  </div>
+                ))}
+              </FootnoteNavigation>
+            </div>
+          </DocumentDesk>
+        </InlineChangeReview.Provider>
         {activeSidePanel ? (
           <EditorSidePanel
             width={resolvedPanelWidth}
@@ -1875,7 +1899,8 @@ export function ScriboEditor({
           {counts.words} {counts.words === 1 ? 'word' : 'words'}
         </span>
         <span>
-          {counts.changes} tracked {counts.changes === 1 ? 'change' : 'changes'}
+          {review.items.length} tracked{' '}
+          {review.items.length === 1 ? 'change' : 'changes'}
         </span>
         <span>
           {counts.comments} {counts.comments === 1 ? 'comment' : 'comments'}
@@ -2121,45 +2146,4 @@ function paragraphStyleLabel(name: string, styleId: string) {
       /^\s+$/u.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1),
     )
     .join('')
-}
-
-function renderChangesPanel(
-  model: DocumentModelWire,
-  onSelectParagraph: (paragraphId: string) => void,
-) {
-  return (
-    <div className="scribo-changes-panel flex h-full flex-col gap-3 p-4">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-item font-semibold text-ink">Tracked changes</h2>
-        <span className="scribo-badge">{model.changes.length}</span>
-      </div>
-      {model.changes.length === 0 ? (
-        <p className="text-caption text-muted">
-          No tracked changes in this document.
-        </p>
-      ) : (
-        <ul className="flex flex-col gap-2 overflow-y-auto">
-          {model.changes.map((change) => (
-            <li key={change.id}>
-              <button
-                type="button"
-                className="scribo-change-row flex w-full flex-col gap-1 rounded-md border border-line bg-raised px-3 py-2 text-left"
-                onClick={() => {
-                  if (change.paragraphId) onSelectParagraph(change.paragraphId)
-                }}
-              >
-                <span className="flex items-center gap-2 text-caption text-subtle">
-                  <span className="scribo-change-kind">{change.kind}</span>
-                  {change.author ? <span>{change.author}</span> : null}
-                </span>
-                <span className="text-caption text-ink">
-                  {change.text.length > 0 ? change.text : '(no text)'}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  )
 }
