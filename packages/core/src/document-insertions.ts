@@ -1,0 +1,568 @@
+import type {
+  CitationSource,
+  DocumentCitation,
+  DocumentCitationStyle,
+  DocumentEditOperation,
+  DocumentModelWire,
+} from '@scribo/contracts'
+import type { TableStructureOperation } from '@scribo/ooxml'
+
+import { collectEditOperations } from './document-edit-operations'
+import { carryEmphasis } from './document-emphasis-carry'
+import { editableOrInsertParagraph } from './document-format-controls'
+import { formattedParagraphDraft } from './document-format-paint'
+import type { FormatDrafts } from './document-format-types'
+import {
+  citationInsertOffset,
+  citationUpdates,
+  documentCitations,
+  formatCitation,
+  type PlacedCitation,
+} from './document-citations'
+import type { ImageInsertFields } from './document-image-inserts'
+import { documentStory, paragraphPlainText } from './document-model-text'
+import { documentNotes, runNoteRefs } from './document-page-notes'
+import { inheritParagraphFormat } from './document-paragraph-inherit'
+import { savedParagraphId, storyFlowOrder } from './document-story-flow'
+import { hasLastingIds } from './document-working-copy'
+import {
+  applyWordEdit,
+  blockText,
+  type EditorCaret,
+  type EditorState,
+} from './document-word-edits'
+
+/** A document and what has been typed into it since. */
+export type InsertionDraft = {
+  model: DocumentModelWire
+  state: EditorState
+  format: FormatDrafts
+}
+
+export type InsertionPlace = EditorCaret & {
+  /** Where the selected words start, when there are any. */
+  from?: number
+}
+
+type Step = (
+  model: DocumentModelWire,
+  place: InsertionPlace,
+) => DocumentEditOperation[]
+
+/** Something added to a document that typing alone cannot make. */
+export type Insertion = {
+  /** What is typed first, such as the paragraph a break goes before. */
+  prepare?: (
+    draft: InsertionDraft,
+    place: InsertionPlace,
+  ) => { draft: InsertionDraft; place: InsertionPlace }
+  /** Each one works on the document the one before it left. */
+  steps: readonly Step[]
+  /** Where the caret goes, when it should not stay where it was. */
+  caret?: (
+    model: DocumentModelWire,
+    place: InsertionPlace,
+    before: DocumentModelWire,
+  ) => EditorCaret | undefined
+}
+
+export type StageEdits = (
+  model: DocumentModelWire,
+  operations: readonly DocumentEditOperation[],
+) => Promise<DocumentModelWire>
+
+/**
+ * Works an insertion out in full: what was typed, the insertion itself, then
+ * any citation whose footnote number it changed.
+ */
+export async function stageInsertion(
+  typed: InsertionDraft,
+  at: InsertionPlace,
+  insertion: Insertion,
+  stage: StageEdits,
+): Promise<{ model: DocumentModelWire; caret: EditorCaret }> {
+  const { draft, place } = insertion.prepare?.(typed, at) ?? {
+    draft: typed,
+    place: at,
+  }
+  const pending = pendingOperations(draft)
+  const before =
+    pending.length > 0 || !hasLastingIds(draft.model)
+      ? await stage(draft.model, pending)
+      : draft.model
+  const start = {
+    ...place,
+    paragraphId: paragraphAfterStage(draft, before, place),
+  }
+  let model = before
+  for (const step of insertion.steps) {
+    const operations = step(model, start)
+    if (operations.length > 0) model = await stage(model, operations)
+  }
+  const updates = citationUpdates(model)
+  if (updates.length > 0) model = await stage(model, updates)
+  const caret = insertion.caret?.(model, start, before) ?? {
+    paragraphId: keptParagraph(before, model, start.paragraphId),
+    offset: start.offset,
+  }
+  return { model, caret }
+}
+
+function pendingOperations({ model, state, format }: InsertionDraft) {
+  return collectEditOperations(
+    model,
+    state.drafts,
+    state.inserts,
+    state.deletedParagraphIds,
+    state.extraRuns,
+    format,
+  )
+}
+
+/** A paragraph's id once what was typed has been staged. */
+function paragraphAfterStage(
+  { model, state }: InsertionDraft,
+  next: DocumentModelWire,
+  { paragraphId }: InsertionPlace,
+) {
+  if (next === model) return paragraphId
+  const before = storyFlowOrder(
+    model,
+    state.inserts,
+    state.deletedParagraphIds,
+    paragraphId,
+  )
+  const story = model.stories.find((item) =>
+    item.paragraphs.some((paragraph) => before.includes(paragraph.id)),
+  )
+  const after = next.stories.find((item) => item.partName === story?.partName)
+  return (
+    savedParagraphId(
+      paragraphId,
+      before,
+      (after?.paragraphs ?? []).map((paragraph) => paragraph.id),
+    ) ?? paragraphId
+  )
+}
+
+function keptParagraph(
+  before: DocumentModelWire,
+  after: DocumentModelWire,
+  paragraphId: string,
+) {
+  const story = before.stories.find((item) =>
+    item.paragraphs.some((paragraph) => paragraph.id === paragraphId),
+  )
+  const ids = (
+    after.stories.find((item) => item.partName === story?.partName) ??
+    documentStory(after)
+  )?.paragraphs.map((paragraph) => paragraph.id)
+  if (!ids || ids.includes(paragraphId)) return paragraphId
+  const index = story?.paragraphs.findIndex((item) => item.id === paragraphId)
+  return ids[Math.min(index ?? 0, ids.length - 1)] ?? paragraphId
+}
+
+/** Presses Enter at the caret, unless it is already where a paragraph starts. */
+function startParagraph(
+  draft: InsertionDraft,
+  place: InsertionPlace,
+  newId: () => string,
+) {
+  const { model, state, format } = draft
+  const { paragraphId, offset } = place
+  if (offset === 0) return { draft, place }
+  const result = applyWordEdit(
+    model,
+    state,
+    { type: 'split', paragraphId, offset },
+    newId(),
+  )
+  if (!result) return { draft, place }
+  const atEnd = offset >= blockText(model, state, paragraphId).length
+  const carried = carryEmphasis({
+    model,
+    before: state,
+    result,
+    span: { start: place, end: place },
+    format,
+  })
+  const source = editableOrInsertParagraph(model, state.inserts, paragraphId)
+  return {
+    draft: {
+      model,
+      state: carried.state,
+      format: source
+        ? inheritParagraphFormat(
+            model,
+            carried.format,
+            formattedParagraphDraft(source, carried.format),
+            [result.caret.paragraphId],
+            atEnd,
+          )
+        : carried.format,
+    },
+    place: result.caret,
+  }
+}
+
+export function pageBreakInsertion(newId: () => string): Insertion {
+  return {
+    prepare: (draft, place) => startParagraph(draft, place, newId),
+    steps: [
+      (_, { paragraphId }) => [
+        { type: 'insert_break', paragraphId, offset: 0, kind: 'page' },
+      ],
+    ],
+  }
+}
+
+/** The new section starts at the caret, so the break ends what is before it. */
+export function sectionBreakInsertion(newId: () => string): Insertion {
+  const paragraphBefore = (model: DocumentModelWire, id: string) => {
+    const paragraphs = documentStory(model)?.paragraphs ?? []
+    return paragraphs[paragraphs.findIndex((item) => item.id === id) - 1]
+  }
+  return {
+    prepare: (draft, place) => startParagraph(draft, place, newId),
+    steps: [
+      (model, { paragraphId }) =>
+        paragraphBefore(model, paragraphId)
+          ? []
+          : [{ type: 'insert_paragraph_before', paragraphId, text: '' }],
+      (model, { paragraphId }) => {
+        const before = paragraphBefore(model, paragraphId)
+        return before
+          ? [{ type: 'insert_section_break', paragraphId: before.id }]
+          : []
+      },
+    ],
+  }
+}
+
+/** Presses Enter where a footnote, picture or field has to move down too. */
+export function paragraphSplit(): Insertion {
+  return {
+    steps: [
+      (_, { paragraphId, offset }) => [
+        { type: 'split_paragraph', paragraphId, offset },
+      ],
+    ],
+    caret: (model, { paragraphId }) => {
+      const paragraphs = documentStory(model)?.paragraphs ?? []
+      const above = paragraphs.findIndex((item) => item.id === paragraphId)
+      const next = paragraphs[above + 1]
+      return next && { paragraphId: next.id, offset: 0 }
+    },
+  }
+}
+
+export function tableInsertion(rows: number, columns: number): Insertion {
+  return {
+    steps: [
+      (_, { paragraphId }) => [
+        { type: 'insert_table', paragraphId, rows, columns },
+      ],
+    ],
+    caret: (model, { paragraphId }) => {
+      const paragraphs = documentStory(model)?.paragraphs ?? []
+      const above = paragraphs.findIndex((item) => item.id === paragraphId)
+      const cell = paragraphs[above + 1]
+      return cell && { paragraphId: cell.id, offset: 0 }
+    },
+  }
+}
+
+export function tableChange(operation: TableStructureOperation): Insertion {
+  return {
+    steps: [(_, { paragraphId }) => [{ ...operation, paragraphId }]],
+    caret: (model, place, before) => {
+      const paragraphId = keptParagraph(before, model, place.paragraphId)
+      return {
+        paragraphId,
+        offset: paragraphId === place.paragraphId ? place.offset : 0,
+      }
+    },
+  }
+}
+
+/** A picture gets a line of its own. */
+export function pictureInsertion(
+  image: ImageInsertFields,
+  newId: () => string,
+): Insertion {
+  return {
+    prepare: (draft, place) => startParagraph(draft, place, newId),
+    steps: [
+      (_, { paragraphId, offset }) => [
+        { type: 'insert_image', paragraphId, offset, ...image },
+      ],
+    ],
+  }
+}
+
+/** Links the selected words, or types `text` and links that. */
+export function linkInsertion(target: string, text: string): Insertion {
+  return {
+    prepare: (draft, place) => {
+      if (place.from !== undefined) return { draft, place }
+      const { paragraphId, offset } = place
+      const result = applyWordEdit(
+        draft.model,
+        draft.state,
+        {
+          type: 'replace',
+          paragraphId,
+          offset,
+          from: offset,
+          to: offset,
+          insert: text,
+        },
+        '',
+      )
+      if (!result) return { draft, place }
+      return {
+        draft: { ...draft, state: result.state },
+        place: { ...result.caret, from: offset },
+      }
+    },
+    steps: [
+      (_, { paragraphId, from, offset }) =>
+        from === undefined || from >= offset
+          ? []
+          : [{ type: 'set_hyperlink', paragraphId, from, to: offset, target }],
+    ],
+  }
+}
+
+export type PlacedLink = { from: number; to: number; target: string }
+
+/** The link a position is in or at the end of. */
+export function linkAt(
+  { model, state }: Pick<InsertionDraft, 'model' | 'state'>,
+  paragraphId: string,
+  offset: number,
+): PlacedLink | undefined {
+  const paragraph = editableOrInsertParagraph(model, state.inserts, paragraphId)
+  let from = 0
+  const links: PlacedLink[] = []
+  for (const run of paragraph?.runs ?? []) {
+    const to = from + (state.drafts[run.id] ?? run.text).length
+    const last = links.at(-1)
+    if (run.hyperlinkTarget !== undefined && to > from) {
+      if (last?.to === from && last.target === run.hyperlinkTarget) last.to = to
+      else links.push({ from, to, target: run.hyperlinkTarget })
+    }
+    from = to
+  }
+  return links.find((link) => link.from <= offset && offset <= link.to)
+}
+
+export function linkRemoval(link: PlacedLink): Insertion {
+  return {
+    steps: [
+      (_, { paragraphId }) => [
+        {
+          type: 'set_hyperlink',
+          paragraphId,
+          from: link.from,
+          to: link.to,
+          target: null,
+        },
+      ],
+    ],
+  }
+}
+
+export function definedTermInsertion(): Insertion {
+  return {
+    steps: [
+      (_, { paragraphId, from, offset }) =>
+        from === undefined
+          ? []
+          : [{ type: 'mark_defined_term', paragraphId, from, to: offset }],
+    ],
+  }
+}
+
+function newNoteParagraph(model: DocumentModelWire, before: DocumentModelWire) {
+  const known = new Set(
+    documentNotes(before).map((note) => `${note.kind}:${note.noteId}`),
+  )
+  return documentNotes(model).find(
+    (note) => !known.has(`${note.kind}:${note.noteId}`),
+  )?.paragraphs[0]
+}
+
+export function footnoteInsertion(): Insertion {
+  return {
+    steps: [
+      (model, { paragraphId, offset }) => [
+        {
+          type: 'insert_footnote',
+          paragraphId,
+          offset: citationInsertOffset(model, paragraphId, offset),
+          // Word leaves a space between the number and the note.
+          text: ' ',
+        },
+      ],
+    ],
+    caret: (model, _, before) => {
+      const note = newNoteParagraph(model, before)
+      return note && { paragraphId: note.id, offset: 1 }
+    },
+  }
+}
+
+export type NoteReference = EditorCaret & { noteId: string; runId: string }
+
+/** Where the text refers to the footnote a paragraph belongs to. */
+export function footnoteReference(
+  model: DocumentModelWire,
+  noteParagraphId: string,
+): NoteReference | undefined {
+  const noteId = documentNotes(model).find(
+    (note) =>
+      note.kind === 'footnote' &&
+      note.paragraphs.some((paragraph) => paragraph.id === noteParagraphId),
+  )?.noteId
+  if (noteId === undefined) return undefined
+  for (const paragraph of documentStory(model)?.paragraphs ?? []) {
+    let offset = 0
+    for (const run of paragraph.runs) {
+      offset += run.text.length
+      const refs = runNoteRefs(run.preservedXmlFragments.join(''), run.id)
+      if (refs.some((ref) => ref.kind === 'footnote' && ref.noteId === noteId))
+        return { paragraphId: paragraph.id, offset, noteId, runId: run.id }
+    }
+  }
+  return undefined
+}
+
+/** Takes out the footnote the caret is in, number and all. */
+export function footnoteRemoval(): Insertion {
+  return {
+    steps: [
+      (model, { paragraphId }) => {
+        const reference = footnoteReference(model, paragraphId)
+        return reference
+          ? [{ type: 'delete_footnote', runId: reference.runId }]
+          : []
+      },
+    ],
+    caret: (_, { paragraphId }, before) =>
+      footnoteReference(before, paragraphId),
+  }
+}
+
+const PAGE_FIELD = /(?:<w:instrText\b[^>]*>[^<]*|\bw:instr="[^"]*)\bPAGE\b/u
+
+function footerParagraphs(model: DocumentModelWire) {
+  return model.stories
+    .filter((story) => story.kind === 'footer')
+    .map((story) => story.paragraphs)
+}
+
+export function hasPageNumbers(model: DocumentModelWire) {
+  return footerParagraphs(model).some((paragraphs) =>
+    paragraphs.some((paragraph) =>
+      [paragraph, ...paragraph.runs].some((item) =>
+        PAGE_FIELD.test(item.preservedXmlFragments.join('')),
+      ),
+    ),
+  )
+}
+
+/** Numbers every page, at the foot and in the middle. */
+export function pageNumberInsertion(): Insertion {
+  const lastInFooters = (model: DocumentModelWire) =>
+    footerParagraphs(model).flatMap((paragraphs) => paragraphs.at(-1) ?? [])
+  return {
+    steps: [
+      (model) => {
+        const footers = lastInFooters(model)
+        if (footers.length === 0) return [{ type: 'insert_footer' }]
+        // The number gets a line of its own under whatever is there.
+        return footers
+          .filter((paragraph) => paragraph.runs.length > 0)
+          .map((paragraph) => ({
+            type: 'insert_paragraph_after',
+            paragraphId: paragraph.id,
+            text: '',
+            alignment: 'center',
+          }))
+      },
+      (model) =>
+        lastInFooters(model).map((paragraph) => ({
+          type: 'insert_page_number',
+          paragraphId: paragraph.id,
+          offset: paragraphPlainText(paragraph).length,
+        })),
+    ],
+  }
+}
+
+export function tableOfContentsInsertion(): Insertion {
+  return {
+    steps: [
+      (_, { paragraphId, offset }) => [
+        { type: 'insert_table_of_contents', paragraphId, offset },
+      ],
+    ],
+  }
+}
+
+export function tableOfAuthoritiesInsertion(): Insertion {
+  return {
+    steps: [
+      (_, { paragraphId, offset }) => [
+        { type: 'insert_table_of_authorities', paragraphId, offset },
+      ],
+    ],
+  }
+}
+
+export type NewCitation = {
+  id: string
+  style: DocumentCitationStyle
+  source: CitationSource
+  pinpoint?: string
+  named?: boolean
+}
+
+export function citationInsertion(
+  citation: NewCitation,
+  placement: 'footnote' | 'text',
+): Insertion {
+  // Set out in full first; the update that follows shortens a repeat.
+  const runs = formatCitation({ ...citation, shown: '-' })
+  const shown = runs.map((run) => run.text).join('')
+  return {
+    steps: [
+      (model, { paragraphId, offset }) => [
+        {
+          type: 'insert_citation',
+          paragraphId,
+          offset: citationInsertOffset(model, paragraphId, offset),
+          placement,
+          citation: { ...citation, shown },
+          runs,
+        },
+      ],
+    ],
+    caret: (model) => {
+      const placed =
+        placement === 'text'
+          ? documentCitations(model).find(
+              (item) => item.citation.id === citation.id,
+            )
+          : undefined
+      return placed && { paragraphId: placed.paragraphId, offset: placed.to }
+    },
+  }
+}
+
+export function citationChange(
+  change: (placed: PlacedCitation) => DocumentCitation,
+): Insertion {
+  return { steps: [(model) => citationUpdates(model, change)] }
+}

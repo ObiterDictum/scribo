@@ -8,6 +8,7 @@ import {
 } from '@scribo/contracts'
 import {
   DocumentPersistenceError,
+  applyEditBatch,
   createInMemoryDocumentPersistenceAdapter,
 } from '@scribo/core'
 import {
@@ -36,7 +37,9 @@ import { summariseDocument, type DocumentSummary } from './model-summary'
 import { PLAYGROUND_HTML } from './ui'
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
-const MAX_JSON_BYTES = 10 * 1024 * 1024
+// Pictures added to a document are sent inside its edits.
+const MAX_JSON_BYTES = 40 * 1024 * 1024
+const MAX_EDIT_STAGES = 1000
 const UNTITLED = 'Untitled document'
 const MAX_REASON_LENGTH = 500
 const LOCAL_AUTHOR_NAME = 'Local user'
@@ -882,22 +885,38 @@ export function createPlaygroundApp(): PlaygroundApp {
         'invalid_edit_request',
       )
     }
-    const parsedOperations = documentEditOperationsSchema.safeParse(
-      body.operations,
-    )
-    if (!parsedOperations.success) {
-      return errorResponse(
-        400,
-        'Invalid edit operations.',
-        'invalid_edit_request',
-        {
-          issues: parsedOperations.error.issues.slice(0, 10).map((issue) => ({
-            path: issue.path.map((part) => String(part)).join('.'),
-            message: issue.message,
-          })),
-        },
-      )
+    // Insertions made before saving, each applied to the result of the last.
+    const stages = body.stages ?? []
+    if (!Array.isArray(stages) || stages.length > MAX_EDIT_STAGES) {
+      return errorResponse(400, 'Invalid stages.', 'invalid_edit_request')
     }
+    const parsedStages: DocumentEditOperation[][] = []
+    const batches: unknown[] = [...stages, body.operations]
+    for (const [index, batch] of batches.entries()) {
+      const mayBeEmpty = stages.length > 0
+      if (mayBeEmpty && Array.isArray(batch) && batch.length === 0) {
+        parsedStages.push([])
+        continue
+      }
+      const parsed = documentEditOperationsSchema.safeParse(batch)
+      if (!parsed.success) {
+        const name =
+          index < stages.length ? ['stages', String(index)] : undefined
+        return errorResponse(
+          400,
+          'Invalid edit operations.',
+          'invalid_edit_request',
+          {
+            issues: parsed.error.issues.slice(0, 10).map((issue) => ({
+              path: [...(name ?? []), ...issue.path.map(String)].join('.'),
+              message: issue.message,
+            })),
+          },
+        )
+      }
+      parsedStages.push(parsed.data)
+    }
+    const operations = parsedStages.pop() ?? []
     const reasonResult = parseOptionalReason(body.reason)
     if (!reasonResult.ok) {
       return errorResponse(400, reasonResult.error, 'invalid_edit_request')
@@ -921,18 +940,23 @@ export function createPlaygroundApp(): PlaygroundApp {
     const baseSnapshot = await adapter.loadVersion(documentId, baseVersionId)
     let editedBytes: Uint8Array
     try {
-      const document = await parseDocx(baseSnapshot.bytes)
-      const operations: readonly DocumentEditOperation[] = parsedOperations.data
-      applyDocumentEdits(
-        document,
-        operations,
-        body.trackChanges
-          ? {
-              author: author?.name ?? LOCAL_AUTHOR_NAME,
-              date: new Date().toISOString(),
-            }
-          : undefined,
-      )
+      let bytes = baseSnapshot.bytes
+      for (const stage of parsedStages) {
+        bytes = await applyEditBatch(bytes, stage)
+      }
+      const document = await parseDocx(bytes)
+      if (operations.length > 0) {
+        applyDocumentEdits(
+          document,
+          operations,
+          body.trackChanges
+            ? {
+                author: author?.name ?? LOCAL_AUTHOR_NAME,
+                date: new Date().toISOString(),
+              }
+            : undefined,
+        )
+      }
       editedBytes = await serialiseDocx(document)
     } catch (error) {
       if (error instanceof OoxmlError) {

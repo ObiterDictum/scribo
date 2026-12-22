@@ -1,6 +1,10 @@
 import { z } from 'zod'
 
 import {
+  insertCitationOperationSchema,
+  updateCitationOperationSchema,
+} from './document-citation'
+import {
   characterOffsetSchema,
   DOCUMENT_EDIT_TEXT_MAX_LENGTH,
   editIdSchema,
@@ -20,6 +24,7 @@ import {
 import {
   deleteFootnoteOperationSchema,
   insertCrossReferenceOperationSchema,
+  insertFooterOperationSchema,
   insertFootnoteOperationSchema,
   insertImageOperationSchema,
   insertPageNumberOperationSchema,
@@ -365,6 +370,13 @@ export const documentEditOperationSchema = z.discriminatedUnion('type', [
       paragraphId: editIdSchema,
     })
     .strict(),
+  z
+    .object({
+      type: z.literal('split_paragraph'),
+      paragraphId: editIdSchema,
+      offset: characterOffsetSchema,
+    })
+    .strict(),
   insertTableOperationSchema,
   insertTableRowOperationSchema,
   insertTableColumnOperationSchema,
@@ -377,12 +389,15 @@ export const documentEditOperationSchema = z.discriminatedUnion('type', [
   setHyperlinkOperationSchema,
   insertCrossReferenceOperationSchema,
   insertPageNumberOperationSchema,
+  insertFooterOperationSchema,
   insertFootnoteOperationSchema,
   deleteFootnoteOperationSchema,
   insertTableOfContentsOperationSchema,
   insertTableOfAuthoritiesOperationSchema,
   updateTableOfAuthoritiesOperationSchema,
   markDefinedTermOperationSchema,
+  insertCitationOperationSchema,
+  updateCitationOperationSchema,
 ])
 export type DocumentEditOperation = z.infer<typeof documentEditOperationSchema>
 

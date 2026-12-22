@@ -667,3 +667,13 @@ export function XCircle(props: IconProps) {
     </IconBase>
   )
 }
+
+export function LinkBreak(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M10 14l-2 2a3.5 3.5 0 0 1-5-5l3-3" />
+      <path d="M14 10l2-2a3.5 3.5 0 0 1 5 5l-3 3" />
+      <path d="M4 4l16 16" />
+    </IconBase>
+  )
+}

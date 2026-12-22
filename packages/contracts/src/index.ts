@@ -1,4 +1,5 @@
 export * from './defined-terms'
+export * from './document-citation'
 export * from './document-comments'
 export * from './document-cursor'
 export * from './document-edit'

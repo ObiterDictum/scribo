@@ -268,7 +268,7 @@ export function cloneDocument(document: OoxmlDocument): OoxmlDocument {
   }
 }
 
-function serialisePart(part: SourcePart) {
+export function serialisePart(part: SourcePart) {
   if (!part.dirty) return part.originalPayload
   if (part.kind !== 'xml' || !part.overlay) {
     throw new Error('Dirty part has no XML overlay')

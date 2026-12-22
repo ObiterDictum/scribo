@@ -1,5 +1,9 @@
 import type { DocumentModelWire, DocumentTextRunWire } from '@scribo/contracts'
-import { editableParagraph, runsText } from './document-model-text'
+import {
+  editableParagraph,
+  runsText,
+  typedAfterRunId,
+} from './document-model-text'
 import { omitKey, replaceRunRange } from './document-run-range'
 import type { EditorState } from './document-word-edits'
 
@@ -79,9 +83,14 @@ export function writeRuns(
   )
   const drafts = { ...state.drafts }
   for (const id of originalIds) {
-    drafts[id] = runs.find((run) => run.id === id)?.text ?? ''
+    drafts[id] =
+      runs.find((run) => typedAfterRunId(run.id) === id)?.text ??
+      runs.find((run) => run.id === id)?.text ??
+      ''
   }
-  const extra = runs.filter((run) => !originalIds.has(run.id))
+  const extra = runs.filter(
+    (run) => !originalIds.has(typedAfterRunId(run.id) ?? run.id),
+  )
   return {
     ...state,
     drafts,

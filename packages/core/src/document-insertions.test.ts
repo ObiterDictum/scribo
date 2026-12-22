@@ -1,0 +1,328 @@
+import { describe, expect, it } from 'bun:test'
+import type { CitationSource, DocumentModelWire } from '@scribo/contracts'
+import { createBlankDocx } from '@scribo/ooxml'
+
+import { splitCaseCitation } from './citation-oscola'
+import { citationAt, documentCitations } from './document-citations'
+import { emptyFormatDrafts } from './document-format-types'
+import {
+  citationInsertion,
+  footnoteInsertion,
+  footnoteReference,
+  footnoteRemoval,
+  hasPageNumbers,
+  linkAt,
+  linkInsertion,
+  linkRemoval,
+  pageBreakInsertion,
+  paragraphSplit,
+  pageNumberInsertion,
+  sectionBreakInsertion,
+  stageInsertion,
+  tableChange,
+  tableInsertion,
+  type Insertion,
+  type InsertionPlace,
+} from './document-insertions'
+import {
+  documentStory,
+  effectiveParagraph,
+  paragraphPlainText,
+} from './document-model-text'
+import { documentNotes } from './document-page-notes'
+import { applyWordEdit, emptyEditorState } from './document-word-edits'
+import { editWorkingCopy, openWorkingCopy } from './document-working-copy'
+
+let ids = 0
+const newId = () => `new-${String((ids += 1))}`
+
+/** Someone typing and inserting, with nothing saved in between. */
+async function writer() {
+  const opened = await openWorkingCopy(await createBlankDocx())
+  const copies = new Map([[opened.model, opened]])
+  const stage = async (
+    model: DocumentModelWire,
+    operations: Parameters<typeof editWorkingCopy>[1],
+  ) => {
+    const copy = copies.get(model)
+    if (!copy) throw new Error('That document was never opened.')
+    const next = await editWorkingCopy(copy, operations)
+    copies.set(next.model, next)
+    return next.model
+  }
+  let model = opened.model
+  let state = emptyEditorState()
+  let caret: InsertionPlace = {
+    paragraphId: documentStory(model)?.paragraphs[0]?.id ?? '',
+    offset: 0,
+  }
+  const edit = (
+    change: { type: 'split' } | { type: 'replace'; insert: string },
+  ) => {
+    const { paragraphId, offset } = caret
+    const result = applyWordEdit(
+      model,
+      state,
+      change.type === 'split'
+        ? { type: 'split', paragraphId, offset }
+        : { ...change, paragraphId, offset, from: offset, to: offset },
+      newId(),
+    )
+    if (!result) throw new Error('The edit was refused.')
+    state = result.state
+    caret = result.caret
+  }
+  return {
+    get model() {
+      return model
+    },
+    get caret() {
+      return caret
+    },
+    set caret(next: InsertionPlace) {
+      caret = next
+    },
+    type: (insert: string) => edit({ type: 'replace', insert }),
+    enter: () => edit({ type: 'split' }),
+    async insert(insertion: Insertion) {
+      const staged = await stageInsertion(
+        { model, state, format: emptyFormatDrafts },
+        caret,
+        insertion,
+        stage,
+      )
+      model = staged.model
+      state = emptyEditorState()
+      caret = staged.caret
+    },
+    first: () => documentStory(model)?.paragraphs[0]?.id ?? '',
+    text: () =>
+      (documentStory(model)?.paragraphs ?? []).map((paragraph) =>
+        paragraphPlainText(paragraph),
+      ),
+  }
+}
+
+const CORR: CitationSource = {
+  id: 'corr',
+  type: 'case',
+  title: 'Corr v IBC Vehicles Ltd',
+  neutral: '[2008] UKHL 13',
+}
+
+describe('inserting into text that is not saved', () => {
+  it('finds a citation from its footnote number in the text', async () => {
+    const doc = await writer()
+    doc.type('A duty is owed')
+    await doc.insert(
+      citationInsertion(
+        { id: 'one', style: 'oscola-5', source: CORR },
+        'footnote',
+      ),
+    )
+    const at = (offset: number) =>
+      citationAt(doc.model, doc.first(), offset)?.citation.source.id
+    expect(at(14)).toBe('corr')
+    expect(at(3)).toBeUndefined()
+  })
+
+  it('counts words typed after a note number once', async () => {
+    const doc = await writer()
+    doc.type('A duty')
+    await doc.insert(footnoteInsertion())
+    const paragraph = documentStory(doc.model)?.paragraphs[0]
+    const note = paragraph?.runs.at(-1)
+    if (!paragraph || !note) throw new Error('There is no note.')
+    const drafts = { [note.id]: ' is owed' }
+    const once = effectiveParagraph(paragraph, drafts)
+    expect(paragraphPlainText(once)).toBe('A duty is owed')
+    expect(paragraphPlainText(effectiveParagraph(once, drafts))).toBe(
+      'A duty is owed',
+    )
+  })
+
+  it('puts a table under a paragraph typed a moment ago', async () => {
+    const page = await writer()
+    page.type('Fees')
+    page.enter()
+    page.type('The fees are:')
+    await page.insert(tableInsertion(2, 2))
+    expect(page.text()).toEqual(['Fees', 'The fees are:', '', '', '', '', ''])
+    page.type('Stage')
+    await page.insert(
+      tableChange({
+        type: 'insert_table_row',
+        position: 'after',
+        paragraphId: '',
+      }),
+    )
+    expect(page.text()).toEqual([
+      'Fees',
+      'The fees are:',
+      'Stage',
+      ...Array.from({ length: 6 }, () => ''),
+    ])
+  })
+
+  it('starts a new page and carries on typing there', async () => {
+    const page = await writer()
+    page.type('First page')
+    await page.insert(pageBreakInsertion(newId))
+    page.type('Second page')
+    await page.insert(footnoteInsertion())
+    expect(page.text()).toEqual(['First page', 'Second page'])
+  })
+
+  it('starts a new section between two halves of a paragraph', async () => {
+    const page = await writer()
+    page.type('Terms Schedule')
+    page.caret = { ...page.caret, offset: 6 }
+    await page.insert(sectionBreakInsertion(newId))
+    const paragraphs = documentStory(page.model)?.paragraphs ?? []
+    expect(page.text()).toEqual(['Terms ', 'Schedule'])
+    expect(paragraphs[0]?.preservedXmlFragments.join('')).toContain('w:sectPr')
+    expect(page.caret).toEqual({ paragraphId: paragraphs[1]?.id, offset: 0 })
+  })
+
+  it('types the words of a link, and takes the link off again', async () => {
+    const page = await writer()
+    page.type('See ')
+    await page.insert(linkInsertion('https://example.com/', 'the guidance'))
+    const { model, caret } = page
+    const at = () =>
+      linkAt(
+        { model: page.model, state: emptyEditorState() },
+        caret.paragraphId,
+        caret.offset,
+      )
+    expect(page.text()).toEqual(['See the guidance'])
+    expect(model.relationships.some((item) => item.targetMode)).toBe(true)
+    const link = at()
+    expect(link).toEqual({ from: 4, to: 16, target: 'https://example.com/' })
+    if (link) await page.insert(linkRemoval(link))
+    expect(at()).toBeUndefined()
+    expect(page.text()).toEqual(['See the guidance'])
+  })
+
+  it('opens a new footnote and can take it out again', async () => {
+    const page = await writer()
+    page.type('The duty is personal.')
+    await page.insert(footnoteInsertion())
+    const [note] = documentNotes(page.model)
+    expect(page.caret).toEqual({
+      paragraphId: note?.paragraphs[0]?.id,
+      offset: 1,
+    })
+    expect(footnoteReference(page.model, page.caret.paragraphId)?.offset).toBe(
+      21,
+    )
+    page.type('But see below.')
+    await page.insert(footnoteRemoval())
+    expect(documentNotes(page.model)).toHaveLength(0)
+    expect(page.caret.offset).toBe(21)
+    expect(page.text()).toEqual(['The duty is personal.'])
+  })
+
+  it('carries on after a footnote, not before it', async () => {
+    const page = await writer()
+    page.type('First.')
+    const end = page.caret
+    await page.insert(footnoteInsertion())
+    page.caret = { ...end, paragraphId: page.first() }
+    page.type(' Sec')
+    page.type('ond.')
+    await page.insert(tableInsertion(1, 1))
+    expect(page.text()[0]).toBe('First. Second.')
+    const [note] = documentNotes(page.model)
+    expect(
+      footnoteReference(page.model, note?.paragraphs[0]?.id ?? '')?.offset,
+    ).toBe(6)
+  })
+
+  it('moves a footnote down with the sentence it belongs to', async () => {
+    const page = await writer()
+    page.type('First. Second.')
+    await page.insert(footnoteInsertion())
+    page.caret = { paragraphId: page.first(), offset: 7 }
+    await page.insert(paragraphSplit())
+    expect(page.text()).toEqual(['First. ', 'Second.'])
+    const [note] = documentNotes(page.model)
+    expect(
+      footnoteReference(page.model, note?.paragraphs[0]?.id ?? ''),
+    ).toMatchObject({ paragraphId: page.caret.paragraphId, offset: 7 })
+  })
+
+  it('leaves a footnote where it is when a line goes in above', async () => {
+    const page = await writer()
+    page.type('First.')
+    await page.insert(footnoteInsertion())
+    page.caret = { paragraphId: page.first(), offset: 0 }
+    page.enter()
+    page.type('So: ')
+    await page.insert(tableInsertion(1, 1))
+    expect(page.text().slice(0, 2)).toEqual(['', 'So: First.'])
+    const [note] = documentNotes(page.model)
+    expect(
+      footnoteReference(page.model, note?.paragraphs[0]?.id ?? '')?.offset,
+    ).toBe(10)
+  })
+
+  it('numbers the pages of a document without a footer', async () => {
+    const page = await writer()
+    expect(hasPageNumbers(page.model)).toBe(false)
+    await page.insert(pageNumberInsertion())
+    expect(hasPageNumbers(page.model)).toBe(true)
+  })
+
+  it('renumbers citations when a footnote goes in above them', async () => {
+    const page = await writer()
+    page.type('One.')
+    const top = page.caret
+    page.enter()
+    page.type('Two.')
+    const cite = (id: string) =>
+      citationInsertion({ id, style: 'oscola-5', source: CORR }, 'footnote')
+    await page.insert(cite('a'))
+    await page.insert(cite('b'))
+    expect(documentCitations(page.model).map((item) => item.text)).toEqual([
+      'Corr v IBC Vehicles Ltd [2008] UKHL 13',
+      'Corr (n 1)',
+    ])
+    page.caret = {
+      paragraphId: documentStory(page.model)?.paragraphs[0]?.id ?? '',
+      offset: top.offset,
+    }
+    await page.insert(footnoteInsertion())
+    expect(documentCitations(page.model)[1]?.text).toBe('Corr (n 2)')
+  })
+})
+
+describe('a case pasted in whole', () => {
+  it('is split into its parts', () => {
+    expect(
+      splitCaseCitation(
+        'Corr v IBC Vehicles Ltd [2008] UKHL 13, [2008] 1 AC 884',
+      ),
+    ).toEqual({
+      title: 'Corr v IBC Vehicles Ltd',
+      neutral: '[2008] UKHL 13',
+      report: '[2008] 1 AC 884',
+    })
+    expect(
+      splitCaseCitation('Barrett v Enfield LBC [2001] 2 AC 550 (HL)'),
+    ).toEqual({
+      title: 'Barrett v Enfield LBC',
+      report: '[2001] 2 AC 550',
+      court: 'HL',
+    })
+    expect(splitCaseCitation('Smith v Jones [2020] EWHC 123 (Ch)')).toEqual({
+      title: 'Smith v Jones',
+      neutral: '[2020] EWHC 123 (Ch)',
+    })
+  })
+
+  it('is left alone when it is only a name', () => {
+    expect(splitCaseCitation('Corr v IBC Vehicles Ltd')).toBeUndefined()
+    expect(splitCaseCitation('R (Miller) v Prime Minister')).toBeUndefined()
+  })
+})

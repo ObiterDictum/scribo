@@ -31,6 +31,7 @@ export type PlannedOperation =
           | 'delete_paragraph'
           | 'insert_break'
           | 'insert_section_break'
+          | 'split_paragraph'
           | 'insert_table'
           | 'insert_table_row'
           | 'insert_table_column'
@@ -45,6 +46,7 @@ export type PlannedOperation =
           | 'insert_table_of_authorities'
           | 'update_table_of_authorities'
           | 'mark_defined_term'
+          | 'insert_citation'
       }
     > & { paragraph: ParagraphAnchor })
   | (Extract<DocumentEditOperation, { type: 'insert_cross_reference' }> & {
@@ -55,7 +57,10 @@ export type PlannedOperation =
       run: TextRunAnchor
       paragraph: ParagraphAnchor
     })
-  | Extract<DocumentEditOperation, { type: 'set_section_properties' }>
+  | Extract<
+      DocumentEditOperation,
+      { type: 'set_section_properties' | 'insert_footer' | 'update_citation' }
+    >
 
 export function validatePlannedOperations(
   document: OoxmlDocument,
@@ -197,7 +202,9 @@ export function validateTrackedOperations(
       operation.type === 'insert_table_of_contents' ||
       operation.type === 'insert_table_of_authorities' ||
       operation.type === 'update_table_of_authorities' ||
-      operation.type === 'mark_defined_term'
+      operation.type === 'mark_defined_term' ||
+      operation.type === 'insert_citation' ||
+      operation.type === 'split_paragraph'
     ) {
       throw new OoxmlError('model-node-not-editable')
     }

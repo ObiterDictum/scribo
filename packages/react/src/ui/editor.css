@@ -937,6 +937,88 @@ button:disabled {
   position: static;
 }
 
+/* ── Forms in dialogs ───────────────────────────────────────────────── */
+
+.scribo-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.scribo-form .scribo-field {
+  gap: 6px;
+}
+
+.scribo-form .scribo-dialog-footer {
+  margin-top: 8px;
+}
+
+.scribo-form-row,
+.scribo-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+  gap: 14px 12px;
+}
+
+.scribo-form-wide {
+  grid-column: 1 / -1;
+}
+
+.scribo-form-note {
+  margin: 0;
+  color: var(--scribo-muted);
+  font-size: var(--scribo-text-caption);
+  line-height: 1.5;
+}
+
+.scribo-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--scribo-text-meta);
+  cursor: pointer;
+}
+
+.scribo-check input {
+  margin: 0;
+  accent-color: var(--scribo-accent);
+}
+
+.scribo-choice {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.scribo-choice legend {
+  float: left;
+  padding: 0;
+  font-size: var(--scribo-text-meta);
+}
+
+.scribo-citation-preview {
+  padding: 10px 12px;
+  border-radius: var(--scribo-radius-md);
+  background: var(--scribo-surface);
+}
+
+.scribo-citation-preview > span {
+  color: var(--scribo-muted);
+  font-size: var(--scribo-text-caption);
+}
+
+.scribo-citation-preview p {
+  margin: 4px 0 0;
+  font-size: var(--scribo-text-body);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 /* ── Popover ────────────────────────────────────────────────────────── */
 
 .scribo-popover-positioner {

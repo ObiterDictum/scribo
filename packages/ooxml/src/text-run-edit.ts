@@ -75,6 +75,16 @@ export function runTextReplacements(
   text: string,
   origin: number,
 ): OverlayReplacement[] {
+  const whole = runTextSpan(anchor)
+  // Only a tab or a line break so far, with no text element to write in.
+  if (whole && anchor.textElements.length === 0)
+    return [
+      {
+        start: whole.start - origin,
+        end: whole.end - origin,
+        value: wordRunInnerTextXml(runPrefix(source, anchor), text),
+      },
+    ]
   const breakReplacements = lineBreakRunReplacements(
     anchor,
     text,

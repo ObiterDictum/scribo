@@ -27,8 +27,10 @@ import {
   downloadPlainText,
   editableOrInsertParagraph,
   editingStoryFor,
+  editingStoryOfFlowId,
   emptyEditorState,
   emptyFormatDrafts,
+  footnoteReference,
   formattedInserts,
   formattedModel,
   formattedParagraphDraft,
@@ -43,6 +45,7 @@ import {
   pageReferenceMap,
   paragraphPlainText,
   rulerContextFor,
+  splitNeedsDocument,
   storyBlocks,
   storyBlocksWithInserts,
   storyFlowOrder,
@@ -55,6 +58,7 @@ import {
   type FormatDrafts,
   type FormatTarget,
   type HistoryEdit,
+  type InsertionPlace,
   type ParagraphRange,
 } from '@scribo/core'
 import {
@@ -120,6 +124,8 @@ import { EditorIconButton, EditorSelect } from './editor-controls'
 import { refocusCaret, revealParagraph } from './document-actions'
 import { useToolbarLayout } from './toolbar-layout'
 import { useDocumentSelection } from './use-document-selection'
+import { useEditorInsertions } from './use-editor-insertions'
+import type { EditorWorkingCopy } from '../use-working-copy'
 
 type EditingKind = 'document' | 'header' | 'footer' | 'footnotes'
 
@@ -145,17 +151,23 @@ const EMPTY_EDITOR_STATE = emptyEditorState()
 const EMPTY_FORMAT = emptyFormatDrafts
 
 function draftSnapshot(
-  editor: EditorState,
-  format: FormatDrafts,
+  { model, editor, format }: EditorSession,
+  caret: EditorCaret | null,
 ): WorkspaceDraftSnapshot {
   return {
     ...editor,
+    model,
+    ...(caret ? { caret } : {}),
     format,
     breaks: [],
     structures: [],
     trackedRejections: [],
   }
 }
+const CANNOT_SPLIT =
+  'This paragraph can’t be split before a footnote, picture or break here.'
+const CANNOT_PASTE_LINES =
+  'Several paragraphs can’t be pasted before a footnote, picture or break. Press Enter first.'
 const EMPTY_IMAGE_URLS: Record<string, string> = {}
 // Horizontal desk padding per side. Fit-to-width gives this up, down to the
 // minimum, before it reduces the zoom.
@@ -314,6 +326,11 @@ export interface ScriboEditorProps {
    * nothing to save.
    */
   onApplyOperations?: (operations: DocumentEditOperation[]) => void
+  /**
+   * Applies breaks, tables, notes, citations and pictures before saving; the
+   * Insert commands are off without it. Pass its `model` as `model`.
+   */
+  workingCopy?: EditorWorkingCopy
   /** Whether saved edits should be recorded as tracked changes. */
   trackChanges?: boolean
   /** Without it the host cannot track edits, and the control is off. */
@@ -352,6 +369,7 @@ export function ScriboEditor({
   onWordEdit,
   onRunTextChange,
   onApplyOperations,
+  workingCopy,
   trackChanges = false,
   onTrackChangesChange,
   onSave,
@@ -487,6 +505,16 @@ export function ScriboEditor({
     })
   })
 
+  const currentCaret: EditorCaret | null = selectedParagraphId
+    ? {
+        paragraphId: selectedParagraphId,
+        offset:
+          restoreCaret?.paragraphId === selectedParagraphId
+            ? restoreCaret.offset
+            : 0,
+      }
+    : null
+
   const history = useWorkspaceDraftHistory()
   const historyModel = useRef(model)
   const lastRecorded = useRef<Pick<EditorSession, 'editor' | 'format'> | null>(
@@ -501,7 +529,7 @@ export function ScriboEditor({
     const last = lastRecorded.current
     if (last?.editor === editorState && last.format === formatDrafts) return
     lastRecorded.current = { editor: editorState, format: formatDrafts }
-    history.record(draftSnapshot(editorState, formatDrafts), edit)
+    history.record(draftSnapshot(currentSession, currentCaret), edit)
   })
   const commitEditorState = (next: EditorState, edit?: HistoryEdit) => {
     recordHistory(edit)
@@ -529,14 +557,41 @@ export function ScriboEditor({
     ? history.canRedo && historyModel.current === model
     : canRedo
 
+  /** Moves to another state of the working copy, keeping the undo steps. */
+  const showDocument = (next: EditorSession, caret?: EditorCaret) => {
+    historyModel.current = next.model
+    lastRecorded.current = null
+    setSession(next)
+    workingCopy?.show(next.model)
+    documentSelection.clear()
+    setTypingFormat(null)
+    setNotice(null)
+    const place = caret ?? {
+      paragraphId: documentStory(next.model)?.paragraphs[0]?.id ?? '',
+      offset: 0,
+    }
+    placeCaret(place)
+    const story = editingStoryOfFlowId(
+      next.model,
+      next.editor.inserts,
+      place.paragraphId,
+    )
+    setEditingKind(story?.kind === 'footnotes' ? 'footnotes' : 'document')
+  }
+
   const stepHistory = (direction: 'stepBack' | 'stepForward') => {
     if (readOnly || historyModel.current !== model) return
     const snapshot = history[direction](
-      draftSnapshot(editorState, formatDrafts),
+      draftSnapshot(currentSession, currentCaret),
     )
     if (!snapshot) return
     const { drafts, inserts, deletedParagraphIds, extraRuns, format } = snapshot
     const editor = { drafts, inserts, deletedParagraphIds, extraRuns }
+    lastRecorded.current = null
+    if (snapshot.model && snapshot.model !== model) {
+      showDocument({ model: snapshot.model, editor, format }, snapshot.caret)
+      return
+    }
     setSession({ model, editor, format })
     documentSelection.clear()
     setFieldSelection(null)
@@ -773,6 +828,15 @@ export function ScriboEditor({
       }))
       return
     }
+    if (
+      edit.type === 'split' &&
+      offset > 0 &&
+      splitNeedsDocument(model, editorState, { paragraphId, offset })
+    ) {
+      if (!workingCopy || trackChanges) setNotice(CANNOT_SPLIT)
+      else insertions.splitParagraph({ paragraphId, offset })
+      return
+    }
     // Line breaks are typed as their own edit, so these came from a paste.
     const pasted = edit.type === 'replace' && insert?.includes('\n')
     const result =
@@ -794,6 +858,8 @@ export function ScriboEditor({
           ? { kind: 'typing', paragraphId, inserted: insert ?? '' }
           : { kind: 'structural' },
       )
+    } else if (pasted) {
+      setNotice(CANNOT_PASTE_LINES)
     }
     onWordEdit?.(edit)
   })
@@ -1047,6 +1113,55 @@ export function ScriboEditor({
     selectedParagraphId,
     restoreCaret,
   ])
+
+  const lastSegment = selectedSegments.at(-1)
+  const range = documentSelection.selection ? lastSegment : fieldSelection
+  const insertionPlace: InsertionPlace | null = range
+    ? {
+        paragraphId: range.paragraphId,
+        offset: range.to,
+        ...(selectedSegments.length < 2 && range.to > range.from
+          ? { from: range.from }
+          : {}),
+      }
+    : currentCaret
+  const insertions = useEditorInsertions({
+    model,
+    painted,
+    editorState,
+    formatDrafts,
+    workingCopy,
+    readOnly,
+    trackChanges,
+    place: insertionPlace,
+    selectedText:
+      insertionPlace?.from === undefined
+        ? ''
+        : blockText(model, editorState, insertionPlace.paragraphId).slice(
+            insertionPlace.from,
+            insertionPlace.offset,
+          ),
+    selectionSpansParagraphs: selectedSegments.length > 1,
+    newId: newDraftId,
+    onStaged: (next, caret) => {
+      recordHistory()
+      showDocument(
+        { model: next, editor: EMPTY_EDITOR_STATE, format: EMPTY_FORMAT },
+        caret,
+      )
+    },
+    onNotice: setNotice,
+  })
+
+  /** Goes back to the text, just after the number of the note being edited. */
+  const leaveNote = () => {
+    const reference =
+      selectedParagraphId && footnoteReference(model, selectedParagraphId)
+    closeMarginEditing()
+    if (!reference) return
+    moveCaret(reference.paragraphId, reference.offset)
+    requestAnimationFrame(refocusCaret)
+  }
 
   const handleInsertEmphasis = useLatestCallback(
     (range: ParagraphRange, patch: EmphasisPatch) => {
@@ -1306,6 +1421,12 @@ export function ScriboEditor({
   }, [selection])
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    // Dialogs open over the page, but their keys still arrive here.
+    if (
+      event.target instanceof Element &&
+      event.target.closest('.scribo-dialog')
+    )
+      return
     if (event.key === 'Escape' && findOpen) {
       event.preventDefault()
       closeFind()
@@ -1313,6 +1434,14 @@ export function ScriboEditor({
     }
     if (!isPrimaryModifier(event)) return
     const key = event.key.toLowerCase()
+    if (event.altKey && event.code === 'KeyF') {
+      event.preventDefault()
+      const reason = insertions.structure.footnoteUnavailable
+      if (editingKind === 'footnotes') leaveNote()
+      else if (reason) setNotice(reason)
+      else insertions.structure.onInsertFootnote()
+      return
+    }
     if (key === 'k' || (event.shiftKey && key === 'p')) {
       event.preventDefault()
       setPaletteOpen(true)
@@ -1380,11 +1509,11 @@ export function ScriboEditor({
     openFormatting: openFormattingPanel,
     openFind,
     openPalette: () => setPaletteOpen(true),
-    openTable: () => undefined,
-    openLink: () => undefined,
+    openTable: insertions.openTable,
+    openLink: insertions.openLink,
     openCrossReference: () => undefined,
     openAuthority: () => undefined,
-    closeStory: closeMarginEditing,
+    closeStory: leaveNote,
   }
 
   const chromeProps: EditorChromeProps = {
@@ -1441,7 +1570,11 @@ export function ScriboEditor({
       : onSave
         ? undefined
         : 'Saving is not available here.',
-    breakUnavailable: 'Breaks are not available in this build.',
+    structure: insertions.structure,
+    breakUnavailable: insertions.breakUnavailable,
+    onPageBreak: insertions.onPageBreak,
+    onSectionBreak: insertions.onSectionBreak,
+    citations: insertions.citations,
     citationStyle: 'oscola',
     canInsertAuthority,
   }
@@ -1589,7 +1722,7 @@ export function ScriboEditor({
                       onJoinPrevious={handleJoinPrevious}
                       onWordEdit={wordEditHandler}
                       restoreCaret={restoreCaret}
-                      imageUrls={EMPTY_IMAGE_URLS}
+                      imageUrls={workingCopy?.imageUrls ?? EMPTY_IMAGE_URLS}
                       onFocusParagraph={focusParagraph}
                       onMoveCaret={moveCaret}
                       chromeless={view === 'web'}
@@ -1623,6 +1756,7 @@ export function ScriboEditor({
         onOpenChange={setPaletteOpen}
         menus={menus}
       />
+      {insertions.dialogs}
       <EditorSelectionToolbar
         visible={selection !== null && !readOnly}
         format={format}

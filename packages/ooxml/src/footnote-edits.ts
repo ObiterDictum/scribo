@@ -33,6 +33,7 @@ import {
   relationshipsPartName,
 } from './structure-package'
 import { spliceInlineXml, spliceRunWires } from './structure-splice'
+import { wordRunInnerTextXml } from './text-run-edit'
 import {
   buildFootnoteReferenceRunXml,
   buildFootnoteSeparatorXml,
@@ -49,6 +50,28 @@ const FOOTNOTE_TEXT_STYLE = 'FootnoteText'
 const FOOTNOTE_ID =
   /<w:footnote\b[^>]*\bw:id="(-?\d+)"|<w:footnoteReference\b[^>]*\bw:id="(-?\d+)"/gu
 
+/** Runs to place in a paragraph, as XML and as the model shows them. */
+export type InlineContent = {
+  xml: string
+  runs: readonly DocumentTextRunWire[]
+}
+
+function plainNoteContent(
+  document: OoxmlDocument,
+  text: string,
+): InlineContent {
+  return {
+    xml: `<w:r>${wordRunInnerTextXml('w', text)}</w:r>`,
+    runs: [
+      {
+        id: allocateModelId(document, 'text-edit'),
+        text,
+        preservedXmlFragments: [],
+      },
+    ],
+  }
+}
+
 export function insertFootnote(
   document: OoxmlDocument,
   paragraph: ParagraphAnchor,
@@ -56,6 +79,7 @@ export function insertFootnote(
   text: string,
   occurrence: number,
   lineage?: { recorder: LineageRecorder; operationIndex: number },
+  content: InlineContent = plainNoteContent(document, text),
 ) {
   const part = requireEditablePart(document, paragraph.partName)
   if (paragraph.hasTrackedChanges) {
@@ -70,7 +94,7 @@ export function insertFootnote(
   const paraId = nextPackageSyntheticParaId(document)
   const entryXml = withDeclaredNamespaces(
     footnotes.part,
-    buildFootnoteXml(footnoteId, text, paraId),
+    buildFootnoteXml(footnoteId, text, paraId, content.xml),
   )
   insertRootChildXml(
     footnotes.part.overlay,
@@ -104,7 +128,7 @@ export function insertFootnote(
     () => allocateModelId(document, 'text-edit'),
     lineage?.recorder,
   )
-  const noteWire = noteParagraphWire(document, paraId, text)
+  const noteWire = noteParagraphWire(document, paraId, content.runs)
   footnotes.story.preservedXmlFragments.push(entryXml)
   footnotes.story.paragraphs.push(noteWire)
   footnotes.story.footnoteEntries?.push({
@@ -323,7 +347,7 @@ function separatorParagraphWire(
 function noteParagraphWire(
   document: OoxmlDocument,
   paraId: string,
-  text: string,
+  runs: readonly DocumentTextRunWire[],
 ): DocumentParagraphWire {
   return {
     id: `para-w14-${paraId}`,
@@ -339,11 +363,7 @@ function noteParagraphWire(
           '<w:footnoteRef/>',
         ],
       },
-      {
-        id: allocateModelId(document, 'text-edit'),
-        text,
-        preservedXmlFragments: [],
-      },
+      ...runs,
     ],
     preservedXmlFragments: [
       `<w:pPr><w:pStyle w:val="${FOOTNOTE_TEXT_STYLE}"/></w:pPr>`,

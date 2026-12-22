@@ -1,6 +1,11 @@
 import type { DocumentStoryWire } from '@scribo/contracts'
 
-import { locateOffset, preserveTextOpeningTag } from './text-offsets'
+import {
+  isTextSpaceKey,
+  keepSplitTextSpace,
+  locateOffset,
+  preserveTextOpeningTag,
+} from './text-offsets'
 import { OoxmlError, type OoxmlDocument, type ParagraphAnchor } from './model'
 import { requireEditablePart } from './model-edit-overlay'
 import { splitsSurrogate } from './model-run-range-edits'
@@ -20,6 +25,7 @@ import {
   patchSectionPropertiesXml,
   type SectionPropertiesPatch,
 } from './section-xml'
+import { RELATIONSHIPS_NAMESPACE } from './structure-xml'
 import { wordRunInnerTextXml } from './text-run-edit'
 
 const BODY_SECTION_KEY = 'document:sectPr'
@@ -49,6 +55,68 @@ export function setSectionProperties(
   })
   mirrorStorySection(story, next)
   part.dirty = true
+}
+
+function withFooterReference(sectPr: string, reference: string) {
+  const next = sectPr.replace(
+    /^(<w:sectPr\b[^>]*?)(\/?)>/u,
+    (_, opening: string, closed: string) =>
+      `${opening}>${reference}${closed ? '</w:sectPr>' : ''}`,
+  )
+  if (next === sectPr) throw new OoxmlError('invalid-document-edit')
+  return next
+}
+
+/** Points the first section at a footer; the ones after it follow. */
+export function insertFooterReference(
+  document: OoxmlDocument,
+  relationshipId: string,
+) {
+  const story = mainStory(document)
+  const part = requireEditablePart(document, story.partName)
+  const { overlay } = part
+  part.dirty = true
+  const reference = `<w:footerReference xmlns:r="${RELATIONSHIPS_NAMESPACE}" w:type="default" r:id="${relationshipId}"/>`
+  const { body, sectPr } = bodySection(overlay)
+  const first =
+    parseXmlElements(overlay.source).find(
+      (element) =>
+        isWord(element, 'sectPr') &&
+        element.parent !== undefined &&
+        isWord(element.parent, 'pPr'),
+    ) ?? sectPr
+  if (first && first !== sectPr) {
+    const next = withFooterReference(
+      elementFragment(overlay.source, first),
+      reference,
+    )
+    setOverlayReplacement(overlay, 'document:footer-reference', {
+      start: first.start,
+      end: first.end,
+      value: next,
+    })
+    const paragraph = [...document.paragraphAnchors.values()].find(
+      ({ partName, paragraphRange }) =>
+        partName === story.partName &&
+        paragraphRange.start < first.start &&
+        paragraphRange.end >= first.end,
+    )
+    if (paragraph) {
+      mirrorParagraphSection(paragraph.wire, next)
+    }
+    return
+  }
+  const existing = overlay.replacements.get(BODY_SECTION_KEY)
+  const current =
+    existing?.value ??
+    (sectPr ? elementFragment(overlay.source, sectPr) : '<w:sectPr/>')
+  const next = withFooterReference(current, reference)
+  setOverlayReplacement(overlay, BODY_SECTION_KEY, {
+    start: sectPr ? sectPr.start : body.endTagStart,
+    end: sectPr ? sectPr.end : body.endTagStart,
+    value: next,
+  })
+  mirrorStorySection(story, next)
 }
 
 export function insertSectionBreak(
@@ -96,6 +164,7 @@ export function insertPageBreak(
   const target = locateEffectiveRun(paragraph, offset)
   if (!target) {
     const point = locateOffset(overlay.source, paragraph, offset)
+    keepSplitTextSpace(overlay, point)
     setOverlayReplacement(
       overlay,
       `${paragraph.wire.id}:page-break:${offset}`,
@@ -116,6 +185,7 @@ export function insertPageBreak(
     )
   } else {
     const point = locateOffset(overlay.source, paragraph, offset)
+    keepSplitTextSpace(overlay, point)
     setOverlayReplacement(
       overlay,
       `${paragraph.wire.id}:page-break:${offset}`,
@@ -187,7 +257,10 @@ function materialiseRunWithBreaks(
     ) {
       continue
     }
-    if (!pendingKey.startsWith(`${run.wire.id}:`)) {
+    if (
+      !pendingKey.startsWith(`${run.wire.id}:`) &&
+      !isTextSpaceKey(pendingKey)
+    ) {
       throw new OoxmlError('invalid-document-edit')
     }
     overlay.replacements.delete(pendingKey)

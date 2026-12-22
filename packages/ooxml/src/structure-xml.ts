@@ -20,6 +20,10 @@ export const FOOTNOTES_RELATIONSHIP_TYPE =
 export const FOOTNOTES_CONTENT_TYPE =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml'
 export const FOOTNOTES_PART_NAME = 'word/footnotes.xml'
+export const FOOTER_RELATIONSHIP_TYPE =
+  'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer'
+export const FOOTER_CONTENT_TYPE =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml'
 export const RELATIONSHIPS_NAMESPACE =
   'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 
@@ -284,14 +288,23 @@ export function buildFootnoteXml(
   footnoteId: number,
   text: string,
   paraId?: string,
+  contentXml = `<w:r>${wordRunInnerTextXml('w', text)}</w:r>`,
 ) {
   const identity = paraId === undefined ? '' : ` w14:paraId="${paraId}"`
   return (
     `<w:footnote w:id="${String(footnoteId)}">` +
     `<w:p${identity}><w:pPr><w:pStyle w:val="${FOOTNOTE_TEXT_STYLE}"/></w:pPr>` +
     `<w:r><w:rPr><w:rStyle w:val="${FOOTNOTE_REFERENCE_STYLE}"/><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteRef/></w:r>` +
-    `<w:r>${wordRunInnerTextXml('w', text)}</w:r>` +
-    `</w:p></w:footnote>`
+    `${contentXml}</w:p></w:footnote>`
+  )
+}
+
+export function buildFooterRootXml(paraId: string) {
+  return (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+    `<w:ftr xmlns:w="${WORD_NAMESPACE}" xmlns:w14="${W14_NAMESPACE}">` +
+    `<w:p w14:paraId="${paraId}"><w:pPr><w:jc w:val="center"/></w:pPr></w:p>` +
+    `</w:ftr>`
   )
 }
 

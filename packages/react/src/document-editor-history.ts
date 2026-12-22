@@ -1,20 +1,28 @@
 import { useRef, useState } from 'react'
+import type { DocumentModelWire } from '@scribo/contracts'
 import {
   continuesTypingGroup,
   nextTypingGroup,
   type DraftState,
+  type EditorCaret,
   type HistoryEdit,
   type TypingGroup,
 } from '@scribo/core'
 
-export type WorkspaceDraftSnapshot = DraftState
+export type WorkspaceDraftSnapshot = DraftState & {
+  /** The document the drafts belong to, when it can change between steps. */
+  model?: DocumentModelWire
+  caret?: EditorCaret
+}
 
 const HISTORY_LIMIT = 50
 
 function cloneWorkspaceDraft(
   snapshot: WorkspaceDraftSnapshot,
 ): WorkspaceDraftSnapshot {
-  return structuredClone(snapshot)
+  // Models are compared by identity, and are far too large to copy.
+  const { model, ...drafts } = snapshot
+  return { ...structuredClone(drafts), ...(model ? { model } : {}) }
 }
 
 export function pushWorkspaceDraft(

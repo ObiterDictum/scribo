@@ -230,12 +230,54 @@ export function applyReplaceRange(
   }
 }
 
+/**
+ * Whether what follows a position is more than words, such as a footnote. Only
+ * the document itself can move that to a new paragraph.
+ */
+export function splitNeedsDocument(
+  model: DocumentModelWire,
+  state: EditorState,
+  { paragraphId, offset }: EditorCaret,
+) {
+  if (!editableParagraph(model, paragraphId)) return false
+  const { right } = splitRuns(
+    blockRuns(model, state, paragraphId),
+    offset,
+    'right',
+  )
+  return right.some((run) =>
+    run.preservedXmlFragments.some(
+      (fragment) => !/^<w:(?:rPr|lastRenderedPageBreak)\b/u.test(fragment),
+    ),
+  )
+}
+
 export function applySplitParagraph(
   model: DocumentModelWire,
   state: EditorState,
   caret: EditorCaret,
   newId: string,
 ): EditorResult | undefined {
+  const { paragraphId, offset } = caret
+  if (splitNeedsDocument(model, state, caret)) {
+    if (offset > 0) return undefined
+    // Adding a line above leaves the paragraph, and what is in it, as it is.
+    return {
+      state: {
+        ...state,
+        inserts: [
+          ...state.inserts,
+          {
+            clientId: newId,
+            afterParagraphId: paragraphId,
+            beforeParagraphId: paragraphId,
+            text: '',
+          },
+        ],
+      },
+      caret,
+    }
+  }
   const runs = editableRuns(model, state, caret.paragraphId, `${newId}-src`)
   const { left, right } = splitRuns(runs, caret.offset, newId)
   const next = writeRuns(model, state, caret.paragraphId, left)

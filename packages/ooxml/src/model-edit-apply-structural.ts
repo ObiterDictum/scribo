@@ -8,8 +8,11 @@ import { insertImage, setImageSize } from './image-edits'
 import { setHyperlink } from './hyperlink-edits'
 import { insertCrossReference } from './cross-reference-edits'
 import { markDefinedTerm } from './defined-term-edits'
+import { insertCitation, updateCitation } from './citation-edits'
 import { deleteFootnote, insertFootnote } from './footnote-edits'
+import { insertFooter } from './footer-edits'
 import { insertPageNumber } from './page-number-edits'
+import { splitParagraph } from './paragraph-split'
 import { insertTableOfContents } from './table-of-contents-edits'
 import { insertTableOfAuthorities } from './table-of-authorities-edits'
 import { updateTableOfAuthorities } from './table-of-authorities-update'
@@ -146,6 +149,36 @@ export function applyStructuralOperation(
       )
       state.structureCounts.set(key, occurrence + 1)
     }
+  } else if (operation.type === 'insert_citation') {
+    if (trackedWriter) throw new OoxmlError('model-node-not-editable')
+    if (!deletedLater) {
+      const key = operation.paragraph.wire.id
+      const occurrence = state.structureCounts.get(key) ?? 0
+      insertCitation(
+        document,
+        operation.paragraph,
+        operation,
+        occurrence,
+        lineage ? { recorder: lineage, operationIndex } : undefined,
+      )
+      state.structureCounts.set(key, occurrence + 1)
+    }
+  } else if (operation.type === 'update_citation') {
+    if (trackedWriter) throw new OoxmlError('model-node-not-editable')
+    updateCitation(
+      document,
+      operation,
+      lineage ? { recorder: lineage, operationIndex } : undefined,
+    )
+  } else if (operation.type === 'split_paragraph') {
+    if (trackedWriter) throw new OoxmlError('model-node-not-editable')
+    splitParagraph(document, mainStory, operation.paragraph, operation.offset)
+  } else if (operation.type === 'insert_footer') {
+    if (trackedWriter) throw new OoxmlError('model-node-not-editable')
+    insertFooter(
+      document,
+      lineage ? { recorder: lineage, operationIndex } : undefined,
+    )
   } else if (operation.type === 'delete_footnote') {
     if (trackedWriter) throw new OoxmlError('model-node-not-editable')
     if (!deletedLater)

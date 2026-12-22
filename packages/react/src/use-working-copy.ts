@@ -1,0 +1,193 @@
+import { useEffect, useRef, useState } from 'react'
+import type {
+  DocumentEditOperation,
+  DocumentModelWire,
+} from '@scribo/contracts'
+import {
+  citationUpdates,
+  documentCitations,
+  editWorkingCopy,
+  openWorkingCopy,
+  type EditBatch,
+  type WorkingCopy,
+} from '@scribo/core'
+import { readPackageImageParts } from '@scribo/ooxml'
+
+import { useLatestCallback } from './use-latest-callback'
+
+/** Applies insertions to an open document, before it is saved. */
+export type EditorWorkingCopy = {
+  /** Works out the result of some edits. Nothing changes on screen. */
+  stage: (
+    model: DocumentModelWire,
+    operations: readonly DocumentEditOperation[],
+  ) => Promise<DocumentModelWire>
+  /** Puts a staged document, or the saved one, on screen. */
+  show: (model: DocumentModelWire) => void
+  /** Where to find each picture, by its name in the file. */
+  imageUrls?: Record<string, string>
+}
+
+export type WorkingCopyState = EditorWorkingCopy & {
+  /** The document to edit: the saved one with any insertions made since. */
+  model: DocumentModelWire | undefined
+  /** The insertions, in order. Each batch applies to the result of the last. */
+  batches: readonly EditBatch[]
+  /** What `pending` leaves to put right in the citations before saving. */
+  refreshCitations: (pending: EditBatch) => Promise<EditBatch>
+}
+
+const NO_BATCHES: readonly EditBatch[] = []
+
+type OpenDocument = {
+  saved: DocumentModelWire
+  bytes?: Promise<Uint8Array>
+  copies: WeakMap<DocumentModelWire, WorkingCopy>
+}
+
+/**
+ * Keeps the insertions made to a saved document. A new `saved` model starts
+ * again from there; `load` reads its bytes the first time they are needed.
+ */
+export function useWorkingCopy(
+  saved: DocumentModelWire | undefined,
+  load: () => Promise<Uint8Array>,
+): WorkingCopyState {
+  const [shown, setShown] = useState<{
+    saved: DocumentModelWire
+    copy: WorkingCopy
+  } | null>(null)
+  const open = useRef<OpenDocument | null>(null)
+  if (saved && open.current?.saved !== saved) {
+    open.current = { saved, copies: new WeakMap() }
+  }
+  const current = shown && shown.saved === saved ? shown.copy : undefined
+  const model = current?.model ?? saved
+
+  const savedBytes = useLatestCallback(() => {
+    const document = open.current
+    if (!document) throw new Error('No document is open.')
+    document.bytes ??= load().catch((error: unknown) => {
+      document.bytes = undefined
+      throw error
+    })
+    return document.bytes
+  })
+
+  const stage = useLatestCallback(
+    async (
+      of: DocumentModelWire,
+      operations: readonly DocumentEditOperation[],
+    ) => {
+      const document = open.current
+      if (!document) throw new Error('No document is open.')
+      let copy = document.copies.get(of)
+      if (!copy) {
+        if (of !== document.saved) {
+          throw new Error('That document is no longer open.')
+        }
+        copy = { ...(await openWorkingCopy(await savedBytes())), model: of }
+        document.copies.set(of, copy)
+      }
+      const next = await editWorkingCopy(copy, operations)
+      document.copies.set(next.model, next)
+      return next.model
+    },
+  )
+
+  const show = useLatestCallback((next: DocumentModelWire) => {
+    const document = open.current
+    const copy = document?.copies.get(next)
+    setShown(
+      document && copy && next !== document.saved
+        ? { saved: document.saved, copy }
+        : null,
+    )
+  })
+
+  const refreshCitations = useLatestCallback(async (pending: EditBatch) => {
+    if (!model || pending.length === 0 || !documentCitations(model).length) {
+      return []
+    }
+    return citationUpdates(await stage(model, pending))
+  })
+
+  const imageUrls = useImageUrls(model, () =>
+    current ? Promise.resolve(current.bytes) : savedBytes(),
+  )
+
+  return {
+    model,
+    batches: current?.batches ?? NO_BATCHES,
+    stage,
+    show,
+    refreshCitations,
+    imageUrls,
+  }
+}
+
+type LoadedImage = { bytes: Uint8Array; url: string }
+
+const sameBytes = (left: Uint8Array, right: Uint8Array) =>
+  left.length === right.length &&
+  left.every((value, index) => value === right[index])
+
+/** Pictures keep their address while they stay the same, so they don't flash. */
+function useImageUrls(
+  model: DocumentModelWire | undefined,
+  readBytes: () => Promise<Uint8Array>,
+) {
+  const [urls, setUrls] = useState<Record<string, string>>({})
+  const loaded = useRef(new Map<string, LoadedImage>())
+  const read = useLatestCallback(readBytes)
+
+  useEffect(() => {
+    let current = true
+    const load = async () => {
+      const hasPictures = model?.relationships.some((item) =>
+        item.type.endsWith('/image'),
+      )
+      const parts = hasPictures
+        ? await readPackageImageParts(await read())
+        : new Map<string, { bytes: Uint8Array; contentType: string }>()
+      if (!current) return
+      const next = new Map<string, LoadedImage>()
+      for (const [name, { bytes, contentType }] of parts) {
+        const known = loaded.current.get(name)
+        next.set(
+          name,
+          known && sameBytes(known.bytes, bytes)
+            ? known
+            : {
+                bytes,
+                url: URL.createObjectURL(
+                  new Blob([bytes.slice().buffer], { type: contentType }),
+                ),
+              },
+        )
+      }
+      for (const [name, image] of loaded.current) {
+        if (next.get(name) !== image) URL.revokeObjectURL(image.url)
+      }
+      if (next.size === 0 && loaded.current.size === 0) return
+      loaded.current = next
+      setUrls(
+        Object.fromEntries([...next].map(([name, { url }]) => [name, url])),
+      )
+    }
+    // A picture that can't be read is shown as a labelled space.
+    load().catch(() => undefined)
+    return () => {
+      current = false
+    }
+  }, [model, read])
+
+  useEffect(
+    () => () => {
+      for (const { url } of loaded.current.values()) URL.revokeObjectURL(url)
+      loaded.current = new Map()
+    },
+    [],
+  )
+  return urls
+}
