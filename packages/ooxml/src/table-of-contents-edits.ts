@@ -12,7 +12,7 @@ import {
   type XmlOverlay,
 } from './parts/overlay'
 import { isWord } from './parts/xml-elements'
-import { nextSyntheticParaId } from './structure-package'
+import { nextParagraphId } from './structure-package'
 import { W14_NAMESPACE } from './structure-xml'
 import { runHasPendingOverlay } from './run-effective'
 import {
@@ -77,8 +77,8 @@ export function insertTableOfContents(
   if (/<w:sectPr\b/u.test(pPrCopy)) {
     throw new OoxmlError('invalid-document-edit')
   }
-  const paraIds = entries.map(() => nextSyntheticParaId(overlay))
-  const tailParaId = nextSyntheticParaId(overlay)
+  const paraIds = entries.map(() => nextParagraphId(document))
+  const tailParaId = nextParagraphId(document)
   const tabPosition = sectionColumnWidthTwips(
     elements,
     paragraph.paragraphRange.end,

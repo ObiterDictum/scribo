@@ -31,7 +31,7 @@ import {
 import { isWord } from './parts/xml-elements'
 import { effectiveRunView, runHasPendingOverlay } from './run-effective'
 import { locateOffset } from './text-offsets'
-import { nextSyntheticParaId } from './structure-package'
+import { nextParagraphId } from './structure-package'
 import {
   runHoldingOffset,
   spliceInlineXml,
@@ -177,8 +177,8 @@ export function updateTableOfAuthorities(
     }),
   }))
 
-  const headingParaId = nextSyntheticParaId(overlay)
-  const paraIds = toaEntries.map(() => nextSyntheticParaId(overlay))
+  const headingParaId = nextParagraphId(document)
+  const paraIds = toaEntries.map(() => nextParagraphId(document))
   const tabPosition = sectionColumnWidthTwips(
     elements,
     paragraph.paragraphRange.end,

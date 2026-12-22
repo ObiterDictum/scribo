@@ -30,7 +30,7 @@ describe('footnote in a new table cell', () => {
     const tableBytes = await serialiseDocx(document)
     const reparsed = await parseDocx(tableBytes)
     const cell = mainParagraphs(reparsed).find((p) =>
-      p.id.startsWith('para-w14-E6'),
+      p.runs.some(({ text }) => text === 'Cell text'),
     )
     expect(cell).toBeDefined()
 

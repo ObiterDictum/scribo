@@ -29,7 +29,7 @@ import {
   appendRelationship,
   ensureMediaContentType,
   insertRootChildXml,
-  nextPackageSyntheticParaId,
+  nextParagraphId,
   relationshipsPartName,
 } from './structure-package'
 import { spliceInlineXml, spliceRunWires } from './structure-splice'
@@ -91,7 +91,7 @@ export function insertFootnote(
     document.model.stories,
     footnotes.part.overlay,
   )
-  const paraId = nextPackageSyntheticParaId(document)
+  const paraId = nextParagraphId(document)
   const entryXml = withDeclaredNamespaces(
     footnotes.part,
     buildFootnoteXml(footnoteId, text, paraId, content.xml),
@@ -277,7 +277,7 @@ function ensureFootnotesStory(
     unanchoredFieldParagraphIds: [],
   }
   for (const entry of SEPARATOR_ENTRIES) {
-    const paraId = nextPackageSyntheticParaId(document)
+    const paraId = nextParagraphId(document)
     const entryXml = buildFootnoteSeparatorXml(
       entry.footnoteId,
       entry.kind,

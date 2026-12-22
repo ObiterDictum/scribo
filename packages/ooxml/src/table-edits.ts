@@ -12,7 +12,7 @@ import { OoxmlError, type OoxmlDocument, type ParagraphAnchor } from './model'
 import { requireEditablePart } from './model-edit-overlay'
 import { parseXmlElements, setOverlayReplacement } from './parts/overlay'
 import { isWord } from './parts/xml-elements'
-import { nextSyntheticParaId } from './structure-package'
+import { nextParagraphId } from './structure-package'
 import { resolveCellEditNumbering } from './numbering-edits'
 import {
   buildTableParagraphXml,
@@ -55,10 +55,10 @@ export function insertTable(
   })
 
   const paraIds = Array.from({ length: rows * columns }, () =>
-    nextSyntheticParaId(part.overlay),
+    nextParagraphId(document),
   )
   const separatorParaId = placement.needsSeparatorParagraph
-    ? nextSyntheticParaId(part.overlay)
+    ? nextParagraphId(document)
     : undefined
   const separatorXml = separatorParaId
     ? buildTableParagraphXml(separatorParaId, true)
@@ -85,7 +85,7 @@ export function insertTable(
     const priorId = prior
       ? /w14:paraId="([0-9A-Fa-f]{8})"/u.exec(prior.value)?.[1]
       : undefined
-    const trailingParaId = priorId ?? nextSyntheticParaId(overlay)
+    const trailingParaId = priorId ?? nextParagraphId(document)
     overlay.replacements.delete(trailingKey)
     setOverlayReplacement(overlay, trailingKey, {
       start: at,

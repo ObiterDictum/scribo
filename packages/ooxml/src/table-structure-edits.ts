@@ -11,7 +11,7 @@ import {
   WORD_NAMESPACE,
   type XmlElement,
 } from './parts/xml-elements'
-import { nextSyntheticParaId } from './structure-package'
+import { nextParagraphId } from './structure-package'
 import { tableCellEditContentXml } from './structure-xml'
 import { resolveCellEditNumbering } from './numbering-edits'
 
@@ -106,7 +106,7 @@ export function editTableStructure(
     currentRow,
     currentCell,
     resolvedOperation,
-    () => nextSyntheticParaId(part.overlay),
+    () => nextParagraphId(document),
   )
   const story = document.model.stories.find(
     (s) => s.partName === anchor.partName,

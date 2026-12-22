@@ -10,6 +10,7 @@ import {
   type XmlOverlay,
 } from './parts/overlay'
 import { requireEditablePart } from './model-edit-overlay'
+import { editsBefore, paragraphIdFrom } from './paragraph-ids'
 
 export const WORD_2010_NAMESPACE =
   'http://schemas.microsoft.com/office/word/2010/wordml'
@@ -22,17 +23,25 @@ export function canonicaliseParagraphIdentities(
   const used = collectExistingIds(document.model)
   const canonical = new Map<DocumentParagraphWire, string>()
   const seenInDocument = new Set<string>()
-  let counter = 0
-  const nextId = () => {
+  const seenBefore = new Map<string, number>()
+  /** Equal paragraphs are told apart by which of them comes first. */
+  const nextId = (origin: string) => {
     for (;;) {
-      counter += 1
-      if (counter > 0xffffffff) throw new Error('paragraph-id-space-exhausted')
-      const value = counter.toString(16).toUpperCase().padStart(8, '0')
-      if (value === '00000000') continue
+      const count = seenBefore.get(origin) ?? 0
+      seenBefore.set(origin, count + 1)
+      const value = paragraphIdFrom(origin, count)
       if (used.has(value)) continue
       used.add(value)
       return value
     }
+  }
+  /** What a paragraph in the file says, or the edits a new one came from. */
+  const originOf = (partName: string, paragraph: DocumentParagraphWire) => {
+    const anchor = document.paragraphAnchors.get(paragraph.id)
+    const overlay = document.sourceParts.get(partName)?.overlay
+    return anchor && overlay && anchor.partName === partName
+      ? `${partName} ${overlay.source.slice(anchor.paragraphRange.start, anchor.paragraphRange.end)}`
+      : `${partName} added ${editsBefore(document)}`
   }
 
   const namespaceParts = new Set<string>()
@@ -45,7 +54,9 @@ export function canonicaliseParagraphIdentities(
         CANONICAL_PARA_ID.test(existing) &&
         existing !== '00000000' &&
         !seenInDocument.has(existing.toUpperCase())
-      const value = valid ? existing.toUpperCase() : nextId()
+      const value = valid
+        ? existing.toUpperCase()
+        : nextId(originOf(story.partName, paragraph))
       paragraph.sourceParaId = value
       seenInDocument.add(value)
       canonical.set(paragraph, `para-w14-${value}`)

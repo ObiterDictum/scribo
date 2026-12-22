@@ -13,7 +13,7 @@ import {
   addXmlStoryPart,
   appendRelationship,
   ensureMediaContentType,
-  nextPackageSyntheticParaId,
+  nextParagraphId,
   relationshipsPartName,
 } from './structure-package'
 import {
@@ -43,7 +43,7 @@ export function insertFooter(
   while (document.sourceParts.has(`word/footer${String(index)}.xml`)) index += 1
   const name = `footer${String(index)}.xml`
   const partName = `word/${name}`
-  const paraId = nextPackageSyntheticParaId(document)
+  const paraId = nextParagraphId(document)
   addXmlStoryPart(document, partName, buildFooterRootXml(paraId), [
     relationshipsPartName(story.partName),
   ])
