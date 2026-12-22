@@ -10,7 +10,6 @@ import {
 import {
   DocumentPersistenceError,
   applyEditBatch,
-  dropLostComments,
   createInMemoryDocumentPersistenceAdapter,
   type EditBatch,
 } from '@scribo/core'
@@ -28,6 +27,7 @@ import {
   applyDocumentEdits,
   compareOoxmlPackages,
   createBlankDocx,
+  dropLostComments,
   loadOoxmlZipEntries,
   parseDocx,
   serialiseDocx,

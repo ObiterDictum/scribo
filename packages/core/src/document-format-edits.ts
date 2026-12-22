@@ -10,7 +10,7 @@ import {
 } from './document-model-text'
 import { snapEmphasisRange } from './document-format-paint'
 import { paragraphFormatFields } from './document-paragraph-format'
-import { paragraphNumPr } from './document-page-lists'
+import { paragraphNumPr } from '@scribo/ooxml'
 import { sectionDraftFields } from './document-section-format'
 import {
   findNumberingInstance,
@@ -23,7 +23,7 @@ import type {
   PendingEmphasis,
 } from './document-format-types'
 
-export { paragraphNumPr } from './document-page-lists'
+export { paragraphNumPr } from '@scribo/ooxml'
 export type { ListKind } from './document-list-toggle'
 export type {
   FormatDrafts,

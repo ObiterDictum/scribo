@@ -8,10 +8,11 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "bun run --workspaces --if-present build",
+    "build": "bun run --workspaces --if-present build && bun run pack:ooxml",
     "check": "bun run typecheck && bun run lint && bun run format:check",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "pack:ooxml": "bun scripts/pack-ooxml.mjs",
     "lint": "oxlint && bun scripts/check-private-paths.mjs && bun scripts/check-package-boundaries.mjs",
     "playground": "bun run --filter @scribo/playground dev",
     "test": "bun run --workspaces --if-present test",
@@ -22,6 +23,8 @@
     "@types/node": "^22.15.18",
     "oxlint": "1.73.0",
     "prettier": "^3.9.5",
+    "rollup": "^5.2.0",
+    "rollup-plugin-dts": "^6.5.1",
     "typescript": "^5.7.2"
   }
 }

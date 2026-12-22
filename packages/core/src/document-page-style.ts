@@ -1,4 +1,5 @@
 export type StyleProperties = Record<string, string | number | undefined>
+import { withoutTrackedParagraphProperties } from '@scribo/ooxml'
 import type {
   DocumentParagraphWire,
   DocumentStyleWire,
@@ -19,7 +20,6 @@ import {
   runHighlight,
   runUnderline,
   runVertAlign,
-  withoutTrackedParagraphProperties,
 } from './document-run-properties'
 
 export type RunFace = {
