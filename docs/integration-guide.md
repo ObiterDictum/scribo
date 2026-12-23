@@ -503,6 +503,25 @@ anchor a comment:
 
 Typing reports a new caret on every keystroke, so debounce anything slow.
 
+### Showing a passage in the document
+
+To take the person to a passage, for example from a comment or a finding,
+pass a `ref` and call `reveal`:
+
+```tsx
+const editor = useRef<ScriboEditorHandle>(null)
+
+<ScriboEditor ref={editor} model={model} />
+
+editor.current?.reveal({ paragraphId, from, to })
+```
+
+`reveal` scrolls the paragraph into view and selects `from` to `to`, as if the
+person had selected it. Leave out `to` to put the caret at `from`, or both to
+go to the start of the paragraph. Offsets count the text as currently edited,
+like those in `onSelectionChange`, and are kept within the paragraph. It returns
+`false`, and changes nothing, when the paragraph is not in the document.
+
 ## 6. What stays in the host application
 
 Scribo deliberately excludes the following; the host owns and implements them:

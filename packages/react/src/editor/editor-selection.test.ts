@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'bun:test'
 import type { DocumentModelWire } from '@scribo/contracts'
 import { emptyEditorState } from '@scribo/core'
-import { describeSelection, sameSelection } from './editor-selection'
+import {
+  describeSelection,
+  revealOffsets,
+  sameSelection,
+} from './editor-selection'
 
 const model: DocumentModelWire = {
   version: 1,
@@ -110,5 +114,29 @@ describe('sameSelection', () => {
     expect(sameSelection(at(2), at(3))).toBe(false)
     expect(sameSelection(null, null)).toBe(true)
     expect(sameSelection(at(2), null)).toBe(false)
+  })
+})
+
+describe('revealOffsets', () => {
+  it('goes to the start of the paragraph when given no offsets', () => {
+    expect(revealOffsets({ paragraphId: 'p1' }, 27)).toEqual({ from: 0, to: 0 })
+  })
+
+  it('puts a caret at from when there is no to', () => {
+    expect(revealOffsets({ paragraphId: 'p1', from: 4 }, 27)).toEqual({
+      from: 4,
+      to: 4,
+    })
+  })
+
+  it('keeps the range within the paragraph', () => {
+    expect(revealOffsets({ paragraphId: 'p1', from: -3, to: 99 }, 27)).toEqual({
+      from: 0,
+      to: 27,
+    })
+    expect(revealOffsets({ paragraphId: 'p1', from: 12, to: 4 }, 27)).toEqual({
+      from: 4,
+      to: 12,
+    })
   })
 })

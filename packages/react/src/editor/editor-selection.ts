@@ -25,6 +25,31 @@ export type EditorSelection = {
 
 const SAVED = emptyEditorState()
 
+/** Text for the host to bring into view: a whole paragraph, a caret, or a range in one paragraph. */
+export type EditorRevealTarget = {
+  readonly paragraphId: string
+  readonly from?: number
+  readonly to?: number
+}
+
+/** Calls the host can make on a mounted editor, through its `ref`. */
+export type ScriboEditorHandle = {
+  /**
+   * Scrolls to the paragraph and selects `from` to `to`, or puts the caret at
+   * `from`. Offsets count the text as currently edited, as in
+   * `EditorSelection`. Returns false when the paragraph is not in the document.
+   */
+  reveal: (target: EditorRevealTarget) => boolean
+}
+
+/** The offsets `reveal` selects, kept within a paragraph of `length` characters. */
+export function revealOffsets(target: EditorRevealTarget, length: number) {
+  const within = (offset: number) => Math.max(0, Math.min(offset, length))
+  const start = within(target.from ?? 0)
+  const end = within(target.to ?? start)
+  return { from: Math.min(start, end), to: Math.max(start, end) }
+}
+
 export function describeSelection(
   model: DocumentModelWire,
   state: EditorState,

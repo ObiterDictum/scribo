@@ -258,6 +258,7 @@ export function useDocumentSelection(input: {
     selection,
     segments,
     handlers,
+    select,
     clear,
     onMouseDownCapture,
   }
