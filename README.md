@@ -109,6 +109,10 @@ you, or with a recovery code. On Linux that needs a desktop keyring and
 `secret-tool`; without them it asks for the code each time it starts. `.docx` files
 are never encrypted, and the browser still remembers their names.
 
+In an encrypted library, each version you save is marked as confirmed. The mark means
+that it has not changed since whoever saved it did so. It does not prove who they are,
+as names are what people typed. It is not a signature on the document.
+
 Once it is encrypted, Scribo can keep a backup on a USB stick, a network drive or in a
 synced folder, and adds to it as you save. Deleted documents stay there for 30 days.
 To get everything back on another computer, choose **Restore a backup** from the menu

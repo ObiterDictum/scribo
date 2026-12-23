@@ -63,6 +63,12 @@ import {
   UnlockLibrary,
   type LibraryState,
 } from './library-encryption'
+import {
+  ChangedAfterConfirming,
+  ConfirmedInfo,
+  ConfirmedMark,
+} from './confirmed-label'
+import type { ConfirmedVersions } from './confirmed-versions'
 import { YourName } from './your-name'
 import {
   encryptUnsavedEdits,
@@ -109,6 +115,7 @@ type HistoryPayload = {
   readonly milestones: readonly Milestone[]
   readonly drafts: readonly DraftSummary[]
   readonly draftOf: DraftSummary | null
+  readonly confirmed: ConfirmedVersions
 }
 
 type MilestonePayload = {
@@ -2323,6 +2330,9 @@ function App({
                       }}
                     />
                     {version.authorName}
+                    <ConfirmedMark
+                      as={historyData?.confirmed.versions[version.versionId]}
+                    />
                   </span>
                   {restoredIndex >= 0 ? (
                     <span className="pg-version-note">
@@ -2481,9 +2491,16 @@ function App({
         {historyLoading ? (
           <p className="pg-footnote">Checking history…</p>
         ) : null}
-        {historyData && historyData.isValid ? (
-          <p className="pg-footnote" title="Version chain verified">
-            Verified
+        {historyData && historyData.confirmed.changedVersionId !== null ? (
+          <ChangedAfterConfirming
+            version={versionIndexLabel(
+              versions,
+              historyData.confirmed.changedVersionId,
+            )}
+          />
+        ) : historyData?.isValid ? (
+          <p className="pg-footnote" title="No version is missing">
+            History complete
           </p>
         ) : null}
         {historyData && !historyData.isValid ? (
@@ -2609,6 +2626,10 @@ function App({
               {relativeTime(version.createdAt)}
             </span>
           </p>
+          <ConfirmedInfo
+            confirmed={historyData?.confirmed}
+            versionId={version.versionId}
+          />
           {restoredFrom ? (
             <p className="pg-info-line">Restored from {restoredFrom}</p>
           ) : null}

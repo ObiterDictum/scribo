@@ -882,6 +882,14 @@ body {
   font-size: 12px;
 }
 
+.pg-confirmed-mark {
+  display: inline-flex;
+}
+
+.pg-check-name {
+  color: var(--scribo-danger);
+}
+
 .pg-version-note {
   color: var(--scribo-subtle);
   font-size: 12px;

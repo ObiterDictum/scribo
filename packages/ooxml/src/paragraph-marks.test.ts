@@ -148,6 +148,20 @@ describe('added paragraph marks', () => {
     }
   })
 
+  it('removes an added paragraph rather than joining it on', async () => {
+    const { document } = await insertAfter(p(run('A')) + p(run('B')), 0)
+    const added = main(document)[1]?.id ?? ''
+    decideTrackedChanges(
+      document,
+      document.model.changes.map(({ id }) => id),
+      'reject',
+      [added],
+    )
+    const rejected = await saved(document)
+    expect(texts(rejected.document)).toEqual(['A', 'B'])
+    expect(rejected.xml).not.toContain('w:ins')
+  })
+
   it('keeps the section when a paragraph that ends one is joined', async () => {
     const { xml } = await decide(
       await open(p(run('A'), '', ins(1)) + p('', '<w:sectPr/>') + p(run('B'))),
