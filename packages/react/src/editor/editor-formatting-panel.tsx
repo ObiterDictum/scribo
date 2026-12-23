@@ -148,12 +148,7 @@ export function EditorFormattingPanel({
     <Popover
       open={open}
       onOpenChange={(next, details) => {
-        if (
-          !next &&
-          (details.reason === 'outside-press' || details.reason === 'focus-out')
-        ) {
-          return
-        }
+        if (!next && details.reason === 'focus-out') return
         onOpenChange(next)
       }}
     >

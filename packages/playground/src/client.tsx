@@ -2971,7 +2971,7 @@ function App({
   }
 
   return (
-    <div className="pg-app">
+    <div className="pg-app" data-scribo-theme>
       <aside
         className={sidebarExpanded ? 'pg-sidebar' : 'pg-sidebar is-collapsed'}
         aria-label="Documents sidebar"

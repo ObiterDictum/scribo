@@ -124,6 +124,18 @@ function mergeRender(
 const useIsomorphicLayoutEffect =
   typeof window === 'undefined' ? useEffect : useLayoutEffect
 
+function usePopoverTopLayer(ref: RefObject<HTMLElement | null>) {
+  useIsomorphicLayoutEffect(() => {
+    const node = ref.current
+    if (!node || !node.isConnected || typeof node.showPopover !== 'function')
+      return undefined
+    if (!node.matches(':popover-open')) node.showPopover()
+    return () => {
+      if (node.matches(':popover-open')) node.hidePopover()
+    }
+  }, [ref])
+}
+
 type FloatingSide = 'top' | 'right' | 'bottom' | 'left'
 type FloatingAlign = 'start' | 'center' | 'end'
 
@@ -1203,6 +1215,117 @@ interface PopoverContextValue {
 
 const PopoverContext = createContext<PopoverContextValue | null>(null)
 
+type PopoverStackEntry = {
+  popupRef: RefObject<HTMLDivElement | null>
+  triggerRef: RefObject<HTMLElement | null>
+  anchorRef: RefObject<HTMLElement | null>
+  close: (details: OpenChangeDetails) => void
+  opener: HTMLElement | null
+}
+
+const POPOVER_CONTROL_SELECTOR =
+  'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+
+const popoverStack: PopoverStackEntry[] = []
+let popoverListenersAttached = false
+let lastPopoverControl: HTMLElement | null = null
+
+function popoverControlAt(target: EventTarget | null): HTMLElement | null {
+  if (!(target instanceof Element)) return null
+  return target.closest<HTMLElement>(POPOVER_CONTROL_SELECTOR)
+}
+
+function popoverEntryContains(entry: PopoverStackEntry, target: Node) {
+  return Boolean(
+    entry.popupRef.current?.contains(target) ||
+    entry.triggerRef.current?.contains(target) ||
+    entry.anchorRef.current?.contains(target),
+  )
+}
+
+function syncPopoverListeners() {
+  if (typeof window === 'undefined') return
+  const listening = popoverStack.length > 0
+  if (listening === popoverListenersAttached) return
+  popoverListenersAttached = listening
+  if (listening) {
+    window.addEventListener('pointerdown', onPopoverPointerDown, true)
+    window.addEventListener('keydown', onPopoverKeyDown, true)
+  } else {
+    window.removeEventListener('pointerdown', onPopoverPointerDown, true)
+    window.removeEventListener('keydown', onPopoverKeyDown, true)
+    lastPopoverControl = null
+  }
+}
+
+function onPopoverPointerDown(event: PointerEvent) {
+  const target = event.target
+  if (!(target instanceof Node)) return
+  let keepIndex = -1
+  for (let index = popoverStack.length - 1; index >= 0; index -= 1) {
+    if (popoverEntryContains(popoverStack[index], target)) {
+      keepIndex = index
+      break
+    }
+  }
+  if (keepIndex === popoverStack.length - 1) {
+    lastPopoverControl = popoverControlAt(target)
+    return
+  }
+  lastPopoverControl = keepIndex >= 0 ? popoverControlAt(target) : null
+  const closed = popoverStack.splice(keepIndex + 1)
+  syncPopoverListeners()
+  for (const entry of closed) entry.close({ reason: 'outside-press' })
+}
+
+function onPopoverKeyDown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.isComposing) return
+  const entry = popoverStack[popoverStack.length - 1]
+  if (!entry) return
+  event.preventDefault()
+  event.stopPropagation()
+  popoverStack.pop()
+  syncPopoverListeners()
+  const active = document.activeElement
+  const insidePopup =
+    active instanceof Node &&
+    entry.popupRef.current !== null &&
+    entry.popupRef.current.contains(active)
+  entry.close({ reason: 'escape-key' })
+  if (insidePopup) entry.opener?.focus({ preventScroll: true })
+}
+
+function registerPopover(entry: PopoverStackEntry) {
+  if (popoverStack.includes(entry)) return
+  popoverStack.push(entry)
+  syncPopoverListeners()
+}
+
+function unregisterPopover(entry: PopoverStackEntry) {
+  const index = popoverStack.indexOf(entry)
+  if (index === -1) return
+  const closed = popoverStack.splice(index)
+  syncPopoverListeners()
+  for (const child of closed.slice(1)) {
+    child.close({ reason: 'parent-close' })
+  }
+}
+
+function popoverOpener(
+  triggerRef: RefObject<HTMLElement | null>,
+  anchorRef: RefObject<HTMLElement | null>,
+): HTMLElement | null {
+  const pointerOpener =
+    lastPopoverControl?.isConnected === true ? lastPopoverControl : null
+  lastPopoverControl = null
+  const active =
+    document.activeElement instanceof HTMLElement &&
+    document.activeElement !== document.body
+      ? document.activeElement
+      : null
+  return triggerRef.current ?? pointerOpener ?? active ?? anchorRef.current
+}
+
 function usePopoverContext() {
   const value = useContext(PopoverContext)
   if (!value) {
@@ -1234,29 +1357,33 @@ export function Popover({
   const popupRef = useRef<HTMLDivElement | null>(null)
   const id = useId()
   const contentId = `${id}-popover`
+  const setOpenRef = useRef(setOpen)
+  setOpenRef.current = setOpen
+  const entryRef = useRef<PopoverStackEntry | null>(null)
+  if (entryRef.current === null) {
+    entryRef.current = {
+      popupRef,
+      triggerRef,
+      anchorRef,
+      close: (details) => setOpenRef.current(false, details),
+      opener: null,
+    }
+  }
 
   useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target
-      if (!(target instanceof Node)) return
-      if (popupRef.current?.contains(target)) return
-      if (triggerRef.current?.contains(target)) return
-      if (anchorRef.current?.contains(target)) return
-      setOpen(false, { reason: 'outside-press' })
+    const entry = entryRef.current
+    if (!entry) return undefined
+    if (!open) {
+      entry.opener = null
+      return undefined
     }
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      setOpen(false, { reason: 'escape-key' })
+    if (typeof window === 'undefined') return undefined
+    if (entry.opener === null) {
+      entry.opener = popoverOpener(triggerRef, anchorRef)
     }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    document.addEventListener('keydown', onEscape)
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true)
-      document.removeEventListener('keydown', onEscape)
-    }
-  }, [open, setOpen])
+    registerPopover(entry)
+    return () => unregisterPopover(entry)
+  }, [open])
 
   return (
     <PopoverContext.Provider
@@ -1338,6 +1465,10 @@ export function PopoverPositioner({
   const context = usePopoverContext()
   const anchorElement = anchor ?? context.triggerRef.current
   const anchorRef = context.anchorRef
+  const positionerRef = useRef<HTMLDivElement>(null)
+  const mergedRef = useMergedRef(ref, positionerRef)
+
+  usePopoverTopLayer(positionerRef)
 
   useIsomorphicLayoutEffect(() => {
     anchorRef.current = anchorElement
@@ -1355,7 +1486,8 @@ export function PopoverPositioner({
 
   return (
     <div
-      ref={ref}
+      ref={mergedRef}
+      popover="manual"
       className={cn('scribo-popover-positioner', className)}
       style={{
         position: 'fixed',

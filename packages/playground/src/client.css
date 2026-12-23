@@ -10,7 +10,14 @@ body,
   height: 100%;
 }
 
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 body {
+  margin: 0;
   overflow: hidden;
   background: var(--scribo-bg);
   color: var(--scribo-ink);

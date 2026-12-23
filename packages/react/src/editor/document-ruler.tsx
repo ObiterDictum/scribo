@@ -7,13 +7,28 @@ import {
 } from '@scribo/core'
 
 const CM_PX = 96 / 2.54
+const MIN_LABEL_SPACING_PX = 18
+const MIN_TICK_SPACING_PX = 3
 
-function subTicks(lengthPx: number): number[] {
-  const result: number[] = []
+export function rulerLabelStepCm(pxPerCm: number) {
+  for (const step of [1, 2, 5]) {
+    if (pxPerCm * step >= MIN_LABEL_SPACING_PX) return step
+  }
+  return 5
+}
+
+export function rulerMinorTicks(lengthPx: number, scale: number) {
+  const result: Array<{ positionPx: number; half: boolean }> = []
   const step = CM_PX / 4 // 0.25 cm minor ticks
+  const quarterSpacing = step * scale
+  const halfSpacing = quarterSpacing * 2
+  if (quarterSpacing < MIN_TICK_SPACING_PX && halfSpacing < MIN_TICK_SPACING_PX)
+    return result
   for (let i = 1; i * step < lengthPx - 1; i += 1) {
     if (i % 4 === 0) continue // skip whole-cm positions (drawn with label)
-    result.push(i * step)
+    const half = i % 2 === 0
+    if (quarterSpacing < MIN_TICK_SPACING_PX && !half) continue
+    result.push({ positionPx: i * step, half })
   }
   return result
 }
@@ -30,6 +45,7 @@ export function DocumentRuler({
   zoom: number
 }) {
   const scale = zoom / 100
+  const labelStep = rulerLabelStepCm(CM_PX * scale)
   const markers = rulerMarkers({
     face,
     list,
@@ -38,7 +54,7 @@ export function DocumentRuler({
   const columnLeft = geometry.frame.left + geometry.column.left
   const columnRight = columnLeft + geometry.column.widthPx
   const markerAt = (px: number) => (columnLeft + px) * scale
-  const minorPositions = subTicks(geometry.box.widthPx)
+  const minorPositions = rulerMinorTicks(geometry.box.widthPx, scale)
 
   return (
     <div
@@ -57,23 +73,22 @@ export function DocumentRuler({
         className="scribo-ruler-margin"
         style={{ left: columnRight * scale, right: 0, top: 0, bottom: 0 }}
       />
-      {minorPositions.map((pos, idx) => {
-        const isHalf = (idx + 1) % 3 === 2
-        return (
-          <span
-            key={`m-${pos}`}
-            aria-hidden="true"
-            className={
-              isHalf
-                ? 'scribo-ruler-tick-h scribo-ruler-tick-h--half'
-                : 'scribo-ruler-tick-h'
-            }
-            style={{ left: pos * scale }}
-          />
-        )
-      })}
+      {minorPositions.map((tick) => (
+        <span
+          key={`m-${tick.positionPx}`}
+          aria-hidden="true"
+          className={
+            tick.half
+              ? 'scribo-ruler-tick-h scribo-ruler-tick-h--half'
+              : 'scribo-ruler-tick-h'
+          }
+          style={{ left: tick.positionPx * scale }}
+        />
+      ))}
       {rulerTicks(geometry.box.widthPx).map((tick) =>
-        tick.label !== undefined && tick.positionPx > 0 ? (
+        tick.label !== undefined &&
+        tick.positionPx > 0 &&
+        Number(tick.label) % labelStep === 0 ? (
           <span
             key={tick.positionPx}
             aria-hidden="true"
@@ -99,10 +114,11 @@ export function DocumentVerticalRuler({
   zoom: number
 }) {
   const scale = zoom / 100
+  const labelStep = rulerLabelStepCm(CM_PX * scale)
   const heightPx = geometry.box.heightPx
   const marginTopPx = geometry.frame.top
   const marginBottomStartPx = heightPx - geometry.frame.bottom
-  const minorPositions = subTicks(heightPx)
+  const minorPositions = rulerMinorTicks(heightPx, scale)
 
   return (
     <div
@@ -123,22 +139,21 @@ export function DocumentVerticalRuler({
           right: 0,
         }}
       />
-      {minorPositions.map((pos, idx) => {
-        const isHalf = (idx + 1) % 3 === 2
-        return (
-          <span
-            key={`mv-${pos}`}
-            className={
-              isHalf
-                ? 'scribo-ruler-tick-v scribo-ruler-tick-v--half'
-                : 'scribo-ruler-tick-v'
-            }
-            style={{ top: pos * scale }}
-          />
-        )
-      })}
+      {minorPositions.map((tick) => (
+        <span
+          key={`mv-${tick.positionPx}`}
+          className={
+            tick.half
+              ? 'scribo-ruler-tick-v scribo-ruler-tick-v--half'
+              : 'scribo-ruler-tick-v'
+          }
+          style={{ top: tick.positionPx * scale }}
+        />
+      ))}
       {rulerTicks(heightPx).map((tick) =>
-        tick.label !== undefined && tick.positionPx > 0 ? (
+        tick.label !== undefined &&
+        tick.positionPx > 0 &&
+        Number(tick.label) % labelStep === 0 ? (
           <span
             key={tick.positionPx}
             className="scribo-ruler-label-v"

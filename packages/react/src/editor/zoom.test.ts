@@ -117,4 +117,38 @@ describe('computeFitLayout', () => {
       computeFitLayout({ ...base, requestedZoom: 75, availableWidth: 2000 }),
     ).toEqual({ zoom: 75, paddingX: 12 })
   })
+
+  it('keeps the requested zoom and padding while widths are unmeasured', () => {
+    expect(computeFitLayout({ ...base, availableWidth: 0 })).toEqual({
+      zoom: 100,
+      paddingX: 12,
+    })
+    expect(computeFitLayout({ ...base, availableWidth: Number.NaN })).toEqual({
+      zoom: 100,
+      paddingX: 12,
+    })
+    expect(
+      computeFitLayout({
+        ...base,
+        availableWidth: undefined as unknown as number,
+      }),
+    ).toEqual({ zoom: 100, paddingX: 12 })
+    expect(
+      computeFitLayout({ ...base, availableWidth: 1000, pageWidth: 0 }),
+    ).toEqual({ zoom: 100, paddingX: 12 })
+    expect(
+      computeFitLayout({
+        ...base,
+        availableWidth: 1000,
+        pageWidth: Number.NaN,
+      }),
+    ).toEqual({ zoom: 100, paddingX: 12 })
+    expect(
+      computeFitLayout({
+        ...base,
+        requestedZoom: 80,
+        availableWidth: 0,
+      }),
+    ).toEqual({ zoom: 80, paddingX: 12 })
+  })
 })
