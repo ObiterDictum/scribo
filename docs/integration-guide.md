@@ -56,12 +56,12 @@ the Scribo checkout before bumping the pin.
 
 ## 2. Package overview
 
-| Package             | Purpose                                                                                                 | Runtime dependencies                              | Runtime requirements                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `@scribo/contracts` | Zod schemas and wire types: document model, typed edit operations, lineage, comments, markings, changes | `zod`                                             | Any JS runtime (browser, Node, Bun, workers). Zero DOM or Node APIs.          |
-| `@scribo/ooxml`     | `.docx` parse/serialise, OOXML document model, edit engine, equivalence checker, share-safe export      | `@scribo/contracts`, `fast-xml-parser`, `jszip`   | Any JS runtime with `Uint8Array` and ZIP inflate/deflate; no DOM required.    |
-| `@scribo/core`      | Pure client helpers: draft store, history grouping, baseline lineage, save plan, persistence seam       | `@scribo/contracts`, `@scribo/ooxml`, `zod`       | Any JS runtime; one table-XML helper uses browser `DOMParser` when available. |
-| `@scribo/react`     | Headless React hooks: `useDocumentPersistence`, `useWorkspaceDraftHistory`, caret lineage, save state   | `@scribo/contracts`, `@scribo/core`, peer `react` | React 19+. No DOM assumptions beyond the host's React renderer.               |
+| Package             | Purpose                                                                                                     | Runtime dependencies                                               | Runtime requirements                                                                   |
+| ------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `@scribo/contracts` | Zod schemas and wire types: document model, typed edit operations, lineage, comments, markings, changes     | `zod`                                                              | Any JS runtime (browser, Node, Bun, workers). Zero DOM or Node APIs.                   |
+| `@scribo/ooxml`     | `.docx` parse/serialise, OOXML document model, edit engine, equivalence checker, share-safe export          | `@scribo/contracts`, `fast-xml-parser`, `jszip`                    | Any JS runtime with `Uint8Array` and ZIP inflate/deflate; no DOM required.             |
+| `@scribo/core`      | Pure client helpers: draft store, history grouping, baseline lineage, save plan, persistence seam           | `@scribo/contracts`, `@scribo/ooxml`, `zod`                        | Any JS runtime; one table-XML helper uses browser `DOMParser` when available.          |
+| `@scribo/react`     | React hooks and editor UI: `ScriboEditor`, document pages, ruler, ribbon, formatting panel, command palette | `@scribo/contracts`, `@scribo/core`, `@scribo/ooxml`, peer `react` | React 19+. Hooks run without DOM; `ScriboEditor` and its editor UI need a browser DOM. |
 
 All packages are ESM (`"type": "module"`) and `sideEffects: false`. Import from
 the package root only (`@scribo/ooxml`, `@scribo/core`, …); internal file paths
