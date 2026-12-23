@@ -39,6 +39,7 @@ import {
 
 import { buildConformanceCorpusFixture } from '../../ooxml/conformance/corpus-builder'
 import { conformanceCorpusManifest } from '../../ooxml/conformance/corpus-manifest'
+import { findConfirmedVersions } from './confirmed-versions'
 import { summariseDocument, type DocumentSummary } from './model-summary'
 import { PLAYGROUND_HTML } from './ui'
 
@@ -1386,6 +1387,9 @@ export async function createPlaygroundApp(
       issues: listing.issues,
       versions: listing.versions,
       milestones: listing.milestones,
+      confirmed: listing.isValid
+        ? await findConfirmedVersions(listing, library.listPeople)
+        : { versions: {}, changedVersionId: null },
     })
   }
 
