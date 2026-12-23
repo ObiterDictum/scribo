@@ -7,6 +7,10 @@ export * from './caret-lineage'
 export * from './document-editor-history'
 export * from './use-document-persistence'
 export * from './editor/scribo-editor'
+export type {
+  EditorSelection,
+  EditorTextRange,
+} from './editor/editor-selection'
 export {
   DocumentDesk,
   DocumentPage,

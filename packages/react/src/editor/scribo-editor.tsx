@@ -135,6 +135,11 @@ import { useComments } from './use-comments'
 import { useSpelling } from './spelling'
 import { useToolbarLayout } from './toolbar-layout'
 import { useDocumentSelection } from './use-document-selection'
+import {
+  describeSelection,
+  sameSelection,
+  type EditorSelection,
+} from './editor-selection'
 import { useEditorInsertions } from './use-editor-insertions'
 import type { EditorWorkingCopy } from '../use-working-copy'
 
@@ -390,6 +395,8 @@ export interface ScriboEditorProps {
   statusBarText?: string
   /** Hide the ribbon's title when the host page already shows it. */
   showTitle?: boolean
+  /** Called when the caret or selection moves, with null once nothing in the document is chosen. */
+  onSelectionChange?: (selection: EditorSelection | null) => void
 }
 
 export function ScriboEditor({
@@ -431,6 +438,7 @@ export function ScriboEditor({
   onToggleInfo,
   statusBarText,
   showTitle = true,
+  onSelectionChange,
 }: ScriboEditorProps) {
   const [session, setSession] = useState<EditorSession>(() => ({
     model,
@@ -1228,6 +1236,48 @@ export function ScriboEditor({
     selectedParagraphId,
     restoreCaret,
   ])
+
+  const reportedSelection = useMemo(() => {
+    if (documentSelection.selection)
+      return describeSelection(
+        model,
+        editorState,
+        documentSelection.selection.focus,
+        selectedSegments,
+      )
+    if (!selectedParagraphId) return null
+    if (fieldSelection?.paragraphId === selectedParagraphId)
+      return describeSelection(
+        model,
+        editorState,
+        { paragraphId: selectedParagraphId, offset: fieldSelection.to },
+        [fieldSelection],
+      )
+    const offset =
+      restoreCaret?.paragraphId === selectedParagraphId
+        ? restoreCaret.offset
+        : 0
+    return describeSelection(
+      model,
+      editorState,
+      { paragraphId: selectedParagraphId, offset },
+      [],
+    )
+  }, [
+    model,
+    editorState,
+    documentSelection.selection,
+    selectedSegments,
+    selectedParagraphId,
+    fieldSelection,
+    restoreCaret,
+  ])
+  const lastReported = useRef<EditorSelection | null>(null)
+  useEffect(() => {
+    if (sameSelection(lastReported.current, reportedSelection)) return
+    lastReported.current = reportedSelection
+    onSelectionChange?.(reportedSelection)
+  }, [reportedSelection, onSelectionChange])
 
   const lastSegment = selectedSegments.at(-1)
   const range = documentSelection.selection ? lastSegment : fieldSelection
