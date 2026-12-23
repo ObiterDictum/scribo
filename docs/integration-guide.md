@@ -476,6 +476,33 @@ Notes:
   tests and offline prototypes; it implements the same contract with
   append-only history, SHA-256 content hashes and optimistic concurrency.
 
+### Following the caret and selection
+
+`ScriboEditor` calls `onSelectionChange` whenever the caret or the selection
+moves, so the host can act on what the person has chosen, for example to
+anchor a comment:
+
+```tsx
+<ScriboEditor
+  model={model}
+  onSelectionChange={(selection) => setSelection(selection)}
+/>
+```
+
+`selection` is `null` when nothing in the document is chosen. Otherwise:
+
+- `caret` is where typing would go: `{ paragraphId, offset }`, at the end of
+  the selection when there is one.
+- `ranges` holds the selected text, one `{ paragraphId, from, to }` per
+  paragraph in reading order. It is empty when there is only a caret.
+- `text` is the selected text, with a line feed between paragraphs.
+- `edited` is true when a paragraph it touches has unsaved text edits. Offsets
+  count the edited text, and a paragraph added since the last save has an id
+  that is not in `model`, so a host that stores anchors against the saved
+  document should wait for the save first.
+
+Typing reports a new caret on every keystroke, so debounce anything slow.
+
 ## 6. What stays in the host application
 
 Scribo deliberately excludes the following; the host owns and implements them:
