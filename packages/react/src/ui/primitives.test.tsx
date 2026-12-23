@@ -67,42 +67,87 @@ function fixture() {
 }
 
 describe('PopoverPortal', () => {
-  it('portals the popover into a scoped wrapper on document.body', () => {
+  it('renders inline with popover=manual when showPopover is unavailable', () => {
     act(() => root.render(fixture()))
     const popup = document.querySelector('.scribo-popover')
-    const wrapper = popup?.closest('[data-scribo-theme]')
-    expect(wrapper !== null).toBe(true)
-    expect(wrapper?.parentElement === document.body).toBe(true)
-    expect(wrapper?.hasAttribute('data-scribo-editor')).toBe(false)
+    const positioner = popup?.closest('[popover]')
+    expect(positioner?.getAttribute('popover')).toBe('manual')
     const transformedHost = document.getElementById('host')
-    expect(transformedHost?.contains(popup ?? null)).toBe(false)
+    expect(transformedHost?.contains(positioner ?? null)).toBe(true)
+  })
+
+  it('shows and hides the positioner in the top layer when showPopover is available', () => {
+    const win = dom.window
+    const shown = new WeakSet<Element>()
+    const originalMatches = win.Element.prototype.matches
+    win.Element.prototype.matches = function (selector: string) {
+      if (selector === ':popover-open') return shown.has(this)
+      return originalMatches.call(this, selector)
+    }
+    const htmlProto = win.HTMLElement.prototype as unknown as Record<
+      string,
+      unknown
+    >
+    const originalShow = htmlProto.showPopover
+    const originalHide = htmlProto.hidePopover
+    htmlProto.showPopover = function (this: HTMLElement) {
+      shown.add(this)
+    }
+    htmlProto.hidePopover = function (this: HTMLElement) {
+      shown.delete(this)
+    }
+    try {
+      act(() => root.render(fixture()))
+      const positioner =
+        document.querySelector<HTMLElement>('[popover="manual"]')
+      if (!positioner) throw new Error('missing popover positioner')
+      expect(shown.has(positioner)).toBe(true)
+      act(() => root.render(<div />))
+      expect(shown.has(positioner)).toBe(false)
+    } finally {
+      win.Element.prototype.matches = originalMatches
+      if (originalShow === undefined) delete htmlProto.showPopover
+      else htmlProto.showPopover = originalShow
+      if (originalHide === undefined) delete htmlProto.hidePopover
+      else htmlProto.hidePopover = originalHide
+    }
   })
 })
 
 describe('Popover dismissal', () => {
-  it('returns focus to the trigger when Escape closes it', () => {
-    act(() => root.render(fixture()))
-    const trigger = document.querySelector(
-      'button[aria-haspopup="dialog"]',
-    ) as HTMLButtonElement
-    const command = document.querySelector(
-      '.scribo-popover button',
-    ) as HTMLButtonElement
-    act(() => command.focus())
-    expect(document.activeElement === command).toBe(true)
+  it('closes on Escape before an enclosing dialog handler and returns focus to the trigger', () => {
+    let enclosingHandled = 0
+    const onEnclosingEscape = (event: Event) => {
+      if ((event as KeyboardEvent).key === 'Escape') enclosingHandled += 1
+    }
+    document.addEventListener('keydown', onEnclosingEscape)
+    try {
+      act(() => root.render(fixture()))
+      const trigger = document.querySelector(
+        'button[aria-haspopup="dialog"]',
+      ) as HTMLButtonElement
+      const command = document.querySelector(
+        '.scribo-popover button',
+      ) as HTMLButtonElement
+      act(() => command.focus())
+      expect(document.activeElement === command).toBe(true)
 
-    act(() => {
-      document.dispatchEvent(
-        new dom.window.KeyboardEvent('keydown', {
-          key: 'Escape',
-          bubbles: true,
-          cancelable: true,
-        }),
-      )
-    })
+      act(() => {
+        command.dispatchEvent(
+          new dom.window.KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
 
-    expect(document.querySelector('.scribo-popover') === null).toBe(true)
-    expect(document.activeElement === trigger).toBe(true)
+      expect(document.querySelector('.scribo-popover') === null).toBe(true)
+      expect(document.activeElement === trigger).toBe(true)
+      expect(enclosingHandled).toBe(0)
+    } finally {
+      document.removeEventListener('keydown', onEnclosingEscape)
+    }
   })
 
   it('does not take focus when an outside press closes it', () => {

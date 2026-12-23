@@ -19,7 +19,6 @@ import {
   type Ref,
   type RefObject,
 } from 'react'
-import { createPortal } from 'react-dom'
 import { ArrowsInSimple, ArrowsOutSimple, CaretDown, X } from './icons'
 import { cn } from './cn'
 
@@ -124,6 +123,17 @@ function mergeRender(
 
 const useIsomorphicLayoutEffect =
   typeof window === 'undefined' ? useEffect : useLayoutEffect
+
+function usePopoverTopLayer(ref: RefObject<HTMLElement | null>) {
+  useIsomorphicLayoutEffect(() => {
+    const node = ref.current
+    if (!node || typeof node.showPopover !== 'function') return undefined
+    if (!node.matches(':popover-open')) node.showPopover()
+    return () => {
+      if (node.matches(':popover-open')) node.hidePopover()
+    }
+  }, [ref])
+}
 
 type FloatingSide = 'top' | 'right' | 'bottom' | 'left'
 type FloatingAlign = 'start' | 'center' | 'end'
@@ -1249,6 +1259,7 @@ export function Popover({
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
+      event.stopPropagation()
       const active = document.activeElement
       const insidePopup =
         active instanceof Node &&
@@ -1258,10 +1269,10 @@ export function Popover({
       if (insidePopup) triggerRef.current?.focus({ preventScroll: true })
     }
     document.addEventListener('pointerdown', onPointerDown, true)
-    document.addEventListener('keydown', onEscape)
+    document.addEventListener('keydown', onEscape, true)
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true)
-      document.removeEventListener('keydown', onEscape)
+      document.removeEventListener('keydown', onEscape, true)
     }
   }, [open, setOpen])
 
@@ -1317,9 +1328,7 @@ export function PopoverTrigger({
 
 export function PopoverPortal({ children }: { children: ReactNode }) {
   const { open } = usePopoverContext()
-  const target = typeof document === 'undefined' ? null : document.body
-  if (!open || !target) return null
-  return createPortal(<div data-scribo-theme>{children}</div>, target)
+  return open ? <>{children}</> : null
 }
 
 export interface PopoverPositionerProps extends HTMLAttributes<HTMLDivElement> {
@@ -1347,6 +1356,10 @@ export function PopoverPositioner({
   const context = usePopoverContext()
   const anchorElement = anchor ?? context.triggerRef.current
   const anchorRef = context.anchorRef
+  const positionerRef = useRef<HTMLDivElement>(null)
+  const mergedRef = useMergedRef(ref, positionerRef)
+
+  usePopoverTopLayer(positionerRef)
 
   useIsomorphicLayoutEffect(() => {
     anchorRef.current = anchorElement
@@ -1364,7 +1377,8 @@ export function PopoverPositioner({
 
   return (
     <div
-      ref={ref}
+      ref={mergedRef}
+      popover="manual"
       className={cn('scribo-popover-positioner', className)}
       style={{
         position: 'fixed',

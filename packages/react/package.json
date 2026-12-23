@@ -18,8 +18,7 @@
     "@scribo/ooxml": "workspace:*"
   },
   "peerDependencies": {
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react": "^19.0.0"
   },
   "devDependencies": {
     "@types/jsdom": "^21.1.7",
