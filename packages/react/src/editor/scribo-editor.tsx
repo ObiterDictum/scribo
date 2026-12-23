@@ -1,11 +1,13 @@
 import {
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
   type ClipboardEvent as ReactClipboardEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  type Ref,
   type RefObject,
 } from 'react'
 import {
@@ -137,8 +139,11 @@ import { useToolbarLayout } from './toolbar-layout'
 import { useDocumentSelection } from './use-document-selection'
 import {
   describeSelection,
+  revealOffsets,
   sameSelection,
+  type EditorRevealTarget,
   type EditorSelection,
+  type ScriboEditorHandle,
 } from './editor-selection'
 import { useEditorInsertions } from './use-editor-insertions'
 import type { EditorWorkingCopy } from '../use-working-copy'
@@ -397,6 +402,8 @@ export interface ScriboEditorProps {
   showTitle?: boolean
   /** Called when the caret or selection moves, with null once nothing in the document is chosen. */
   onSelectionChange?: (selection: EditorSelection | null) => void
+  /** Lets the host call `reveal` to show a paragraph or a passage in it. */
+  ref?: Ref<ScriboEditorHandle>
 }
 
 export function ScriboEditor({
@@ -439,6 +446,7 @@ export function ScriboEditor({
   statusBarText,
   showTitle = true,
   onSelectionChange,
+  ref,
 }: ScriboEditorProps) {
   const [session, setSession] = useState<EditorSession>(() => ({
     model,
@@ -1278,6 +1286,32 @@ export function ScriboEditor({
     lastReported.current = reportedSelection
     onSelectionChange?.(reportedSelection)
   }, [reportedSelection, onSelectionChange])
+
+  const reveal = useLatestCallback((target: EditorRevealTarget) => {
+    const { paragraphId } = target
+    if (
+      !editableOrInsertParagraph(model, editorState.inserts, paragraphId) ||
+      editorState.deletedParagraphIds.includes(paragraphId)
+    )
+      return false
+    const { from, to } = revealOffsets(
+      target,
+      blockText(model, editorState, paragraphId).length,
+    )
+    setFieldSelection(null)
+    if (to > from) {
+      documentSelection.select({
+        anchor: { paragraphId, offset: from },
+        focus: { paragraphId, offset: to },
+      })
+    } else {
+      documentSelection.clear()
+      placeCaret({ paragraphId, offset: from })
+    }
+    revealParagraph(paragraphId)
+    return true
+  })
+  useImperativeHandle(ref, () => ({ reveal }), [reveal])
 
   const lastSegment = selectedSegments.at(-1)
   const range = documentSelection.selection ? lastSegment : fieldSelection

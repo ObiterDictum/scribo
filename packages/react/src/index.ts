@@ -8,8 +8,10 @@ export * from './document-editor-history'
 export * from './use-document-persistence'
 export * from './editor/scribo-editor'
 export type {
+  EditorRevealTarget,
   EditorSelection,
   EditorTextRange,
+  ScriboEditorHandle,
 } from './editor/editor-selection'
 export {
   DocumentDesk,
