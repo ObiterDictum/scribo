@@ -19,6 +19,7 @@ import {
   type Ref,
   type RefObject,
 } from 'react'
+import { createPortal } from 'react-dom'
 import { ArrowsInSimple, ArrowsOutSimple, CaretDown, X } from './icons'
 import { cn } from './cn'
 
@@ -1248,7 +1249,13 @@ export function Popover({
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
+      const active = document.activeElement
+      const insidePopup =
+        active instanceof Node &&
+        popupRef.current !== null &&
+        popupRef.current.contains(active)
       setOpen(false, { reason: 'escape-key' })
+      if (insidePopup) triggerRef.current?.focus({ preventScroll: true })
     }
     document.addEventListener('pointerdown', onPointerDown, true)
     document.addEventListener('keydown', onEscape)
@@ -1310,7 +1317,9 @@ export function PopoverTrigger({
 
 export function PopoverPortal({ children }: { children: ReactNode }) {
   const { open } = usePopoverContext()
-  return open ? <>{children}</> : null
+  const target = typeof document === 'undefined' ? null : document.body
+  if (!open || !target) return null
+  return createPortal(<div data-scribo-theme>{children}</div>, target)
 }
 
 export interface PopoverPositionerProps extends HTMLAttributes<HTMLDivElement> {

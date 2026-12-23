@@ -56,12 +56,12 @@ the Scribo checkout before bumping the pin.
 
 ## 2. Package overview
 
-| Package             | Purpose                                                                                                 | Runtime dependencies                              | Runtime requirements                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `@scribo/contracts` | Zod schemas and wire types: document model, typed edit operations, lineage, comments, markings, changes | `zod`                                             | Any JS runtime (browser, Node, Bun, workers). Zero DOM or Node APIs.          |
-| `@scribo/ooxml`     | `.docx` parse/serialise, OOXML document model, edit engine, equivalence checker, share-safe export      | `@scribo/contracts`, `fast-xml-parser`, `jszip`   | Any JS runtime with `Uint8Array` and ZIP inflate/deflate; no DOM required.    |
-| `@scribo/core`      | Pure client helpers: draft store, history grouping, baseline lineage, save plan, persistence seam       | `@scribo/contracts`, `@scribo/ooxml`, `zod`       | Any JS runtime; one table-XML helper uses browser `DOMParser` when available. |
-| `@scribo/react`     | Headless React hooks: `useDocumentPersistence`, `useWorkspaceDraftHistory`, caret lineage, save state   | `@scribo/contracts`, `@scribo/core`, peer `react` | React 19+. No DOM assumptions beyond the host's React renderer.               |
+| Package             | Purpose                                                                                                 | Runtime dependencies                                            | Runtime requirements                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `@scribo/contracts` | Zod schemas and wire types: document model, typed edit operations, lineage, comments, markings, changes | `zod`                                                           | Any JS runtime (browser, Node, Bun, workers). Zero DOM or Node APIs.             |
+| `@scribo/ooxml`     | `.docx` parse/serialise, OOXML document model, edit engine, equivalence checker, share-safe export      | `@scribo/contracts`, `fast-xml-parser`, `jszip`                 | Any JS runtime with `Uint8Array` and ZIP inflate/deflate; no DOM required.       |
+| `@scribo/core`      | Pure client helpers: draft store, history grouping, baseline lineage, save plan, persistence seam       | `@scribo/contracts`, `@scribo/ooxml`, `zod`                     | Any JS runtime; one table-XML helper uses browser `DOMParser` when available.    |
+| `@scribo/react`     | Headless React hooks: `useDocumentPersistence`, `useWorkspaceDraftHistory`, caret lineage, save state   | `@scribo/contracts`, `@scribo/core`, peers `react`, `react-dom` | React 19+ with `react-dom`. No DOM assumptions beyond the host's React renderer. |
 
 All packages are ESM (`"type": "module"`) and `sideEffects: false`. Import from
 the package root only (`@scribo/ooxml`, `@scribo/core`, …); internal file paths
@@ -308,6 +308,12 @@ the namespaced `--scribo-*` custom properties, the `scribo-*` keyframes and
 print rules that apply while an editor is on the page. A host surface that
 wants the same look (a side panel built from Scribo primitives, say) opts in
 with a `data-scribo-theme` attribute.
+
+While a document is open in the editor, printing the page prints only the
+document, as Word does. When the page contains an editor with a document desk
+(`[data-scribo-editor] [data-document-desk]`), the print rules hide the rest of
+the host page and lay the desk out on its own, so a host cannot print its other
+content while a document is open in the editor.
 
 ### Hooks
 
