@@ -1,5 +1,21 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { KeyboardHint } from '../ui'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
+import {
+  Button,
+  KeyboardHint,
+  Popover,
+  PopoverPopup,
+  PopoverPortal,
+  PopoverPositioner,
+  PopoverTrigger,
+} from '../ui'
 import {
   AlignTop,
   ArrowClockwise,
@@ -7,6 +23,7 @@ import {
   CaretDown,
   CaretUp,
   Command,
+  DotsThree,
   FloppyDisk,
   SidebarSimple,
 } from '../ui/icons'
@@ -34,9 +51,10 @@ type EditorRibbonProps = {
   props: EditorChromeProps
   onOpenPalette: () => void
   documentTitle?: string
+  showDocumentTitle?: boolean
   versionLabel?: string
   showSidePanelToggle?: boolean
-  formattingStrip?: ReactNode
+  formattingStrip?: readonly ReactNode[]
   layout?: ToolbarLayout
   onLayout?: (layout: ToolbarLayout) => void
 }
@@ -46,6 +64,7 @@ export function EditorRibbon({
   props,
   onOpenPalette,
   documentTitle,
+  showDocumentTitle = true,
   versionLabel,
   showSidePanelToggle = false,
   formattingStrip,
@@ -117,20 +136,13 @@ export function EditorRibbon({
     </div>
   )
 
-  const panel = active ? (
-    <div
-      role="tabpanel"
-      id={panelId(active.id)}
-      aria-labelledby={tabId(active.id)}
-      className="scribo-ribbon-panel flex shrink-0 items-center gap-1"
-    >
-      {active.id === 'format' && formattingStrip
-        ? formattingStrip
-        : active.groups.map((group) => (
-            <RibbonGroup key={group.label} group={group} />
-          ))}
-    </div>
-  ) : null
+  const panelItems: readonly ReactNode[] = !active
+    ? []
+    : active.id === 'format' && formattingStrip
+      ? formattingStrip
+      : active.groups
+          .filter(ribbonGroupHasContent)
+          .map((group) => <RibbonGroup key={group.label} group={group} />)
 
   if (layout === 'hidden') {
     return (
@@ -162,7 +174,14 @@ export function EditorRibbon({
             aria-label="Document toolbar"
             className="scribo-floating-panel flex min-w-0 items-center gap-1 overflow-x-auto"
           >
-            {panel}
+            {active ? (
+              <RibbonPanel
+                id={panelId(active.id)}
+                labelledBy={tabId(active.id)}
+                items={panelItems}
+                collapse={false}
+              />
+            ) : null}
           </div>
           <ToolbarDivider />
           <AllCommands onOpenPalette={onOpenPalette} />
@@ -188,20 +207,11 @@ export function EditorRibbon({
       <div className="scribo-ribbon-tabs-row flex items-center gap-2 px-3">
         {tabList}
         <div className="scribo-ribbon-actions ms-auto flex shrink-0 items-center gap-1.5">
-          <span
-            className="scribo-document-title truncate"
-            title={documentTitle ?? 'Document'}
-          >
-            {documentTitle ?? 'Document'}
-          </span>
-          {versionLabel ? (
-            <span
-              className="scribo-version-pill"
-              title={`Version ${versionLabel}`}
-            >
-              {versionLabel}
-            </span>
-          ) : null}
+          <RibbonDocumentIdentity
+            documentTitle={documentTitle}
+            showDocumentTitle={showDocumentTitle}
+            versionLabel={versionLabel}
+          />
           <ToolbarDivider />
           <EditorIconButton
             label="Save"
@@ -257,9 +267,214 @@ export function EditorRibbon({
         aria-label="Document toolbar"
         className="scribo-ribbon-panel-row flex min-w-0 items-center gap-1 px-3"
       >
-        {panel}
+        {active ? (
+          <RibbonPanel
+            id={panelId(active.id)}
+            labelledBy={tabId(active.id)}
+            items={panelItems}
+            collapse
+          />
+        ) : null}
       </div>
     </div>
+  )
+}
+
+export function RibbonDocumentIdentity({
+  documentTitle,
+  showDocumentTitle = true,
+  versionLabel,
+}: {
+  documentTitle?: string
+  showDocumentTitle?: boolean
+  versionLabel?: string
+}) {
+  return (
+    <>
+      {showDocumentTitle ? (
+        <span
+          className="scribo-document-title truncate"
+          title={documentTitle ?? 'Document'}
+        >
+          {documentTitle ?? 'Document'}
+        </span>
+      ) : null}
+      {versionLabel ? (
+        <span className="scribo-version-pill" title={`Version ${versionLabel}`}>
+          {versionLabel}
+        </span>
+      ) : null}
+    </>
+  )
+}
+
+const MORE_BUTTON_WIDTH = 28
+
+export function ribbonOverflowCount(
+  itemWidths: readonly number[],
+  availableWidth: number,
+  gap: number,
+  moreWidth: number,
+) {
+  const count = itemWidths.length
+  if (count === 0) return 0
+  if (!(availableWidth > 0)) return count
+  if (itemWidths.some((width) => !(width > 0))) return count
+  const total =
+    itemWidths.reduce((sum, width) => sum + width, 0) +
+    gap * Math.max(0, count - 1)
+  if (total <= availableWidth + 0.5) return count
+  for (let visible = count - 1; visible >= 0; visible -= 1) {
+    const visibleWidth =
+      itemWidths.slice(0, visible).reduce((sum, width) => sum + width, 0) +
+      gap * visible +
+      moreWidth
+    if (visibleWidth <= availableWidth + 0.5) return visible
+  }
+  return 0
+}
+
+function RibbonPanel({
+  id,
+  labelledBy,
+  items,
+  collapse,
+}: {
+  id: string
+  labelledBy: string
+  items: readonly ReactNode[]
+  collapse: boolean
+}) {
+  if (!collapse) {
+    return (
+      <div
+        role="tabpanel"
+        id={id}
+        aria-labelledby={labelledBy}
+        className="scribo-ribbon-panel flex shrink-0 items-center gap-1"
+      >
+        {items}
+      </div>
+    )
+  }
+  return (
+    <CollapsibleRibbonPanel id={id} labelledBy={labelledBy} items={items} />
+  )
+}
+
+function CollapsibleRibbonPanel({
+  id,
+  labelledBy,
+  items,
+}: {
+  id: string
+  labelledBy: string
+  items: readonly ReactNode[]
+}) {
+  const panelRef = useRef<HTMLDivElement>(null)
+  const [visibleCount, setVisibleCount] = useState(items.length)
+  const [showAll, setShowAll] = useState(true)
+  const [measureTick, setMeasureTick] = useState(0)
+  const resetKey = `${id}:${String(items.length)}`
+  const requestMeasure = useCallback(() => {
+    setShowAll(true)
+    setMeasureTick((tick) => tick + 1)
+  }, [])
+
+  useEffect(() => {
+    setVisibleCount(items.length)
+    requestMeasure()
+  }, [resetKey, items.length, requestMeasure])
+
+  useLayoutEffect(() => {
+    if (!showAll) return
+    const node = panelRef.current
+    if (!node) return
+    const elements = [
+      ...node.querySelectorAll<HTMLElement>('[data-ribbon-item]'),
+    ]
+    const widths = elements.map(
+      (element) => element.getBoundingClientRect().width,
+    )
+    const gap = Number.parseFloat(getComputedStyle(node).columnGap) || 4
+    const count = ribbonOverflowCount(
+      widths,
+      node.clientWidth,
+      gap,
+      MORE_BUTTON_WIDTH,
+    )
+    setVisibleCount(count)
+    setShowAll(false)
+  }, [showAll, measureTick])
+
+  useEffect(() => {
+    const node = panelRef.current
+    if (!node || typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(requestMeasure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [requestMeasure])
+
+  const visible = showAll ? items : items.slice(0, visibleCount)
+  const hidden = showAll ? [] : items.slice(visibleCount)
+
+  return (
+    <div
+      ref={panelRef}
+      role="tabpanel"
+      id={id}
+      aria-labelledby={labelledBy}
+      className="scribo-ribbon-panel flex min-w-0 flex-1 items-center gap-1"
+    >
+      {visible.map((item, index) => (
+        <div
+          key={`${id}-${String(index)}`}
+          data-ribbon-item
+          className="flex shrink-0 items-center"
+        >
+          {item}
+        </div>
+      ))}
+      {hidden.length > 0 ? <RibbonOverflowMenu items={hidden} /> : null}
+    </div>
+  )
+}
+
+function RibbonOverflowMenu({ items }: { items: readonly ReactNode[] }) {
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 w-7 shrink-0 rounded-sm px-0 text-muted pointer-coarse:h-11 pointer-coarse:w-11"
+            aria-label="More commands"
+            title="More commands"
+            iconStart={<DotsThree size={16} aria-hidden />}
+          />
+        }
+      />
+      <PopoverPortal>
+        <PopoverPositioner side="bottom" align="end">
+          <PopoverPopup
+            aria-label="More commands"
+            className="scribo-ribbon-overflow-popover"
+          >
+            <div className="scribo-ribbon-overflow">
+              {items.map((item, index) => (
+                <div
+                  key={`overflow-${String(index)}`}
+                  className="flex shrink-0 items-center"
+                >
+                  {item}
+                </div>
+              ))}
+            </div>
+          </PopoverPopup>
+        </PopoverPositioner>
+      </PopoverPortal>
+    </Popover>
   )
 }
 
@@ -310,6 +525,16 @@ function ToolbarDivider() {
   )
 }
 
+function ribbonGroupHasContent(group: EditorMenuGroup) {
+  const commands = group.commands.filter(
+    (command) => command.host === undefined && !command.hidden,
+  )
+  return (
+    Boolean(group.select) ||
+    commands.some((command) => command.checked === undefined)
+  )
+}
+
 function RibbonGroup({ group }: { group: EditorMenuGroup }) {
   const commands = group.commands.filter(
     (command) => command.host === undefined && !command.hidden,
@@ -322,7 +547,7 @@ function RibbonGroup({ group }: { group: EditorMenuGroup }) {
       role="group"
       aria-label={group.label}
       title={group.label}
-      className="scribo-ribbon-group flex shrink-0 items-center border-e border-line px-1.5 last:border-e-0"
+      className="scribo-ribbon-group flex shrink-0 items-center border-e border-line px-1.5"
     >
       <div className="flex items-center gap-1">
         {group.select ? (

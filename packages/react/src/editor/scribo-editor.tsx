@@ -388,6 +388,8 @@ export interface ScriboEditorProps {
   infoOpen?: boolean
   onToggleInfo?: () => void
   statusBarText?: string
+  /** Hide the ribbon's title when the host page already shows it. */
+  showTitle?: boolean
 }
 
 export function ScriboEditor({
@@ -428,6 +430,7 @@ export function ScriboEditor({
   infoOpen,
   onToggleInfo,
   statusBarText,
+  showTitle = true,
 }: ScriboEditorProps) {
   const [session, setSession] = useState<EditorSession>(() => ({
     model,
@@ -1849,17 +1852,16 @@ export function ScriboEditor({
         props={chromeProps}
         onOpenPalette={() => setPaletteOpen(true)}
         documentTitle={title}
+        showDocumentTitle={showTitle}
         versionLabel={versionLabel}
         showSidePanelToggle={
           onToggleSidePanel !== undefined || sidePanel !== undefined
         }
-        formattingStrip={
-          <FormatBar
-            format={format}
-            editing={editing}
-            onOpenFormatting={openFormattingPanel}
-          />
-        }
+        formattingStrip={formatBarItems({
+          format,
+          editing,
+          onOpenFormatting: openFormattingPanel,
+        })}
         layout={toolbarLayout}
         onLayout={setToolbarLayout}
       />
@@ -2013,25 +2015,25 @@ export function ScriboEditor({
         data-document-status-bar
         aria-label="Document status"
       >
-        <span>
+        <span className="scribo-status-item">
           {counts.pages} {counts.pages === 1 ? 'page' : 'pages'}
         </span>
-        <span>
+        <span className="scribo-status-item scribo-status-item--paragraphs">
           {counts.paragraphs}{' '}
           {counts.paragraphs === 1 ? 'paragraph' : 'paragraphs'}
         </span>
-        <span>
+        <span className="scribo-status-item scribo-status-item--words">
           {counts.words} {counts.words === 1 ? 'word' : 'words'}
         </span>
-        <span>
+        <span className="scribo-status-item scribo-status-item--changes">
           {review.items.length} tracked{' '}
           {review.items.length === 1 ? 'change' : 'changes'}
         </span>
-        <span>
+        <span className="scribo-status-item scribo-status-item--comments">
           {comments.threads.length}{' '}
           {comments.threads.length === 1 ? 'comment' : 'comments'}
         </span>
-        <span>
+        <span className="scribo-status-item scribo-status-item--footnotes">
           {counts.footnotes} {counts.footnotes === 1 ? 'footnote' : 'footnotes'}
         </span>
         {trackChanges ? (
@@ -2046,12 +2048,19 @@ export function ScriboEditor({
           </span>
         ) : null}
         {statusBarText ? (
-          <span className="ms-auto truncate" title={statusBarText}>
+          <span
+            className="scribo-status-text ms-auto truncate"
+            title={statusBarText}
+          >
             {statusBarText}
           </span>
         ) : null}
         <span
-          className={statusBarText ? 'tabular-nums' : 'ms-auto tabular-nums'}
+          className={
+            statusBarText
+              ? 'scribo-status-zoom tabular-nums'
+              : 'scribo-status-zoom ms-auto tabular-nums'
+          }
         >
           {formatZoom(currentZoom)}%
         </span>
@@ -2081,7 +2090,7 @@ const LIST_BUTTONS = [
   },
 ] as const
 
-function FormatBar({
+function formatBarItems({
   format,
   editing,
   onOpenFormatting,
@@ -2089,7 +2098,7 @@ function FormatBar({
   format: DocumentFormatToolbar
   editing: boolean
   onOpenFormatting: () => void
-}) {
+}): ReactNode[] {
   const disabled = !editing
   const emphasisDisabled = disabled || Boolean(format.emphasisUnavailable)
   const disabledReason = !editing
@@ -2113,8 +2122,12 @@ function FormatBar({
     format.paragraphStyles.length === 0
       ? 'This document has no paragraph styles.'
       : disabledReason
-  return (
-    <>
+  return [
+    <div
+      key="font"
+      className="flex shrink-0 items-center gap-1"
+      data-format-group="font"
+    >
       <EditorSelect
         label="Font family"
         className="scribo-font-family w-36"
@@ -2137,6 +2150,12 @@ function FormatBar({
           format.onFontSize(value === '' ? null : Number(value))
         }
       />
+    </div>,
+    <div
+      key="character"
+      className="flex shrink-0 items-center gap-1"
+      data-format-group="character"
+    >
       <FormatDivider />
       <EditorIconButton
         label="Bold"
@@ -2174,6 +2193,12 @@ function FormatBar({
         onClick={format.onToggleStrikethrough}
         icon={<TextStrikethrough size={16} aria-hidden />}
       />
+    </div>,
+    <div
+      key="alignment"
+      className="flex shrink-0 items-center gap-1"
+      data-format-group="alignment"
+    >
       <FormatDivider />
       <EditorIconButton
         label="Align left"
@@ -2226,6 +2251,12 @@ function FormatBar({
           icon={<Icon size={16} aria-hidden />}
         />
       ))}
+    </div>,
+    <div
+      key="colour"
+      className="flex shrink-0 items-center gap-1"
+      data-format-group="colour"
+    >
       <FormatDivider />
       <EditorSelect
         label="Text colour"
@@ -2236,6 +2267,12 @@ function FormatBar({
         disabledReason={disabledReason}
         onChange={(value) => format.onColour(value === '' ? null : value)}
       />
+    </div>,
+    <div
+      key="style"
+      className="flex shrink-0 items-center gap-1"
+      data-format-group="style"
+    >
       <FormatDivider />
       <EditorSelect
         label="Paragraph style"
@@ -2249,6 +2286,12 @@ function FormatBar({
           format.onParagraphStyle(value === '' ? null : value)
         }
       />
+    </div>,
+    <div
+      key="more"
+      className="flex shrink-0 items-center gap-1"
+      data-format-group="more"
+    >
       <FormatDivider />
       <EditorIconButton
         label="More formatting"
@@ -2256,8 +2299,8 @@ function FormatBar({
         onClick={onOpenFormatting}
         icon={<TextAa size={16} aria-hidden />}
       />
-    </>
-  )
+    </div>,
+  ]
 }
 
 function FormatDivider() {

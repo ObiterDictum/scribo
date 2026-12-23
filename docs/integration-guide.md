@@ -299,6 +299,18 @@ Backend requirements for this seam:
 
 ## 5. Wiring the React hooks
 
+### Stylesheet
+
+Load the stylesheet once (`import '@scribo/react/editor.css'`). It is safe inside a host page:
+every rule sits in `@scope ([data-scribo-editor], [data-scribo-theme])`, so
+it styles only the `ScriboEditor` subtree. Outside that scope it defines only
+the namespaced `--scribo-*` custom properties, the `scribo-*` keyframes and
+print rules that apply while an editor is on the page. A host surface that
+wants the same look (a side panel built from Scribo primitives, say) opts in
+with a `data-scribo-theme` attribute.
+
+### Hooks
+
 `@scribo/react` exposes headless state; the host renders the UI. The example
 below shows the three pieces working together: `useDocumentPersistence` for
 server history, `useWorkspaceDraftHistory` for local undo/redo, and

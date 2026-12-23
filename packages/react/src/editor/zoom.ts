@@ -80,6 +80,14 @@ export function computeFitLayout({
   minZoom = MIN_ZOOM,
   maxZoom = MAX_ZOOM,
 }: FitLayoutInput): FitLayout {
+  if (
+    !Number.isFinite(availableWidth) ||
+    availableWidth <= 0 ||
+    !Number.isFinite(pageWidth) ||
+    pageWidth <= 0
+  ) {
+    return { zoom: requestedZoom, paddingX }
+  }
   const tightFit = computeFitZoom({
     availableWidth,
     pageWidth,
@@ -88,9 +96,6 @@ export function computeFitLayout({
     maxZoom,
   })
   const zoom = Math.min(requestedZoom, tightFit)
-  if (!Number.isFinite(availableWidth) || pageWidth <= 0) {
-    return { zoom, paddingX }
-  }
   const spare =
     (availableWidth - fixedChromeWidth - (pageWidth * zoom) / 100) / 2
   const fitted = Math.min(paddingX, Math.max(minPaddingX, Math.floor(spare)))
