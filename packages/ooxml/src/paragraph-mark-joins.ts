@@ -133,6 +133,7 @@ export function planReturnedJoins(
         .filter((item) => item.partName === partName)
         .map(({ start }) => start),
     )
+    for (const start of gone) marks.delete(start)
     return planPart(partName, source, marks, gone, elements).map((join) => {
       const { survivor, joined } = join
       if (filled.has(survivor.paragraph.start) || survivor.endsSection)
