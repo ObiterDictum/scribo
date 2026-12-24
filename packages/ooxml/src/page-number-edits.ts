@@ -10,7 +10,8 @@ const FIELD_BEGIN = '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
 const FIELD_INSTRUCTION =
   '<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>'
 const FIELD_SEPARATE = '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
-const FIELD_RESULT = '<w:r><w:t xml:space="preserve"></w:t></w:r>'
+const INITIAL_NUMBER = '1'
+const FIELD_RESULT = `<w:r><w:t xml:space="preserve">${INITIAL_NUMBER}</w:t></w:r>`
 const FIELD_END = '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
 
 export function insertPageNumber(
@@ -69,7 +70,7 @@ function pageNumberRunWires(document: OoxmlDocument): DocumentTextRunWire[] {
       text: '',
       preservedXmlFragments: ['<w:fldChar w:fldCharType="separate"/>'],
     },
-    { id: id(), text: '', preservedXmlFragments: [] },
+    { id: id(), text: INITIAL_NUMBER, preservedXmlFragments: [] },
     {
       id: id(),
       text: '',

@@ -1756,7 +1756,8 @@ body {
 
 .pg-draft-actions {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   margin-top: 4px;
 }
 
@@ -1795,4 +1796,70 @@ body {
 
 .pg-choice-select {
   margin-top: 8px;
+}
+
+.pg-modal.pg-send-dialog {
+  width: min(540px, 100%);
+}
+
+.pg-send-who,
+.pg-send-preview {
+  display: grid;
+  gap: 8px;
+}
+
+.pg-send-preview {
+  justify-items: start;
+  padding: 12px;
+  border: 1px solid var(--scribo-line);
+  border-radius: var(--scribo-radius-sm);
+  background: var(--scribo-raised);
+}
+
+.pg-send-preview .pg-recovery-code {
+  justify-self: stretch;
+}
+
+.pg-send-versions {
+  display: grid;
+  justify-self: stretch;
+  gap: 8px;
+  max-height: 200px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  color: var(--scribo-ink);
+  list-style: none;
+}
+
+.pg-send-versions small {
+  display: block;
+  color: var(--scribo-subtle);
+  font-size: 12px;
+}
+
+.pg-send-versions .pg-send-markup {
+  color: var(--scribo-danger);
+}
+
+.pg-sent-line {
+  overflow-wrap: anywhere;
+}
+
+.pg-sent-line::before {
+  border-radius: 50%;
+}
+
+.pg-sent-note {
+  display: block;
+  padding-left: 11px;
+  color: var(--scribo-subtle);
+}
+
+.pg-returned-sent {
+  margin: 0;
+  color: var(--scribo-ink);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }

@@ -37,7 +37,9 @@ describe('page-number edits', () => {
       await parseDocx(output),
       'word/footer2.xml',
     )[0]
-    expect(reparsed?.runs.map((run) => run.text).join('')).toBe('Second footer')
+    expect(reparsed?.runs.map((run) => run.text).join('')).toBe(
+      'Second 1footer',
+    )
     expect(
       reparsed?.runs.some((run) =>
         run.preservedXmlFragments.some(
@@ -53,6 +55,28 @@ describe('page-number edits', () => {
         ),
       ),
     ).toBe(true)
+  })
+
+  it('starts the field at 1, in the file and in the edited model', async () => {
+    const document = await parseFixture()
+    const anchor = storyParagraphs(document, 'word/footer2.xml')[0]
+    if (!anchor) throw new Error('Fixture model is missing.')
+
+    applyDocumentEdits(document, [
+      { type: 'insert_page_number', paragraphId: anchor.id, offset: 7 },
+    ])
+    const text = (source: typeof document) =>
+      storyParagraphs(source, 'word/footer2.xml')[0]
+        ?.runs.map((run) => run.text)
+        .join('')
+    const output = await serialiseDocx(document)
+    const xml = await zipText(output, 'word/footer2.xml')
+
+    expect(xml).toContain(
+      '<w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t xml:space="preserve">1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/>',
+    )
+    expect(text(document)).toBe('Second 1footer')
+    expect(text(await parseDocx(output))).toBe(text(document))
   })
 
   it('splices a PAGE field into a body paragraph', async () => {
@@ -98,7 +122,7 @@ describe('page-number edits', () => {
       'word/header2.xml',
     )[0]
     expect(reparsed?.runs.map((item) => item.text).join('')).toBe(
-      'Matter header',
+      'Matter header1',
     )
   })
 
@@ -134,7 +158,7 @@ describe('page-number edits', () => {
       reparsed.map((paragraph) =>
         paragraph.runs.flatMap((run) => run.text).join(''),
       ),
-    ).toEqual(['First footer', 'Second line'])
+    ).toEqual(['1First footer', 'Second line'])
   })
 
   it('refuses a notes or comments anchor', async () => {
