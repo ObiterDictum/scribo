@@ -44,3 +44,43 @@ describe('parseStory footnotes', () => {
     ).toBe(true)
   })
 })
+
+describe('parseStory tracked formatting', () => {
+  const by = 'w:id="1" w:author="Ann" w:date="2026-01-01T00:00:00Z"'
+  const parse = (body: string) =>
+    parseStory(
+      'word/document.xml',
+      'document',
+      `<w:document xmlns:w="${WORD_NS}" xmlns:w14="${WORD_2010_NS}"><w:body>${body}</w:body></w:document>`,
+      identity(),
+    )
+
+  it('keeps the formatting a tracked change gave, and not what it replaced', () => {
+    const { story, trackedChanges } = parse(
+      `<w:p><w:pPr><w:jc w:val="center"/><w:pPrChange ${by}><w:pPr><w:jc w:val="right"/></w:pPr></w:pPrChange></w:pPr><w:r><w:rPr><w:b/><w:rPrChange ${by}><w:rPr><w:i/></w:rPr></w:rPrChange></w:rPr><w:t>Bold</w:t></w:r></w:p>`,
+    )
+    const [paragraph] = story.paragraphs
+    expect(paragraph?.preservedXmlFragments).toEqual([
+      '<w:pPr><w:jc w:val="center"/></w:pPr>',
+    ])
+    expect(paragraph?.runs[0]?.preservedXmlFragments).toEqual([
+      '<w:rPr><w:b/></w:rPr>',
+    ])
+    expect(paragraph?.runs[0]?.textRevisionEligible).toBe(false)
+    expect(trackedChanges).toHaveLength(2)
+  })
+
+  it('keeps the layout of a paragraph whose end is deleted', () => {
+    const { story } = parse(
+      `<w:p><w:pPr><w:jc w:val="center"/><w:rPr><w:del ${by}/></w:rPr></w:pPr><w:r><w:t>Joined</w:t></w:r></w:p>`,
+    )
+    expect(story.paragraphs[0]?.preservedXmlFragments.join('')).toContain(
+      '<w:jc w:val="center"/>',
+    )
+  })
+
+  it('keeps a table that has a deleted row', () => {
+    const table = `<w:tbl><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:trPr><w:del ${by}/></w:trPr><w:tc><w:p><w:r><w:t>Gone</w:t></w:r></w:p></w:tc></w:tr></w:tbl>`
+    expect(parse(table).story.preservedXmlFragments).toEqual([table])
+  })
+})

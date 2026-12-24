@@ -2,6 +2,7 @@ import type { DocumentEditOperation } from '@scribo/contracts'
 
 import { operationConflicts, type ChangedFootprints } from './merge-conflicts'
 import { sameStrings } from './equivalence'
+import { withoutTrackedParagraphProperties } from './tracked-history'
 import {
   OoxmlError,
   type OoxmlDocument,
@@ -355,6 +356,9 @@ function runOpaqueFragments(
   )
 }
 
+const TRACKED_PROPERTIES =
+  /<(?:[^:<>\s]+:)?(?:del|moveFrom|moveTo|pPrChange|rPrChange)[\s/>]/u
+
 function opaqueFragments(
   document: OoxmlDocument,
   partName: string,
@@ -366,6 +370,11 @@ function opaqueFragments(
   const source = sourceForRange(document, partName, propertiesRange)
   if (!source) return [...fragments]
   const properties = source.slice(propertiesRange.start, propertiesRange.end)
+  // Tracked changes to properties are compared as changes instead.
+  if (TRACKED_PROPERTIES.test(properties)) {
+    const current = withoutTrackedParagraphProperties(properties)
+    return fragments.filter((fragment) => fragment !== current)
+  }
   const index = fragments.indexOf(properties)
   if (index === -1) return [...fragments]
 

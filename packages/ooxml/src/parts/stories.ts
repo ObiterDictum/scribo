@@ -22,6 +22,7 @@ import type {
   TextRunAnchor,
   TrackedChangeNode,
 } from '../model'
+import { withoutTrackedParagraphProperties } from '../tracked-history'
 import { decodeXmlReferences } from '../xml-lexemes'
 import { resolveMoveRanges } from './move-ranges'
 import { elementFragment, parseXmlElements } from './overlay'
@@ -253,9 +254,10 @@ function parseParagraph(
       .childrenOf(paragraphElement)
       .filter(
         (element) =>
-          !isWord(element, 'r') && !index.containsTrackedChange(element),
+          !isWord(element, 'r') &&
+          (isWord(element, 'pPr') || !index.containsTrackedChange(element)),
       )
-      .map((element) => elementFragment(source, element)),
+      .map((element) => currentFragment(source, index, element)),
   }
   return {
     paragraph,
@@ -337,9 +339,9 @@ function parseRun(
           !isWord(element, 't') &&
           !isWord(element, 'tab') &&
           !isTextWrappingBreak(element) &&
-          !index.containsTrackedChange(element),
+          (isWord(element, 'rPr') || !index.containsTrackedChange(element)),
       )
-      .map((element) => elementFragment(source, element)),
+      .map((element) => currentFragment(source, index, element)),
   }
   const anchor: TextRunAnchor = {
     partName,
@@ -402,6 +404,18 @@ function parseRun(
   return { wire, anchor }
 }
 
+/** Properties as they stand now, without the record of what they were. */
+function currentFragment(
+  source: string,
+  index: PartIndex,
+  element: XmlElement,
+) {
+  const fragment = elementFragment(source, element)
+  return index.containsTrackedChange(element)
+    ? withoutTrackedParagraphProperties(fragment)
+    : fragment
+}
+
 function runPlainText(
   source: string,
   content: readonly XmlElement[],
@@ -444,7 +458,7 @@ function storyStructureFragments(
       (element) =>
         !isWord(element, 'p') &&
         !isWord(element, 'body') &&
-        (kind === 'footnotes' || !index.containsTrackedChange(element)),
+        (kind === 'footnotes' || !isTrackedChange(element)),
     )
     .map((element) => elementFragment(source, element))
 }

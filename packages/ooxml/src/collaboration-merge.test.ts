@@ -47,6 +47,46 @@ describe('bounded collaboration reconciliation', () => {
     )
   })
 
+  it('still merges typing into a run whose formatting was changed with tracking', async () => {
+    const plain = await createSyntheticDocx([
+      { text: 'Heading', paraId: '00000001' },
+    ])
+    const base = await parseDocx(plain)
+    const changed = await parseDocx(plain)
+    const paragraph = mainParagraphs(changed)[0]
+    if (!paragraph) throw new Error('Paragraph is missing.')
+    applyDocumentEdits(
+      changed,
+      [
+        {
+          type: 'set_run_emphasis',
+          paragraphId: paragraph.id,
+          from: 0,
+          to: 7,
+          bold: true,
+        },
+      ],
+      { author: 'Ann', date: '2026-01-01T00:00:00.000Z' },
+    )
+    const current = await parseDocx(await serialiseDocx(changed))
+    const [shown] = mainParagraphs(current)
+    expect(shown?.runs[0]?.preservedXmlFragments.join('')).toContain('<w:b')
+    expect(
+      reconcileDocumentEdits(
+        base,
+        current,
+        [
+          {
+            type: 'replace_run_text',
+            runId: paragraph.runs[0]?.id ?? '',
+            text: 'New heading',
+          },
+        ],
+        false,
+      ),
+    ).toEqual({ mergeable: true })
+  })
+
   it('merges disjoint run edits over a stable skeleton', async () => {
     const base = await parseDocx(source)
     const [first, second] = firstTwoRuns(base)

@@ -2066,6 +2066,7 @@ export function ScriboEditor({
             paddingX={deskPaddingX}
           >
             <div
+              data-document-pages
               spellCheck={spelling}
               className="flex w-full min-w-0 flex-col items-center gap-6"
               onMouseDownCapture={documentSelection.onMouseDownCapture}
@@ -2095,6 +2096,7 @@ export function ScriboEditor({
                 {pages.map((laid, index) => (
                   <div
                     key={`page-${index + 1}`}
+                    data-document-page-row
                     className="flex items-start gap-2"
                   >
                     {rulerShown && ruler && view === 'print' ? (

@@ -13,11 +13,14 @@ export function normalisedText(text: string): string {
   return text.replace(/\s+/gu, ' ').trim()
 }
 
+const TRACKED = new Set(['ins', 'del', 'moveFrom', 'moveTo'])
+
 export function parseWordTable(xml: string): DisplayTable | undefined {
   if (!xml.includes('<w:tbl')) return undefined
   if (/<!(?:DOCTYPE|ENTITY)\b/i.test(xml)) return undefined
+  const structure = tableStructureXml(xml)
   const document = new DOMParser().parseFromString(
-    `<root ${TABLE_WRAP}>${tableStructureXml(xml)}</root>`,
+    `<root ${TABLE_WRAP}>${structure}</root>`,
     'application/xml',
   )
   if (document.querySelector('parsererror')) return undefined
@@ -64,11 +67,12 @@ export function parseWordTable(xml: string): DisplayTable | undefined {
           paragraphCount,
           ...(vMerge ? { vMerge } : {}),
           ...(vAlign ? { vAlign } : {}),
-          ...(paragraphIds.length < paragraphCount
+          ...(paragraphIds.length < paragraphCount || paragraphCount === 0
             ? {
                 paragraphTexts: cellParagraphs(tc).map((paragraph) =>
                   normalisedText(
                     local(paragraph, 't')
+                      .filter((text) => !insideChange(text, paragraph))
                       .map((text) => text.textContent ?? '')
                       .join(''),
                   ),
@@ -93,7 +97,8 @@ export function parseWordTable(xml: string): DisplayTable | undefined {
     'val',
   )
   return {
-    bordered: xml.includes('<w:tblBorders') || xml.includes('<w:tcBorders'),
+    bordered:
+      structure.includes('<w:tblBorders') || structure.includes('<w:tcBorders'),
     ...(styleId ? { styleId } : {}),
     rows,
     paragraphIds,
@@ -136,6 +141,10 @@ function tableStructureXml(xml: string) {
   return xml
     .replace(/<w:drawing\b[\s\S]*?<\/w:drawing>/gi, '')
     .replace(/<w:pict\b[\s\S]*?<\/w:pict>/gi, '')
+    .replace(
+      /<w:(tblPr|tblPrEx|tblGrid|trPr|tcPr)Change\b[\s\S]*?<\/w:\1Change>/g,
+      '',
+    )
 }
 
 function tableRows(tbl: Element): Element[] {
@@ -185,7 +194,34 @@ function paragraphCountInCell(cell: Element): number {
 
 function cellParagraphs(cell: Element): Element[] {
   return [...cell.getElementsByTagName('*')].filter(
-    (element) => element.localName === 'p' && nearest(element, 'tc') === cell,
+    (element) =>
+      element.localName === 'p' &&
+      nearest(element, 'tc') === cell &&
+      !insideChange(element, cell) &&
+      !removedWhole(element),
+  )
+}
+
+function insideChange(element: Element, within: Element): boolean {
+  for (
+    let parent = element.parentElement;
+    parent && parent !== within;
+    parent = parent.parentElement
+  ) {
+    if (TRACKED.has(parent.localName)) return true
+  }
+  return false
+}
+
+/** An empty paragraph marked as deleted, which the story leaves out. */
+function removedWhole(paragraph: Element): boolean {
+  const mark = children(children(paragraph, 'pPr')[0], 'rPr')[0]
+  return (
+    children(mark, 'del').length > 0 &&
+    local(paragraph, 'oMath').length === 0 &&
+    !local(paragraph, 'r').some((run) =>
+      [...run.children].some((child) => child.localName !== 'rPr'),
+    )
   )
 }
 

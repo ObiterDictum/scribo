@@ -284,11 +284,13 @@ function bindTableParagraphs(
   const rows = table.rows.map((row) => ({
     ...row,
     cells: row.cells.map((cell) => {
-      const take = Math.max(
-        cell.paragraphCount ?? cell.paragraphIds.length,
-        cell.paragraphIds.length,
-        1,
-      )
+      const take =
+        cell.paragraphTexts?.length ??
+        Math.max(
+          cell.paragraphCount ?? cell.paragraphIds.length,
+          cell.paragraphIds.length,
+          1,
+        )
       const paragraphIds = unused
         .slice(index, index + take)
         .map((item) => item.id)
@@ -311,10 +313,7 @@ function textMatchedStart(
 ): number {
   const cells = table.rows.flatMap((row) => row.cells)
   if (cells.some((cell) => cell.paragraphTexts === undefined)) return 0
-  const expected = cells.flatMap((cell) => {
-    const texts = cell.paragraphTexts ?? []
-    return texts.length > 0 ? texts : ['']
-  })
+  const expected = cells.flatMap((cell) => cell.paragraphTexts ?? [])
   const texts = unused.map((paragraph) =>
     normalisedText(paragraphPlainText(paragraph)),
   )
