@@ -26,6 +26,7 @@ import {
   blockText,
   carryEmphasis,
   collectEditOperations,
+  commentThreads,
   documentDefaultFace,
   documentFormatToolbar,
   documentNotes,
@@ -51,6 +52,7 @@ import {
   modelPlainText,
   modelWithPendingParagraphs,
   pageReferenceMap,
+  paragraphInCleanCopy,
   paragraphPlainText,
   rulerContextFor,
   splitNeedsDocument,
@@ -59,6 +61,7 @@ import {
   storyBlocksWithInserts,
   storyFlowOrder,
   wordEditSpan,
+  type CleanCopy,
   type EditorCaret,
   type EditorResult,
   type EditSpan,
@@ -137,7 +140,8 @@ import { useCommentMarks } from './comment-marks'
 import { CommentsPanel } from './comments-panel'
 import { InlineChangeReview } from './inline-change-review'
 import { useChangeReview } from './use-change-review'
-import { useComments } from './use-comments'
+import { commentMarks, useComments } from './use-comments'
+import { useHiddenChanges } from './use-hidden-changes'
 import { useSpelling } from './spelling'
 import { useToolbarLayout } from './toolbar-layout'
 import { useDocumentSelection } from './use-document-selection'
@@ -418,7 +422,7 @@ export function ScriboEditor({
   onZoomChange,
   zoomMode,
   onZoomModeChange,
-  readOnly = false,
+  readOnly: hostReadOnly = false,
   showRuler,
   onToggleRuler,
   onWordEdit,
@@ -453,6 +457,8 @@ export function ScriboEditor({
   onSelectionChange,
   ref,
 }: ScriboEditorProps) {
+  const [changesHidden, setChangesHidden] = useState(false)
+  const readOnly = hostReadOnly || changesHidden
   const [session, setSession] = useState<EditorSession>(() => ({
     model,
     editor: initialDraft?.editor ?? EMPTY_EDITOR_STATE,
@@ -615,12 +621,12 @@ export function ScriboEditor({
     })
   }
   const ownsHistory = onUndo === undefined && onRedo === undefined
-  const undoable = ownsHistory
-    ? history.canUndo && historyModel.current === model
-    : canUndo
-  const redoable = ownsHistory
-    ? history.canRedo && historyModel.current === model
-    : canRedo
+  const undoable =
+    !changesHidden &&
+    (ownsHistory ? history.canUndo && historyModel.current === model : canUndo)
+  const redoable =
+    !changesHidden &&
+    (ownsHistory ? history.canRedo && historyModel.current === model : canRedo)
 
   /** Moves to another state of the working copy, keeping the undo steps. */
   const showDocument = (next: EditorSession, caret?: EditorCaret) => {
@@ -696,6 +702,7 @@ export function ScriboEditor({
 
   const setFormat = useLatestCallback(
     (update: (current: FormatDrafts) => FormatDrafts) => {
+      if (readOnly) return
       recordHistory()
       updateFormat(update)
     },
@@ -748,6 +755,7 @@ export function ScriboEditor({
 
   const selectParagraph = useLatestCallback(
     (paragraphId: string, offset?: number) => {
+      if (changesHidden) return
       documentSelection.clear()
       setSelectedParagraphId(paragraphId)
       if (offset !== undefined) {
@@ -760,10 +768,12 @@ export function ScriboEditor({
   )
 
   const focusParagraph = useLatestCallback((paragraphId: string) => {
+    if (changesHidden) return
     setSelectedParagraphId(paragraphId)
   })
 
   const moveCaret = useLatestCallback((paragraphId: string, offset: number) => {
+    if (changesHidden) return
     documentSelection.clear()
     setSelectedParagraphId(paragraphId)
     setRestoreCaret({ paragraphId, offset })
@@ -774,7 +784,7 @@ export function ScriboEditor({
 
   const handleTextSelection = useLatestCallback(
     (paragraphId: string, from: number, to: number) => {
-      if (documentSelection.selection) return
+      if (changesHidden || documentSelection.selection) return
       setSelectedParagraphId(paragraphId)
       if (from === to) {
         setFieldSelection(null)
@@ -1091,6 +1101,23 @@ export function ScriboEditor({
     [model, formatDrafts],
   )
 
+  const clean = useHiddenChanges({
+    hidden: changesHidden,
+    model,
+    editorState,
+    formatDrafts,
+    workingCopy,
+    tracked: trackChanges ? (author ?? 'Unknown author') : undefined,
+    onFailed: () => {
+      showChanges(true)
+      setNotice('The changes couldn’t be hidden. Nothing was changed.')
+    },
+  })
+  // What is on the page: the document, or a clean copy of it to look at.
+  const viewModel = clean?.model ?? model
+  const viewPainted = clean?.model ?? painted
+  const viewState = clean ? EMPTY_EDITOR_STATE : editorState
+
   const webWidthPx = Math.max(320, Math.floor((deskWidth ?? 720) - 96))
   const flow = useMemo(
     () =>
@@ -1101,36 +1128,36 @@ export function ScriboEditor({
   )
 
   const paintedInserts = useMemo(
-    () => formattedInserts(editorState.inserts, formatDrafts),
-    [editorState.inserts, formatDrafts],
+    () => formattedInserts(viewState.inserts, formatDrafts),
+    [viewState.inserts, formatDrafts],
   )
 
   const blocks = useMemo(() => {
-    const story = documentStory(painted)
+    const story = documentStory(viewPainted)
     if (!story) return undefined
     return storyBlocksWithInserts(
       storyBlocks(story),
       paintedInserts,
-      new Set(editorState.deletedParagraphIds),
+      new Set(viewState.deletedParagraphIds),
     )
-  }, [painted, paintedInserts, editorState.deletedParagraphIds])
+  }, [viewPainted, paintedInserts, viewState.deletedParagraphIds])
 
   const pages = useMemo(
     () =>
       layoutDocument(
-        painted,
-        editorState.drafts,
+        viewPainted,
+        viewState.drafts,
         paintedInserts,
-        editorState.extraRuns,
+        viewState.extraRuns,
         blocks,
         [],
         flow,
       ),
     [
-      painted,
-      editorState.drafts,
+      viewPainted,
+      viewState.drafts,
       paintedInserts,
-      editorState.extraRuns,
+      viewState.extraRuns,
       blocks,
       flow,
     ],
@@ -1167,18 +1194,18 @@ export function ScriboEditor({
   useZoomScrollAnchor(deskRef, currentZoom)
 
   const pageReferences = useMemo(
-    () => pageReferenceMap(painted, pages),
-    [painted, pages],
+    () => pageReferenceMap(viewPainted, pages),
+    [viewPainted, pages],
   )
 
   const ruler = useMemo(
     () =>
       rulerContextFor({
         pages,
-        painted,
+        painted: viewPainted,
         paragraphId: selectedParagraphId,
       }),
-    [pages, painted, selectedParagraphId],
+    [pages, viewPainted, selectedParagraphId],
   )
 
   const fontFamily = useMemo(
@@ -1187,31 +1214,31 @@ export function ScriboEditor({
   )
 
   const counts = useMemo(() => {
-    const deleted = new Set(editorState.deletedParagraphIds)
+    const deleted = new Set(viewState.deletedParagraphIds)
     const texts = [
-      ...(documentStory(painted)?.paragraphs ?? [])
+      ...(documentStory(viewPainted)?.paragraphs ?? [])
         .filter((paragraph) => !deleted.has(paragraph.id))
         .map(
           (paragraph) =>
-            paragraphPlainText(paragraph, editorState.drafts) +
-            (editorState.extraRuns[paragraph.id] ?? [])
-              .map((run) => editorState.drafts[run.id] ?? run.text)
+            paragraphPlainText(paragraph, viewState.drafts) +
+            (viewState.extraRuns[paragraph.id] ?? [])
+              .map((run) => viewState.drafts[run.id] ?? run.text)
               .join(''),
         ),
-      ...editorState.inserts.map(insertPlainText),
+      ...viewState.inserts.map(insertPlainText),
     ]
     const words = texts.reduce(
       (total, text) => total + (text.match(/\S+/gu)?.length ?? 0),
       0,
     )
-    const notes = documentNotes(painted)
+    const notes = documentNotes(viewPainted)
     return {
       pages: pages.length,
       paragraphs: texts.length,
       words,
       footnotes: notes.filter((note) => note.kind === 'footnote').length,
     }
-  }, [painted, pages.length, editorState, model])
+  }, [viewPainted, pages.length, viewState])
 
   const { segments: selectedSegments } = documentSelection
   const selection: SelectionState | null = documentSelection.selection
@@ -1297,6 +1324,13 @@ export function ScriboEditor({
       editorState.deletedParagraphIds.includes(paragraphId)
     )
       return false
+    if (changesHidden) {
+      const draft = { model, state: editorState, format: formatDrafts }
+      revealParagraph(
+        clean ? paragraphInCleanCopy(draft, clean, paragraphId) : paragraphId,
+      )
+      return true
+    }
     const { from, to } = revealOffsets(
       target,
       blockText(model, editorState, paragraphId).length,
@@ -1375,6 +1409,7 @@ export function ScriboEditor({
     formatDrafts,
     workingCopy,
     readOnly,
+    hidden: changesHidden,
     tracked: trackChanges ? (author ?? 'Unknown author') : undefined,
     caret: insertionPlace,
     onStaged: (next, caret) => {
@@ -1411,7 +1446,21 @@ export function ScriboEditor({
     onNotice: setNotice,
     onOpen: () => setReviewPanel('comments'),
   })
-  const commentAt = useCommentMarks(deskRef, comments.marks)
+  const cleanCommentMarks = useMemo(
+    () =>
+      clean &&
+      commentMarks(
+        clean.model,
+        EMPTY_EDITOR_STATE,
+        commentThreads(clean.model),
+        comments.active?.comment.id,
+      ),
+    [clean, comments.active],
+  )
+  const commentAt = useCommentMarks(
+    deskRef,
+    cleanCommentMarks ?? comments.marks,
+  )
 
   /** A pasted citation goes in as it came, then takes the citation style. */
   const handlePasteCapture = (event: ReactClipboardEvent<HTMLElement>) => {
@@ -1542,21 +1591,21 @@ export function ScriboEditor({
     if (findQuery.length === 0) return []
     const story = documentStory(
       modelWithPendingParagraphs(
-        model,
-        editorState.inserts,
-        editorState.deletedParagraphIds,
+        viewModel,
+        viewState.inserts,
+        viewState.deletedParagraphIds,
       ),
     )
     if (!story) return []
     const matches: FindMatch[] = []
     for (const paragraph of story.paragraphs) {
-      const text = blockText(model, editorState, paragraph.id)
+      const text = blockText(viewModel, viewState, paragraph.id)
       matches.push(
         ...findMatchesInText(paragraph.id, text, findQuery, findOptions),
       )
     }
     return matches
-  }, [model, editorState, findQuery, findOptions])
+  }, [viewModel, viewState, findQuery, findOptions])
 
   const currentMatch =
     findIndex === null
@@ -1565,11 +1614,14 @@ export function ScriboEditor({
   const paintedSegments = useMemo(
     () =>
       new Map(
-        (findOpen && currentMatch ? [currentMatch] : selectedSegments).map(
-          (segment) => [segment.paragraphId, segment] as const,
-        ),
+        (findOpen && currentMatch
+          ? [currentMatch]
+          : changesHidden
+            ? []
+            : selectedSegments
+        ).map((segment) => [segment.paragraphId, segment] as const),
       ),
-    [findOpen, currentMatch, selectedSegments],
+    [findOpen, currentMatch, changesHidden, selectedSegments],
   )
   const matchLabel =
     findQuery.length === 0
@@ -1654,7 +1706,18 @@ export function ScriboEditor({
     onPrevious: () => goToMatch(-1),
   }
 
+  const printWhenHidden = useRef(false)
+  const showChanges = (shown: boolean) => {
+    printWhenHidden.current = false
+    setNotice(null)
+    setChangesHidden(!shown)
+  }
+
   const print = useLatestCallback(() => {
+    if (changesHidden && !clean) {
+      printWhenHidden.current = true
+      return
+    }
     if (typeof window === 'undefined' || typeof window.print !== 'function') {
       return
     }
@@ -1677,9 +1740,15 @@ export function ScriboEditor({
     return () => window.removeEventListener('beforeprint', beforePrint)
   }, [])
 
+  useEffect(() => {
+    if (!clean || !printWhenHidden.current) return
+    printWhenHidden.current = false
+    print()
+  }, [clean, print])
+
   const exportText = useLatestCallback(() => {
     if (typeof document === 'undefined') return
-    downloadPlainText(safeBaseName(title), modelPlainText(painted))
+    downloadPlainText(safeBaseName(title), modelPlainText(viewPainted))
   })
 
   useEffect(() => {
@@ -1851,6 +1920,10 @@ export function ScriboEditor({
     onToggleTrackChanges: onTrackChangesChange
       ? () => onTrackChangesChange(!trackChanges)
       : undefined,
+    changesShown: !changesHidden,
+    onToggleChangesShown: workingCopy?.clean
+      ? () => showChanges(changesHidden)
+      : undefined,
     onZoom: setZoom,
     onZoomMode: applyZoomMode,
     onExportText: exportText,
@@ -1961,8 +2034,31 @@ export function ScriboEditor({
         <EditorFindBar find={findToolbar} onClose={closeFind} />
       ) : null}
 
+      <div
+        className={changesHidden ? 'scribo-hidden-changes' : undefined}
+        data-print-hide
+      >
+        <span role="status">
+          {changesHidden ? hiddenChangesNote(clean, hostReadOnly) : null}
+        </span>
+        {changesHidden ? (
+          <button
+            type="button"
+            className="scribo-link-button"
+            onClick={() => {
+              showChanges(true)
+              requestAnimationFrame(refocusCaret)
+            }}
+          >
+            Show changes
+          </button>
+        ) : null}
+      </div>
+
       <div className="scribo-editor-workspace flex min-h-0 flex-1 items-stretch overflow-hidden">
-        <InlineChangeReview.Provider value={review.inline}>
+        <InlineChangeReview.Provider
+          value={changesHidden ? null : review.inline}
+        >
           <DocumentDesk
             deskRef={deskRef}
             paperWidth={pages[0]?.box.widthPx ?? null}
@@ -1992,7 +2088,7 @@ export function ScriboEditor({
                 </div>
               ) : null}
               <FootnoteNavigation
-                model={painted}
+                model={viewPainted}
                 onOpen={openNote}
                 onClose={closeMarginEditing}
               >
@@ -2029,8 +2125,10 @@ export function ScriboEditor({
                       fontFamily={fontFamily}
                     >
                       <DocumentModelPage
-                        model={painted}
-                        emphasis={formatDrafts.emphasis}
+                        model={viewPainted}
+                        emphasis={
+                          (clean ? EMPTY_FORMAT : formatDrafts).emphasis
+                        }
                         marginEditing={marginEditing}
                         onExitMarginEditing={closeMarginEditing}
                         onOpenNoteEditing={openNote}
@@ -2040,23 +2138,23 @@ export function ScriboEditor({
                         pageFloats={laid.floats}
                         pageTextBoxes={laid.textBoxes}
                         pageLayout={laid}
-                        selectedParagraphId={selectedParagraphId}
+                        selectedParagraphId={clean ? null : selectedParagraphId}
                         onSelectParagraph={selectParagraph}
                         selectionSegments={paintedSegments}
                         selectionHandlers={documentSelection.handlers}
                         onTextSelection={handleTextSelection}
-                        drafts={editorState.drafts}
+                        drafts={viewState.drafts}
                         onRunTextChange={handleRunTextChange}
                         editing={!readOnly}
                         inserts={paintedInserts}
-                        deletedParagraphIds={editorState.deletedParagraphIds}
-                        extraRuns={editorState.extraRuns}
+                        deletedParagraphIds={viewState.deletedParagraphIds}
+                        extraRuns={viewState.extraRuns}
                         onInsertTextChange={handleInsertTextChange}
                         onInsertParagraph={handleInsertParagraph}
                         onDeleteParagraph={handleDeleteParagraph}
                         onJoinPrevious={handleJoinPrevious}
                         onWordEdit={wordEditHandler}
-                        restoreCaret={restoreCaret}
+                        restoreCaret={clean ? null : restoreCaret}
                         imageUrls={workingCopy?.imageUrls ?? EMPTY_IMAGE_URLS}
                         onFocusParagraph={focusParagraph}
                         onMoveCaret={moveCaret}
@@ -2082,7 +2180,7 @@ export function ScriboEditor({
       <DocumentPrintStyle box={pages[0]?.box} />
 
       <EditorFormattingPanel
-        open={formattingPanel.open}
+        open={formattingPanel.open && !changesHidden}
         onOpenChange={formattingPanel.onOpenChange}
         editor={rootRef}
         onReserveHeight={formattingPanel.setReservedHeight}
@@ -2159,6 +2257,27 @@ export function ScriboEditor({
       </footer>
     </section>
   )
+}
+
+function hiddenChangesNote(
+  clean: CleanCopy | undefined,
+  hostReadOnly: boolean,
+): string {
+  if (!clean) return 'Hiding changes…'
+  const { hidden, stillShown } = clean
+  const count = (changes: number) =>
+    `${String(changes)} ${changes === 1 ? 'change' : 'changes'}`
+  return [
+    hidden === 0 && stillShown === 0
+      ? 'There are no changes to hide.'
+      : `${count(hidden)} hidden.`,
+    stillShown > 0
+      ? `${count(stillShown)} couldn’t be worked out, so the page shows ${stillShown === 1 ? 'it' : 'them'} as before.`
+      : '',
+    hostReadOnly ? '' : 'You can’t edit until you show changes again.',
+  ]
+    .filter(Boolean)
+    .join(' ')
 }
 
 const LIST_BUTTONS = [

@@ -5,11 +5,13 @@ import type {
 } from '@scribo/contracts'
 import {
   citationUpdates,
+  cleanCopy,
   documentCitations,
   refreshCitationTables,
   tablesIn,
   editWorkingCopy,
   openWorkingCopy,
+  type CleanCopy,
   type EditBatch,
   type WorkingCopy,
 } from '@scribo/core'
@@ -24,6 +26,11 @@ export type EditorWorkingCopy = {
     model: DocumentModelWire,
     batch: EditBatch,
   ) => Promise<DocumentModelWire>
+  /**
+   * Works out how the document would read with its tracked changes, and those
+   * in some edits, accepted. Without it changes can't be hidden.
+   */
+  clean?: (model: DocumentModelWire, batch: EditBatch) => Promise<CleanCopy>
   /** Puts a staged document, or the saved one, on screen. */
   show: (model: DocumentModelWire) => void
   /** Where to find each picture, by its name in the file. */
@@ -78,21 +85,33 @@ export function useWorkingCopy(
     return document.bytes
   })
 
+  const copyOf = async (document: OpenDocument, of: DocumentModelWire) => {
+    let copy = document.copies.get(of)
+    if (!copy) {
+      if (of !== document.saved) {
+        throw new Error('That document is no longer open.')
+      }
+      copy = { ...(await openWorkingCopy(await savedBytes())), model: of }
+      document.copies.set(of, copy)
+    }
+    return copy
+  }
+
   const stage = useLatestCallback(
     async (of: DocumentModelWire, batch: EditBatch) => {
       const document = open.current
       if (!document) throw new Error('No document is open.')
-      let copy = document.copies.get(of)
-      if (!copy) {
-        if (of !== document.saved) {
-          throw new Error('That document is no longer open.')
-        }
-        copy = { ...(await openWorkingCopy(await savedBytes())), model: of }
-        document.copies.set(of, copy)
-      }
-      const next = await editWorkingCopy(copy, batch)
+      const next = await editWorkingCopy(await copyOf(document, of), batch)
       document.copies.set(next.model, next)
       return next.model
+    },
+  )
+
+  const clean = useLatestCallback(
+    async (of: DocumentModelWire, batch: EditBatch) => {
+      const document = open.current
+      if (!document) throw new Error('No document is open.')
+      return cleanCopy((await copyOf(document, of)).bytes, batch)
     },
   )
 
@@ -128,6 +147,7 @@ export function useWorkingCopy(
     model,
     batches: current?.batches ?? NO_BATCHES,
     stage,
+    clean,
     show,
     refreshCitations,
     imageUrls,

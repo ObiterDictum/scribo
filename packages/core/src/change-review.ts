@@ -199,11 +199,11 @@ const describe = (change: DocumentChangeWire) =>
   ])
 
 /** The same changes in a later copy, where they may be numbered differently. */
-function sameChanges(
+export function sameChanges(
   before: DocumentModelWire,
   after: DocumentModelWire,
   changeIds: readonly string[],
-) {
+): string[] {
   if (before === after) return [...changeIds]
   const wanted = new Set(changeIds)
   const seen = new Map<string, number>()
@@ -219,10 +219,7 @@ function sameChanges(
     const key = describe(change)
     later.set(key, [...(later.get(key) ?? []), change.id])
   }
-  const found = places.flatMap(
-    ({ key, index }) => later.get(key)?.[index] ?? [],
-  )
-  return found.length === wanted.size ? found : undefined
+  return places.flatMap(({ key, index }) => later.get(key)?.[index] ?? [])
 }
 
 /**
@@ -240,7 +237,8 @@ export async function stageDecision(
   const before = await stageTyped(draft, stage, tracked)
   let model = before
   const found = sameChanges(draft.model, before, changeIds)
-  if (!found) throw new OoxmlError('invalid-tracked-change-decision')
+  if (found.length !== new Set(changeIds).size)
+    throw new OoxmlError('invalid-tracked-change-decision')
   // Later changes first, so that each part leaves the ones before it alone.
   for (let left = found; left.length > 0;) {
     const part = left.slice(-TRACKED_DECISION_MAX_IDS)
@@ -257,7 +255,8 @@ export async function stageDecision(
     })
     const next = await stage(model, { decision, changeIds: part })
     const later = sameChanges(model, next, rest)
-    if (!later) throw new OoxmlError('invalid-tracked-change-decision')
+    if (later.length !== rest.length)
+      throw new OoxmlError('invalid-tracked-change-decision')
     model = next
     left = later
   }

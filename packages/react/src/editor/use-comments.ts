@@ -81,6 +81,25 @@ export type CommentMark = {
   segments: readonly CommentSegment[]
 }
 
+/** The words that open comments, and the one chosen, are about. */
+export function commentMarks(
+  model: DocumentModelWire,
+  state: EditorState,
+  threads: readonly CommentThread[],
+  chosenId: string | null | undefined,
+  writing = false,
+): CommentMark[] {
+  return threads.flatMap(({ comment }) =>
+    comment.anchor && (!comment.resolved || comment.id === chosenId)
+      ? {
+          id: comment.id,
+          active: comment.id === chosenId && !writing,
+          segments: commentSegments(model, state, comment.anchor),
+        }
+      : [],
+  )
+}
+
 const segmentText = (
   model: DocumentModelWire,
   state: EditorState,
@@ -210,14 +229,12 @@ export function useComments(context: CommentsContext): Comments {
   })
 
   const marks = useMemo(() => {
-    const placedMarks: CommentMark[] = threads.flatMap(({ comment }) =>
-      comment.anchor && (!comment.resolved || comment.id === activeId)
-        ? {
-            id: comment.id,
-            active: comment.id === activeId && !writing,
-            segments: commentSegments(model, editorState, comment.anchor),
-          }
-        : [],
+    const placedMarks = commentMarks(
+      model,
+      editorState,
+      threads,
+      activeId,
+      Boolean(writing),
     )
     if (writing)
       placedMarks.push({

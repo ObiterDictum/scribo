@@ -315,6 +315,13 @@ document, as Word does. When the page contains an editor with a document desk
 the host page and lay the desk out on its own, so a host cannot print its other
 content while a document is open in the editor.
 
+**Show changes** in the Review tab shows or hides tracked changes, unsaved ones
+included. While they are hidden, the page reads and prints as if every change
+had been accepted, and the document can't be edited. Nothing in it changes:
+`onApplyOperations` is not called, and the working copy's batches stay as they
+were. `useWorkingCopy` supplies what this needs; a host with its own
+`workingCopy` has to provide `clean`, or the button is off.
+
 ### Hooks
 
 `@scribo/react` exposes headless state; the host renders the UI. The example

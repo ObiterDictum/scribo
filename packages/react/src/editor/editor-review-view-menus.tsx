@@ -55,6 +55,18 @@ export function buildReviewMenu(props: EditorChromeProps): EditorMenu {
             stayOpen: true,
             run: () => props.onToggleTrackChanges?.(),
           },
+          {
+            id: 'show-changes',
+            label: 'Show changes',
+            hint: props.changesShown
+              ? 'Hide tracked changes, on screen and when printing'
+              : 'Show tracked changes',
+            pressed: props.changesShown,
+            disabled: props.onToggleChangesShown === undefined,
+            disabledReason: 'Changes can’t be hidden in this document.',
+            stayOpen: true,
+            run: props.onToggleChangesShown,
+          },
         ],
       },
       {
