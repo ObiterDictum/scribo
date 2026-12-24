@@ -1490,13 +1490,17 @@
     [data-document-sheet-frame] {
       width: auto !important;
       min-height: 0 !important;
-      break-after: page;
-      page-break-after: always;
     }
 
-    [data-document-sheet-frame]:last-child {
-      break-after: auto;
-      page-break-after: auto;
+    [data-document-pages],
+    [data-document-page-row] {
+      gap: 0 !important;
+    }
+
+    [data-document-page-row] + [data-document-page-row],
+    [data-document-sheet-frame] + [data-document-sheet-frame] {
+      break-before: page;
+      page-break-before: always;
     }
 
     [data-document-sheet] {
