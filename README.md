@@ -113,6 +113,17 @@ In an encrypted library, each version you save is marked as confirmed. The mark 
 that it has not changed since whoever saved it did so. It does not prove who they are,
 as names are what people typed. It is not a signature on the document.
 
+Choose **Send…** in the History tab to download a file for someone and record who it
+went to. You can send one version as a Word file, or some or all of the history as a
+`.stet` file, with a password if you want one. Who you sent it to, and your note, stay in
+your library and are never put in the file. Scribo does put a random number in the Word
+file, so that it knows the file when it comes back, even under another name.
+
+Open a file that has come back as you would any other. If you sent it, Scribo shows what
+changed since, including changes made without tracking. For a `.stet` file it also checks
+the history against yours. If the number is gone but the text is close to something you
+sent, Scribo asks first. Nothing is added to your history until you save it.
+
 Once it is encrypted, Scribo can keep a backup on a USB stick, a network drive or in a
 synced folder, and adds to it as you save. Deleted documents stay there for 30 days.
 To get everything back on another computer, choose **Restore a backup** from the menu

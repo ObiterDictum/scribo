@@ -11,12 +11,40 @@ import {
   formatShortDate,
   versionLabel,
 } from './history-panel'
+import { ConfirmedMark } from './confirmed-label'
+import type { ReturnedCheck, ReturnedHistory } from './returned-copies'
+import { recipientsOf } from './send-dialog'
+import type { SentSummary } from './sent-copies'
+
+type Versions = readonly { readonly versionId: string }[]
+
+const lower = (label: string) => label.replace(/^V/u, 'v')
+
+export function sentSentence(
+  sendings: readonly SentSummary[],
+  versions: Versions,
+) {
+  const first = sendings[0]
+  if (!first) return ''
+  const label = lower(versionLabel(versions, first.versionId))
+  const to = sendings.map(
+    (sending) =>
+      `to ${recipientsOf(sending)} on ${formatShortDate(sending.sentAt)}`,
+  )
+  const all =
+    to.length === 1 ? to[0]! : `${to.slice(0, -1).join(', ')} and ${to.at(-1)!}`
+  return `You sent ${label === 'version' ? 'it' : label} ${all}.`
+}
 
 function count(total: number, singular: string, plural: string) {
   return `${String(total)} ${total === 1 ? singular : plural}`
 }
 
-function headline(review: ReturnedDraftReview) {
+function headline(
+  review: ReturnedDraftReview,
+  outcome: ReturnedCheck['outcome'],
+) {
+  if (outcome === 'same-wording') return 'No changes to the wording or styles'
   const untracked =
     review.untrackedChanges.length + review.untrackedMoves.length
   if (untracked > 0) {
@@ -25,6 +53,84 @@ function headline(review: ReturnedDraftReview) {
   return review.complete
     ? 'No untracked changes found'
     : 'Untracked changes could not be ruled out'
+}
+
+function outcomeSentence(outcome: ReturnedCheck['outcome']) {
+  switch (outcome) {
+    case 'identical':
+      return 'It came back unchanged.'
+    case 'same-wording':
+      return 'It was saved again, but the wording came back the same.'
+    case 'changed':
+      return 'It came back changed.'
+    case 'unclear':
+      return 'Scribo can’t tell whether everything in it is the same.'
+  }
+}
+
+function sinceSentence(outcome: ReturnedCheck['outcome'], label: string) {
+  switch (outcome) {
+    case 'identical':
+      return `It is the same as ${label}.`
+    case 'same-wording':
+      return `The wording is the same as ${label}.`
+    case 'changed':
+      return `It has changed since ${label}.`
+    case 'unclear':
+      return outcomeSentence(outcome)
+  }
+}
+
+function HistoryCheck({ history }: { readonly history: ReturnedHistory }) {
+  const { state, newVersions, newMilestones } = history
+  return (
+    <div className="pg-section">
+      <h4 className="pg-subhead">History in this file</h4>
+      {state === 'altered' ? (
+        <p className="pg-warning-line" role="alert">
+          The history in this file doesn’t match yours. A version you both hold
+          was altered, or its record was. Your own history is unchanged.
+        </p>
+      ) : state === 'unclear' ? (
+        <p className="pg-warning-line">
+          Too many versions were left out of this file to check its history
+          against yours.
+        </p>
+      ) : (
+        <p className="pg-muted-line">
+          Every version you both hold matches.
+          {state === 'both-changed'
+            ? ' You have both saved new versions since.'
+            : ''}
+        </p>
+      )}
+      {newVersions.length > 0 ? (
+        <>
+          <p className="pg-muted-line">
+            {count(newVersions.length, 'version is', 'versions are')} new to
+            you. Saving adds only the latest.
+          </p>
+          <ul className="pg-tracked-list">
+            {newVersions.map((version, index) => (
+              <li key={String(index)} className="pg-tracked-meta">
+                {version.authorName}
+                <ConfirmedMark as={version.confirmed ?? undefined} /> ·{' '}
+                {formatShortDate(version.createdAt)}
+                {version.confirmed === null ? ' · Not confirmed' : ''}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {newMilestones.length > 0 ? (
+        <p className="pg-muted-line">
+          New {newMilestones.length === 1 ? 'milestone' : 'milestones'}:{' '}
+          {newMilestones.join(', ')}. Saving doesn’t add{' '}
+          {newMilestones.length === 1 ? 'it' : 'them'} to your history.
+        </p>
+      ) : null}
+    </div>
+  )
 }
 
 function UntrackedChange({ change }: { readonly change: ParagraphComparison }) {
@@ -70,7 +176,7 @@ function RevisionList({
 }
 
 export function ReturnedDraftView({
-  review,
+  check,
   filename,
   versions,
   busy,
@@ -79,11 +185,12 @@ export function ReturnedDraftView({
   onChooseVersion,
   onSave,
   onCombine,
+  onOpenSeparately,
   onClose,
 }: {
-  readonly review: ReturnedDraftReview
+  readonly check: ReturnedCheck
   readonly filename: string
-  readonly versions: readonly { readonly versionId: string }[]
+  readonly versions: Versions
   readonly busy: boolean
   readonly documentFinal: boolean
   readonly hasUnsavedEdits: boolean
@@ -91,11 +198,18 @@ export function ReturnedDraftView({
   readonly onSave: () => void
   /** Brings the draft's changes into the current version. */
   readonly onCombine: () => void
+  readonly onOpenSeparately: (() => void) | null
   readonly onClose: () => void
 }) {
+  const { review, outcome, sendings, comments, history, otherDocument } = check
   const { base } = review
   const baseLabel = versionLabel(versions, base.versionId)
-  const unchanged = base.match === 'exact'
+  const unchanged = outcome === 'identical'
+  const sentVersionId = sendings[0]?.versionId
+  const place = (id: string | undefined) =>
+    versions.findIndex(({ versionId }) => versionId === id)
+  const isOtherBase =
+    sentVersionId !== undefined && sentVersionId !== base.versionId
   const closest = base.candidates[0]
   // Candidates that tie are ordered newest first, so an older best match is real.
   const couldUndoLaterWork =
@@ -117,7 +231,22 @@ export function ReturnedDraftView({
           Back to history
         </button>
         <h3 className="pg-returned-title">{filename}</h3>
-        {unchanged ? (
+        {otherDocument ? (
+          <p className="pg-warning-line" role="alert">
+            You sent this file from “{otherDocument}”, not from this document.
+          </p>
+        ) : null}
+        {sendings.length > 0 ? (
+          <p className="pg-returned-sent" role="status">
+            {sentSentence(sendings, versions)}{' '}
+            <strong>
+              {isOtherBase
+                ? sinceSentence(outcome, lower(baseLabel))
+                : outcomeSentence(outcome)}
+            </strong>
+          </p>
+        ) : null}
+        {unchanged && sendings.length > 0 ? null : unchanged ? (
           <p className="pg-muted-line">
             This file is identical to {baseLabel}. Nothing was changed.
           </p>
@@ -138,6 +267,15 @@ export function ReturnedDraftView({
             </select>
           </label>
         )}
+        {!unchanged &&
+        isOtherBase &&
+        place(base.versionId) > place(sentVersionId) ? (
+          <p className="pg-muted-line">
+            {baseLabel} was saved after you sent it. Choose{' '}
+            {lower(versionLabel(versions, sentVersionId))} to see everything
+            that changed since then.
+          </p>
+        ) : null}
         {base.match === 'uncertain' ? (
           <p className="pg-warning-line">
             This file has little in common with any version. It may be a
@@ -156,10 +294,28 @@ export function ReturnedDraftView({
         ) : null}
       </div>
 
+      {history ? <HistoryCheck history={history} /> : null}
+
       {unchanged ? null : (
         <>
           <div className="pg-returned-result">
-            <p className="pg-returned-headline">{headline(review)}</p>
+            <p className="pg-returned-headline">{headline(review, outcome)}</p>
+            {review.trackedChanges.length > 0 ? (
+              <p className="pg-muted-line">
+                {count(
+                  review.trackedChanges.length,
+                  'tracked change is',
+                  'tracked changes are',
+                )}{' '}
+                listed below.
+              </p>
+            ) : null}
+            {comments.now === comments.before ? null : (
+              <p className="pg-muted-line">
+                It has {count(comments.now, 'comment', 'comments')}. {baseLabel}{' '}
+                has {comments.before === 0 ? 'none' : String(comments.before)}.
+              </p>
+            )}
             {review.complete ? null : (
               <p className="pg-warning-line" role="alert">
                 {count(
@@ -173,8 +329,14 @@ export function ReturnedDraftView({
             )}
             <p className="pg-footnote">
               Checks wording and styles. Bold, italics, numbering, images and
-              comments aren’t checked.
+              what comments say aren’t checked.
             </p>
+            {history ? null : (
+              <p className="pg-footnote">
+                A Word file can’t be confirmed, as it doesn’t prove who changed
+                it.
+              </p>
+            )}
           </div>
 
           {review.untrackedChanges.length > 0 ? (
@@ -258,6 +420,19 @@ export function ReturnedDraftView({
           </div>
         </>
       )}
+      {onOpenSeparately ? (
+        <p className="pg-footnote">
+          Not a copy of this document?{' '}
+          <button
+            type="button"
+            className="pg-text-btn"
+            disabled={busy}
+            onClick={onOpenSeparately}
+          >
+            Open it separately
+          </button>
+        </p>
+      ) : null}
     </>
   )
 }

@@ -129,7 +129,7 @@ function propertyXml(pid: number, name: string, valueXml: string) {
   return `<property fmtid="${PROPERTY_FMTID}" pid="${pid}" name="${escapeXmlAttribute(name)}">${valueXml}</property>`
 }
 
-function ensureCustomPropertiesPart(document: OoxmlDocument) {
+export function ensureCustomPropertiesPart(document: OoxmlDocument) {
   const existing = customPropertiesPart(
     document.model.relationships,
     document.sourceParts,

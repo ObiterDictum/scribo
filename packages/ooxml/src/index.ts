@@ -144,6 +144,7 @@ export {
   readDocumentMarkings,
 } from './parts/custom-properties'
 export { writeDocumentMarkings } from './parts/custom-properties-write'
+export { readFileId, writeFileId } from './parts/file-id'
 export { writeTrackRevisions } from './parts/settings'
 export { buildShareSafeDocx, ShareSafeRefusal } from './share-safe-export'
 export type { ShareSafeRefusalReason } from './share-safe-refusal'

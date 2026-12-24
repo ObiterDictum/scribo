@@ -34,6 +34,19 @@ const PICKER = {
   ],
 }
 
+const OPEN_PICKER = {
+  ...PICKER,
+  types: [
+    {
+      description: 'Word document or history file',
+      accept: {
+        ...PICKER.types[0]!.accept,
+        'application/vnd.stet.history+zip': ['.stet'],
+      },
+    },
+  ],
+}
+
 const pickers = () => window as unknown as FilePickers
 
 /** Whether this browser lets a page save to a file the person chose. */
@@ -56,7 +69,7 @@ async function unlessCancelled<T>(pick: () => Promise<T>): Promise<T | null> {
 
 export function chooseFileToOpen() {
   return unlessCancelled(async () => {
-    const [handle] = (await pickers().showOpenFilePicker?.(PICKER)) ?? []
+    const [handle] = (await pickers().showOpenFilePicker?.(OPEN_PICKER)) ?? []
     return handle ?? null
   })
 }

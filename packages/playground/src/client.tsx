@@ -27,7 +27,6 @@ import type {
   DocumentBlame,
   HistoryReceipt,
   Milestone,
-  ReturnedDraftReview,
   TrackerRefusal,
   VersionComparison,
 } from 'stet'
@@ -53,7 +52,11 @@ import {
   type LocalFile,
 } from './local-file'
 import type { DocumentSummary } from './model-summary'
+import type { ReturnedCheck } from './returned-copies'
+import { FilePassword, MaybeReturned } from './returned-dialogs'
 import { ReturnedDraftView } from './returned-draft-view'
+import { SendDialog, SentMarks, type Sending } from './send-dialog'
+import type { SentSummary } from './sent-copies'
 import { DraftOf, SeparateDrafts, type DraftSummary } from './separate-drafts'
 import { BackupDialog, BackupInfo, RestoreDialog } from './library-backup'
 import {
@@ -113,6 +116,7 @@ type HistoryPayload = {
   readonly issues: readonly TrackerRefusal[]
   readonly versions: readonly DocumentVersionMeta[]
   readonly milestones: readonly Milestone[]
+  readonly sent: readonly SentSummary[]
   readonly drafts: readonly DraftSummary[]
   readonly draftOf: DraftSummary | null
   readonly confirmed: ConfirmedVersions
@@ -133,7 +137,36 @@ type CombiningDraft = {
 
 type ReturnedDraft = {
   readonly file: File
-  readonly review: ReturnedDraftReview
+  readonly password: string | null
+  readonly check: ReturnedCheck
+  readonly matchedByScribo: boolean
+}
+
+type FileCheck =
+  | { readonly result: 'new' }
+  | {
+      readonly result: 'maybe'
+      readonly documentId: string
+      readonly title: string
+      readonly sendings: readonly SentSummary[]
+    }
+  | {
+      readonly result: 'returned'
+      readonly documentId: string
+      readonly check: ReturnedCheck
+    }
+
+type MaybeReturnedFile = {
+  readonly file: File
+  readonly handle: FileSystemFileHandle | undefined
+  readonly found: Extract<FileCheck, { result: 'maybe' }>
+  readonly versions: readonly DocumentVersionMeta[]
+}
+
+type ProtectedFile = {
+  readonly file: File
+  readonly wasWrong: boolean
+  readonly open: (password: string) => void
 }
 
 type ReceiptPayload = { readonly receipt: HistoryReceipt }
@@ -645,6 +678,11 @@ function App({
   const [combiningDraft, setCombiningDraft] = useState<CombiningDraft | null>(
     null,
   )
+  const [sendingVersionId, setSendingVersionId] = useState<string | null>(null)
+  const [maybeReturned, setMaybeReturned] = useState<MaybeReturnedFile | null>(
+    null,
+  )
+  const [protectedFile, setProtectedFile] = useState<ProtectedFile | null>(null)
   const [openFileOf, setOpenFileOf] = useState<{
     readonly documentId: string
     readonly file: LocalFile
@@ -849,6 +887,7 @@ function App({
     setReturnedDraft(null)
     setCombinedDraft(null)
     setCombiningDraft(null)
+    setSendingVersionId(null)
     void refreshDocumentsList()
   }
 
@@ -1000,9 +1039,10 @@ function App({
     }
   }
 
-  function uploadForm(file: File) {
+  function uploadForm(file: File, password: string | null = null) {
     const form = new FormData()
     form.append('file', file, file.name)
+    if (password) form.append('password', password)
     if (person) {
       form.append('authorId', person.id)
       form.append('authorName', person.name)
@@ -1010,45 +1050,161 @@ function App({
     return form
   }
 
-  function isWordFile(file: File) {
-    if (/\.docx$/iu.test(file.name)) return true
+  const isHistoryFile = (file: File) => /\.stet$/iu.test(file.name)
+
+  function canOpen(file: File) {
+    if (/\.docx$/iu.test(file.name) || isHistoryFile(file)) return true
     setNotice({
       kind: 'warn',
-      title: 'That isn’t a Word document',
-      detail: 'Only .docx files can be opened.',
+      title: 'Scribo can’t open that file',
+      detail: 'It opens Word documents (.docx) and history files (.stet).',
     })
     return false
   }
 
-  async function reviewReturnedDraft(file: File, baseVersionId?: string) {
+  function showFileProblem(
+    error: unknown,
+    prefix: string,
+    file: File,
+    password: string | null,
+    open: (password: string) => void,
+  ) {
+    const { code } = error as ApiError
+    if (code === 'password_needed' || code === 'wrong_password') {
+      setProtectedFile({ file, wasWrong: password !== null, open })
+    } else if (
+      code === 'history_rewritten' ||
+      code === 'integrity_mismatch' ||
+      code === 'confirmation_mismatch'
+    ) {
+      setNotice({
+        kind: 'error',
+        title: 'The history in this file was altered',
+        detail:
+          'Something in it was changed after it was saved, so Scribo hasn’t opened it. Ask whoever sent it for another copy.',
+      })
+    } else showError(error, prefix)
+  }
+
+  async function reviewReturnedDraft(
+    file: File,
+    options: {
+      readonly baseVersionId?: string
+      readonly password?: string | null
+      readonly matchedByScribo?: boolean
+    } = {},
+  ) {
     const doc = activeDocRef.current
-    if (!doc || busyRef.current || !isWordFile(file)) return
+    if (!doc || busyRef.current || !canOpen(file)) return
+    const { baseVersionId, password = null, matchedByScribo = false } = options
     markBusy(true)
     setNotice(null)
     try {
-      const form = uploadForm(file)
+      const form = uploadForm(file, password)
       if (baseVersionId) form.append('baseVersionId', baseVersionId)
-      const { review } = await api<{ readonly review: ReturnedDraftReview }>(
+      const check = await api<ReturnedCheck>(
         documentPath(doc.documentId, '/returned-draft'),
         { method: 'POST', body: form },
       )
-      setReturnedDraft({ file, review })
+      setReturnedDraft({ file, password, check, matchedByScribo })
     } catch (error) {
-      showError(error, 'Could not review this draft')
+      showFileProblem(
+        error,
+        'Could not review this draft',
+        file,
+        password,
+        (typed) =>
+          void reviewReturnedDraft(file, { ...options, password: typed }),
+      )
     } finally {
       if (returnedInputRef.current) returnedInputRef.current.value = ''
       markBusy(false)
     }
   }
 
-  async function saveReturnedDraft({ file, review }: ReturnedDraft) {
+  async function showReturned(
+    documentId: string,
+    file: File,
+    password: string | null,
+    check: ReturnedCheck,
+  ) {
+    if (documentId !== activeDocRef.current?.documentId) {
+      if (!(await leaveDocument())) return
+      applyDocumentResponse(
+        await api<DocumentPayload>(documentPath(documentId)),
+      )
+    }
+    setCombinedDraft(null)
+    setCombiningDraft(null)
+    setPanelTab('history')
+    setSidePanelOpen(true)
+    setReturnedDraft({ file, password, check, matchedByScribo: true })
+  }
+
+  async function checkMaybeReturned({ file, found }: MaybeReturnedFile) {
+    if (busyRef.current) return
+    setMaybeReturned(null)
+    markBusy(true)
+    try {
+      const form = uploadForm(file)
+      form.append('baseVersionId', found.sendings[0]!.versionId)
+      const check = await api<ReturnedCheck>(
+        documentPath(found.documentId, '/returned-draft'),
+        { method: 'POST', body: form },
+      )
+      await showReturned(found.documentId, file, null, check)
+    } catch (error) {
+      showError(error, 'Could not check the file')
+    } finally {
+      markBusy(false)
+    }
+  }
+
+  async function sendCopy(sending: Sending) {
+    const doc = activeDocRef.current
+    if (!doc) return
+    const response = await fetch(
+      documentPath(doc.documentId, '/send'),
+      jsonOptions({ ...sending, ...authorFields() }),
+    )
+    if (!response.ok || sending.alreadySent) await readResponse(response)
+    const to = sending.recipients.join(' and ')
+    const label = versionIndexLabel(
+      doc.versions,
+      sending.versionIds.at(-1),
+    ).toLowerCase()
+    if (sending.alreadySent) {
+      setNotice({ kind: 'ok', title: `Marked ${label} as sent to ${to}` })
+    } else {
+      const name = decodeURIComponent(
+        response.headers.get('X-File-Name') ?? 'Document',
+      )
+      const href = URL.createObjectURL(await response.blob())
+      const anchor = document.createElement('a')
+      anchor.href = href
+      anchor.download = name
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      window.setTimeout(() => URL.revokeObjectURL(href), 60_000)
+      setNotice({
+        kind: 'ok',
+        title: `Downloaded ${name}`,
+        detail: `Marked ${label} as sent to ${to}. Attach the file to your email, and open it in Scribo when it comes back.`,
+      })
+    }
+    setSendingVersionId(null)
+    setHistoryNonce((value) => value + 1)
+  }
+
+  async function saveReturnedDraft({ file, password, check }: ReturnedDraft) {
     const doc = activeDocRef.current
     if (!doc || busyRef.current || !confirmDiscard()) return
     markBusy(true)
     setNotice(null)
     try {
-      const form = uploadForm(file)
-      form.append('baseVersionId', review.base.versionId)
+      const form = uploadForm(file, password)
+      form.append('baseVersionId', check.review.base.versionId)
       const data = await api<DocumentPayload>(
         documentPath(doc.documentId, '/returned-draft/save'),
         { method: 'POST', body: form },
@@ -1069,14 +1225,18 @@ function App({
     }
   }
 
-  async function combineReturnedDraft({ file, review }: ReturnedDraft) {
+  async function combineReturnedDraft({
+    file,
+    password,
+    check,
+  }: ReturnedDraft) {
     const doc = activeDocRef.current
     if (!doc || busyRef.current) return
     markBusy(true)
     setNotice(null)
     try {
-      const form = uploadForm(file)
-      form.append('baseVersionId', review.base.versionId)
+      const form = uploadForm(file, password)
+      form.append('baseVersionId', check.review.base.versionId)
       const { combined } = await api<{ readonly combined: CombinedPreview }>(
         documentPath(doc.documentId, '/returned-draft/combine'),
         { method: 'POST', body: form },
@@ -1090,7 +1250,7 @@ function App({
   }
 
   async function saveCombinedDraft(
-    file: File,
+    { file, password }: ReturnedDraft,
     combined: CombinedPreview,
     choices: Readonly<Record<string, CombineChoice>>,
   ) {
@@ -1099,7 +1259,7 @@ function App({
     markBusy(true)
     setNotice(null)
     try {
-      const form = uploadForm(file)
+      const form = uploadForm(file, password)
       form.append('baseVersionId', combined.base.versionId)
       form.append('currentVersionId', combined.currentVersionId)
       form.append('choices', JSON.stringify(choices))
@@ -1279,12 +1439,40 @@ function App({
     }
   }
 
-  async function uploadFile(file: File, handle?: FileSystemFileHandle) {
-    if (busyRef.current || !isWordFile(file)) return
+  async function uploadFile(
+    file: File,
+    handle?: FileSystemFileHandle,
+    options: {
+      readonly separately?: boolean
+      readonly password?: string | null
+    } = {},
+  ) {
+    if (busyRef.current || !canOpen(file)) return
+    const { separately = false, password = null } = options
     markBusy(true)
     setNotice(null)
     try {
-      const known = handle ? await documentOf(handle).catch(() => null) : null
+      const known =
+        handle && !separately
+          ? await documentOf(handle).catch(() => null)
+          : null
+      if (!known && !separately) {
+        const found = await api<FileCheck>('/api/documents/check', {
+          method: 'POST',
+          body: uploadForm(file, password),
+        })
+        if (found.result === 'returned') {
+          await showReturned(found.documentId, file, password, found.check)
+          return
+        }
+        if (found.result === 'maybe') {
+          const { versions } = await api<DocumentPayload>(
+            documentPath(found.documentId),
+          )
+          setMaybeReturned({ file, handle, found, versions })
+          return
+        }
+      }
       const alreadyOpen =
         known !== null && known.documentId === activeDocRef.current?.documentId
       if (!(alreadyOpen ? confirmDiscard() : await leaveDocument())) return
@@ -1293,10 +1481,10 @@ function App({
         reopened?.data ??
         (await api<DocumentPayload>('/api/documents/upload', {
           method: 'POST',
-          body: uploadForm(file),
+          body: uploadForm(file, password),
         }))
       applyDocumentResponse(data)
-      if (handle) {
+      if (handle && !isHistoryFile(file)) {
         keepFile(data.documentId, {
           handle,
           versionId: reopened?.versionId ?? data.version.versionId,
@@ -1308,7 +1496,14 @@ function App({
         title: `Opened ${data.title}`,
       })
     } catch (error) {
-      showError(error, 'Could not open the file')
+      showFileProblem(
+        error,
+        'Could not open the file',
+        file,
+        password,
+        (typed) =>
+          void uploadFile(file, handle, { ...options, password: typed }),
+      )
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = ''
       markBusy(false)
@@ -2176,7 +2371,7 @@ function App({
           busy={busy}
           hasUnsavedEdits={hasPending}
           onSave={(choices) =>
-            void saveCombinedDraft(returnedDraft.file, combinedDraft, choices)
+            void saveCombinedDraft(returnedDraft, combinedDraft, choices)
           }
           onClose={() => setCombinedDraft(null)}
         />
@@ -2185,17 +2380,28 @@ function App({
     if (returnedDraft) {
       return (
         <ReturnedDraftView
-          review={returnedDraft.review}
+          check={returnedDraft.check}
           filename={returnedDraft.file.name}
           versions={versions}
           busy={busy}
           documentFinal={documentFinal}
           hasUnsavedEdits={hasPending}
           onChooseVersion={(versionId) =>
-            void reviewReturnedDraft(returnedDraft.file, versionId)
+            void reviewReturnedDraft(returnedDraft.file, {
+              ...returnedDraft,
+              baseVersionId: versionId,
+            })
           }
           onSave={() => void saveReturnedDraft(returnedDraft)}
           onCombine={() => void combineReturnedDraft(returnedDraft)}
+          onOpenSeparately={
+            returnedDraft.matchedByScribo && !isHistoryFile(returnedDraft.file)
+              ? () =>
+                  void uploadFile(returnedDraft.file, undefined, {
+                    separately: true,
+                  })
+              : null
+          }
           onClose={() => setReturnedDraft(null)}
         />
       )
@@ -2242,6 +2448,14 @@ function App({
           </p>
         ) : null}
         <div className="pg-draft-actions">
+          <button
+            type="button"
+            className="pg-text-btn"
+            disabled={busy || historyData === null}
+            onClick={() => setSendingVersionId(doc.version.versionId)}
+          >
+            Send…
+          </button>
           <button
             type="button"
             className="pg-text-btn"
@@ -2357,6 +2571,11 @@ function App({
                     ))}
                   </ul>
                 ) : null}
+                <SentMarks
+                  sent={(historyData?.sent ?? []).filter(
+                    (sending) => sending.versionId === version.versionId,
+                  )}
+                />
                 <div className="pg-version-row-actions">
                   <button
                     type="button"
@@ -2405,6 +2624,14 @@ function App({
                     onClick={() => downloadVersion(version.versionId)}
                   >
                     Download
+                  </button>
+                  <button
+                    type="button"
+                    className="pg-text-btn"
+                    disabled={busy || historyData === null}
+                    onClick={() => setSendingVersionId(version.versionId)}
+                  >
+                    Send…
                   </button>
                 </div>
                 {isSelected && formOpenVersionId === version.versionId ? (
@@ -3089,7 +3316,7 @@ function App({
           ref={fileInputRef}
           className="pg-file-input"
           type="file"
-          accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          accept=".docx,.stet,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
           onChange={(event) => {
             const file = event.target.files?.[0]
             if (file) void uploadFile(file)
@@ -3100,7 +3327,7 @@ function App({
           className="pg-file-input"
           type="file"
           aria-label="Returned draft"
-          accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          accept=".docx,.stet,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
           onChange={(event) => {
             const file = event.target.files?.[0]
             if (file) void reviewReturnedDraft(file)
@@ -3222,6 +3449,48 @@ function App({
           </div>
         ) : null}
       </main>
+
+      {sendingVersionId && activeDoc && historyData ? (
+        <SendDialog
+          path={documentPath(activeDoc.documentId, '/send')}
+          title={activeDoc.title}
+          versions={historyData.versions}
+          startWith={sendingVersionId}
+          milestones={milestones}
+          sent={historyData.sent}
+          hasUnsavedEdits={hasPending}
+          onSend={sendCopy}
+          onClose={() => setSendingVersionId(null)}
+        />
+      ) : null}
+      {maybeReturned ? (
+        <MaybeReturned
+          filename={maybeReturned.file.name}
+          title={maybeReturned.found.title}
+          sendings={maybeReturned.found.sendings}
+          versions={maybeReturned.versions}
+          onCheck={() => void checkMaybeReturned(maybeReturned)}
+          onOpen={() => {
+            setMaybeReturned(null)
+            void uploadFile(maybeReturned.file, maybeReturned.handle, {
+              separately: true,
+            })
+          }}
+          onClose={() => setMaybeReturned(null)}
+        />
+      ) : null}
+      {protectedFile ? (
+        <FilePassword
+          key={String(protectedFile.wasWrong)}
+          filename={protectedFile.file.name}
+          wasWrong={protectedFile.wasWrong}
+          onSubmit={(password) => {
+            setProtectedFile(null)
+            protectedFile.open(password)
+          }}
+          onClose={() => setProtectedFile(null)}
+        />
+      ) : null}
 
       {libraryDialog === 'encryption' ? (
         <EncryptionDialog

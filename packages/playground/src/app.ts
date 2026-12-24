@@ -9,13 +9,19 @@ import {
 } from '@scribo/contracts'
 import { applyEditBatch, type EditBatch } from '@scribo/core'
 import {
+  HISTORY_FILE_EXTENSION,
+  HISTORY_FILE_MEDIA_TYPE,
   TrackerRefusalError,
+  createFilePassword,
   createHistoryTracker,
   createMemoryFiles,
   isTrackerRefusalError,
   isVersionStoreErrorLike,
   openLibrary,
+  readHistoryFile,
+  sha256Hex,
   type CombineChoice,
+  type DocumentHistory,
   type HistoryReceipt,
   type LibraryDocument,
   type OwnLibrary,
@@ -41,9 +47,20 @@ import { buildConformanceCorpusFixture } from '../../ooxml/conformance/corpus-bu
 import { conformanceCorpusManifest } from '../../ooxml/conformance/corpus-manifest'
 import { findConfirmedVersions } from './confirmed-versions'
 import { summariseDocument, type DocumentSummary } from './model-summary'
+import {
+  checkReturned,
+  findLookalike,
+  matchReturned,
+  type ReturnedFile,
+} from './returned-copies'
+import { makeCopyToSend, summariseSent, type Included } from './sent-copies'
 import { PLAYGROUND_HTML } from './ui'
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+const MAX_HISTORY_BYTES = 100 * 1024 * 1024
+const MAX_RECIPIENTS = 100
+const MAX_RECIPIENT_LENGTH = 200
+const MAX_NOTE_LENGTH = 2000
 // Pictures added to a document are sent inside its edits.
 const MAX_JSON_BYTES = 40 * 1024 * 1024
 const MAX_EDIT_STAGES = 1000
@@ -116,16 +133,14 @@ type ReadBytesResult =
   | { readonly ok: false; readonly tooLarge: boolean }
 
 type UploadResult =
-  | {
+  | (ReturnedFile & {
       readonly ok: true
-      readonly bytes: Uint8Array
       readonly filename: string | null
       readonly author: AuthorIdentity | null
       readonly baseVersionId: string | null
       /** Anything else that was sent with the file. */
       readonly fields: Readonly<Record<string, string>>
-      readonly document: OoxmlDocument
-    }
+    })
   | { readonly ok: false; readonly response: Response }
 
 function parseJson(json: string | undefined): unknown {
@@ -218,6 +233,7 @@ export async function createPlaygroundApp(
       case 'document_final':
       case 'milestone_conflict':
       case 'undecided_changes':
+      case 'document_exists':
         return 409
       case 'document_not_found':
       case 'version_not_found':
@@ -458,7 +474,7 @@ export async function createPlaygroundApp(
     const raw = (filename ?? '').trim()
     if (!raw) return 'Uploaded document'
     const base = raw.split(/[\\/]/u).pop() ?? raw
-    const withoutExtension = base.replace(/\.docx$/iu, '').trim()
+    const withoutExtension = base.replace(/\.(?:docx|stet)$/iu, '').trim()
     const cleaned = stripControlCharacters(withoutExtension).trim()
     const title = cleaned.length > 0 ? cleaned : 'Uploaded document'
     return title.length > 120 ? title.slice(0, 120) : title
@@ -628,6 +644,12 @@ export async function createPlaygroundApp(
     })
   }
 
+  const isHistoryFile = (filename: string | null) =>
+    filename?.toLowerCase().endsWith(`.${HISTORY_FILE_EXTENSION}`) ?? false
+
+  const limitFor = (filename: string | null) =>
+    isHistoryFile(filename) ? MAX_HISTORY_BYTES : MAX_UPLOAD_BYTES
+
   async function readUpload(request: Request): Promise<UploadResult> {
     const refuse = (response: Response) => ({ ok: false, response }) as const
     const contentType = (
@@ -646,12 +668,12 @@ export async function createPlaygroundApp(
         const declared = Number(declaredHeader)
         if (
           Number.isFinite(declared) &&
-          declared > MAX_UPLOAD_BYTES + 1024 * 1024
+          declared > MAX_HISTORY_BYTES + 1024 * 1024
         ) {
           return refuse(
             errorResponse(
               413,
-              'Upload exceeds the 10 MB limit.',
+              'That file is too large to open.',
               'payload_too_large',
             ),
           )
@@ -675,25 +697,16 @@ export async function createPlaygroundApp(
           errorResponse(400, 'A file field is required.', 'missing_file'),
         )
       }
-      if (entry.size > MAX_UPLOAD_BYTES) {
+      if (entry.size > limitFor(entry.name)) {
         return refuse(
           errorResponse(
             413,
-            'Upload exceeds the 10 MB limit.',
+            'That file is too large to open.',
             'payload_too_large',
           ),
         )
       }
       bytes = new Uint8Array(await entry.arrayBuffer())
-      if (bytes.byteLength > MAX_UPLOAD_BYTES) {
-        return refuse(
-          errorResponse(
-            413,
-            'Upload exceeds the 10 MB limit.',
-            'payload_too_large',
-          ),
-        )
-      }
       filename = entry.name || filename
       const authorResult = validateAuthorFields(
         form.get('authorId') ?? url.searchParams.get('authorId'),
@@ -717,13 +730,13 @@ export async function createPlaygroundApp(
         return refuse(errorResponse(400, authorResult.error, 'invalid_author'))
       }
       author = authorResult.value
-      const read = await readLimitedBytes(request, MAX_UPLOAD_BYTES)
+      const read = await readLimitedBytes(request, limitFor(filename))
       if (!read.ok) {
         return refuse(
           read.tooLarge
             ? errorResponse(
                 413,
-                'Upload exceeds the 10 MB limit.',
+                'That file is too large to open.',
                 'payload_too_large',
               )
             : errorResponse(
@@ -742,6 +755,25 @@ export async function createPlaygroundApp(
       )
     }
 
+    const fileHash = await sha256Hex(bytes)
+    let history: DocumentHistory | null = null
+    if (isHistoryFile(filename)) {
+      history = await readHistoryFile(
+        bytes,
+        fields.password ? { password: fields.password } : {},
+      )
+      if (history.fileExtension !== 'docx') {
+        return refuse(
+          errorResponse(
+            400,
+            'Scribo only opens the history of Word documents.',
+            'invalid_docx',
+          ),
+        )
+      }
+      bytes = history.versions.at(-1)!.bytes
+    }
+
     let document: OoxmlDocument
     try {
       document = await parseDocx(bytes)
@@ -757,6 +789,8 @@ export async function createPlaygroundApp(
     return {
       ok: true,
       bytes,
+      fileHash,
+      history,
       filename,
       author,
       baseVersionId: baseVersionId || null,
@@ -768,6 +802,10 @@ export async function createPlaygroundApp(
   async function handleUpload(request: Request) {
     const upload = await readUpload(request)
     if (!upload.ok) return upload.response
+    if (upload.history) {
+      await library.addHistory(upload.history)
+      return handleGetDocument(upload.history.documentId)
+    }
     return createDocument({
       title: deriveTitle(upload.filename),
       bytes: upload.bytes,
@@ -786,14 +824,143 @@ export async function createPlaygroundApp(
     }
     const upload = await readUpload(request)
     if (!upload.ok) return upload.response
-    const review = await tracker.reviewReturnedDraft({
+    return jsonResponse(
+      await checkReturned(
+        library,
+        tracker,
+        documentId,
+        upload,
+        upload.baseVersionId,
+      ),
+    )
+  }
+
+  async function handleCheckFile(request: Request) {
+    const upload = await readUpload(request)
+    if (!upload.ok) return upload.response
+    const match = await matchReturned(library, upload)
+    if (match) {
+      const { documentId } = match
+      return jsonResponse({
+        result: 'returned',
+        documentId,
+        check: await checkReturned(library, tracker, documentId, upload, null),
+      })
+    }
+    const lookalike = upload.history
+      ? null
+      : await findLookalike(library, upload)
+    return jsonResponse(
+      lookalike ? { result: 'maybe', ...lookalike } : { result: 'new' },
+    )
+  }
+
+  function invalidSending(error: string) {
+    return errorResponse(400, error, 'invalid_sending')
+  }
+
+  function readTexts(value: unknown): string[] {
+    return Array.isArray(value)
+      ? value.flatMap((item) => (typeof item === 'string' ? [item.trim()] : []))
+      : []
+  }
+
+  async function readSending(
+    documentId: string,
+    body: Record<string, unknown>,
+  ) {
+    const included = ['document', 'chosen-versions', 'full-history'].find(
+      (choice) => choice === body.included,
+    ) as Included | undefined
+    if (!included) return null
+    const known = (await store.listVersions(documentId)).map(
+      ({ versionId }) => versionId,
+    )
+    const asked = new Set(readTexts(body.versionIds))
+    const versionIds =
+      included === 'full-history' ? known : known.filter((id) => asked.has(id))
+    const isComplete =
+      included === 'full-history' ||
+      (versionIds.length === asked.size &&
+        (included === 'document'
+          ? versionIds.length === 1
+          : versionIds.length > 0))
+    return isComplete ? { included, versionIds } : null
+  }
+
+  async function handlePreviewSending(documentId: string, request: Request) {
+    if (!(await library.findDocument(documentId))) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const body = await readJsonObject(request)
+    if (!body.ok) return body.response
+    const sending = await readSending(documentId, body.value)
+    if (!sending) return invalidSending('Choose what to send.')
+    const versions = []
+    for (const versionId of sending.versionIds) {
+      const { bytes } = await store.loadVersion(documentId, versionId)
+      const { comments, changes } = (await parseDocx(bytes)).model
+      versions.push({
+        versionId,
+        comments: comments.length,
+        trackedChanges: changes.length,
+      })
+    }
+    return jsonResponse({ versions })
+  }
+
+  async function handleSend(documentId: string, request: Request) {
+    if (!(await library.findDocument(documentId))) {
+      return errorResponse(404, 'Document not found.', 'document_not_found')
+    }
+    const body = await readJsonObject(request)
+    if (!body.ok) return body.response
+    const sending = await readSending(documentId, body.value)
+    if (!sending) return invalidSending('Choose what to send.')
+    const recipients = readTexts(body.value.recipients).filter(Boolean)
+    if (
+      recipients.length === 0 ||
+      recipients.length > MAX_RECIPIENTS ||
+      recipients.some((name) => name.length > MAX_RECIPIENT_LENGTH)
+    ) {
+      return invalidSending('Say who it is going to.')
+    }
+    const { note, password } = body.value
+    const trimmedNote = typeof note === 'string' ? note.trim() : ''
+    if (trimmedNote.length > MAX_NOTE_LENGTH) {
+      return invalidSending('That note is too long.')
+    }
+    const author = parseOptionalAuthor(body.value.author)
+    if (!author.ok) return errorResponse(400, author.error, 'invalid_author')
+    const alreadySent = body.value.alreadySent === true
+    if (alreadySent && sending.included !== 'document') {
+      return invalidSending('Only a Word file can be marked as sent.')
+    }
+    const { bytes, record } = await makeCopyToSend(library, {
       documentId,
-      bytes: upload.bytes,
-      ...(upload.baseVersionId === null
-        ? {}
-        : { baseVersionId: upload.baseVersionId }),
+      ...sending,
+      recipients,
+      note: trimmedNote || null,
+      password:
+        sending.included !== 'document' && typeof password === 'string'
+          ? password
+          : null,
+      alreadySent,
+      author: author.value,
     })
-    return jsonResponse({ review })
+    if (alreadySent) return jsonResponse({ sent: summariseSent(record) })
+    return new Response(int8Buffer(bytes), {
+      headers: {
+        'Content-Type':
+          sending.included === 'document'
+            ? DOCX_CONTENT_TYPE
+            : HISTORY_FILE_MEDIA_TYPE,
+        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(record.fileName)}`,
+        'X-File-Name': encodeURIComponent(record.fileName),
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    })
   }
 
   async function handleSaveReturnedDraft(documentId: string, request: Request) {
@@ -1387,6 +1554,7 @@ export async function createPlaygroundApp(
       issues: listing.issues,
       versions: listing.versions,
       milestones: listing.milestones,
+      sent: (await library.sent.listSent(documentId)).map(summariseSent),
       confirmed: listing.isValid
         ? await findConfirmedVersions(listing, library.listPeople)
         : { versions: {}, changedVersionId: null },
@@ -1648,6 +1816,15 @@ export async function createPlaygroundApp(
       if (method === 'POST') return handleSetPerson(request)
     }
 
+    if (
+      method === 'POST' &&
+      segments.length === 2 &&
+      segments[0] === 'api' &&
+      segments[1] === 'file-password'
+    ) {
+      return jsonResponse({ password: await createFilePassword() })
+    }
+
     if (segments[0] === 'api' && segments[1] === 'documents') {
       if (segments.length === 2 && method === 'GET') {
         return handleListDocuments()
@@ -1673,6 +1850,13 @@ export async function createPlaygroundApp(
       ) {
         return handleUpload(request)
       }
+      if (
+        segments.length === 3 &&
+        method === 'POST' &&
+        segments[2] === 'check'
+      ) {
+        return handleCheckFile(request)
+      }
       if (segments.length === 3 && method === 'DELETE') {
         return handleRemove(segments[2]!)
       }
@@ -1685,6 +1869,15 @@ export async function createPlaygroundApp(
           return handleStartDraft(segments[2]!, request)
         }
         if (segments[3] === 'combine') return handleCombineDraft(segments[2]!)
+        if (segments[3] === 'send') return handleSend(segments[2]!, request)
+      }
+      if (
+        segments.length === 5 &&
+        method === 'POST' &&
+        segments[3] === 'send' &&
+        segments[4] === 'preview'
+      ) {
+        return handlePreviewSending(segments[2]!, request)
       }
       if (segments.length === 3 && method === 'GET') {
         return handleGetDocument(segments[2]!)
