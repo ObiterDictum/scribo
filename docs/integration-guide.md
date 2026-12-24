@@ -522,6 +522,23 @@ go to the start of the paragraph. Offsets count the text as currently edited,
 like those in `onSelectionChange`, and are kept within the paragraph. It returns
 `false`, and changes nothing, when the paragraph is not in the document.
 
+### The formatting panel
+
+**More formatting** in the ribbon, or `Ctrl+D` (`Cmd+D` on a Mac), opens the
+"Font, paragraph and page" panel. It is not modal: it stays open while the
+person works in the document, and closes from the same button, its own close
+button, or `Escape` when focus is inside it. That `Escape` does not reach the
+host, so it will not close a host dialog around the editor.
+
+The panel floats in the browser's top layer, inside the visible part of the
+editor, and the person can move it. When the editor is narrower than 640 px or
+shorter than 360 px, it becomes a sheet along the bottom and the document area
+shrinks to make room. The position is kept until the editor unmounts.
+
+The panel hides while focus is in a dialog marked `aria-modal="true"` that does
+not contain the editor. Mark your own modal dialogs that way, or use
+`<dialog>` with `showModal()`, so that the panel does not cover them.
+
 ## 6. What stays in the host application
 
 Scribo deliberately excludes the following; the host owns and implements them:

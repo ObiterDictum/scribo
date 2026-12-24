@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import {
   Button,
   Select,
@@ -34,6 +34,7 @@ export function EditorIconButton({
   label,
   status,
   pressed,
+  expanded,
   disabled,
   soon,
   disabledReason,
@@ -42,7 +43,13 @@ export function EditorIconButton({
   onClick,
   icon,
   className,
-}: EditorControl & { icon: ReactNode; className?: string }) {
+  buttonRef,
+}: EditorControl & {
+  icon: ReactNode
+  className?: string
+  expanded?: boolean
+  buttonRef?: Ref<HTMLButtonElement>
+}) {
   const unavailable = Boolean(soon)
   const reason = controlReason(soon, disabled, disabledReason)
   const tooltip = reason ?? hint ?? label
@@ -57,7 +64,8 @@ export function EditorIconButton({
         }
       >
         <Button
-          variant={pressed ? 'secondary' : 'ghost'}
+          ref={buttonRef}
+          variant={pressed || expanded ? 'secondary' : 'ghost'}
           size="sm"
           className={cn(
             'h-7 w-7 rounded-sm px-0 text-muted pointer-coarse:h-11 pointer-coarse:w-11',
@@ -66,6 +74,7 @@ export function EditorIconButton({
           )}
           aria-label={label}
           aria-pressed={pressed}
+          aria-expanded={expanded}
           aria-keyshortcuts={keyshortcuts}
           disabled={disabled || unavailable}
           title={reason}

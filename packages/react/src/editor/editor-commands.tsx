@@ -11,6 +11,7 @@ import { buildReviewMenu, buildViewMenu } from './editor-review-view-menus'
 export {
   ALL_COMMANDS_SHORTCUT,
   EDITING_HINT,
+  FORMATTING_PANEL_SHORTCUT,
   type CitationStyle,
   type EditorChromeActions,
   type EditorChromeProps,

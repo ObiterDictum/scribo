@@ -238,6 +238,19 @@ export function DotsThree(props: IconProps) {
   )
 }
 
+export function DotsSixVertical(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      {[6, 12, 18].map((y) => (
+        <g key={y} fill="currentColor" stroke="none">
+          <circle cx="9" cy={y} r="1.4" />
+          <circle cx="15" cy={y} r="1.4" />
+        </g>
+      ))}
+    </IconBase>
+  )
+}
+
 export function DownloadSimple(props: IconProps) {
   return (
     <IconBase {...props}>
