@@ -15,5 +15,8 @@
     "@scribo/contracts": "workspace:*",
     "@scribo/ooxml": "workspace:*",
     "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "jszip": "^3.10.1"
   }
 }

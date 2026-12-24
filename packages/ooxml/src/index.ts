@@ -48,6 +48,7 @@ export {
   xmlMarkupEnd,
 } from './tracked-history'
 export { tableParagraphIds } from './table-cell-paragraphs'
+export { acceptTablesAndFormatting } from './accept-for-reading'
 export { movedTogether, movesAsEdits } from './moves-as-edits'
 export { validateCommentAnchor } from './comment-anchors'
 export {

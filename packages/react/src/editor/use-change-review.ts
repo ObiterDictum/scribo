@@ -21,6 +21,8 @@ type ReviewContext = {
   formatDrafts: FormatDrafts
   workingCopy: EditorWorkingCopy | undefined
   readOnly: boolean
+  /** The changes are not marked on the page, so can't be gone to. */
+  hidden: boolean
   /** Who is typing, when that is being tracked. */
   tracked: string | undefined
   caret: EditorCaret | null
@@ -46,7 +48,7 @@ export type ChangeReview = {
 const UNDECIDABLE = 'This change can only be decided in Word.'
 
 export function useChangeReview(context: ReviewContext): ChangeReview {
-  const { model, readOnly, workingCopy } = context
+  const { model, readOnly, hidden, workingCopy } = context
   const items = useMemo(() => reviewItems(model), [model])
   const [index, setIndex] = useState<number | null>(null)
   const [deciding, setDeciding] = useState(false)
@@ -61,17 +63,19 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
   const active = activeIndex === null ? undefined : items[activeIndex]
   const decidable = items.filter((item) => !item.undecidable)
 
-  const unavailable = readOnly
-    ? 'This document can’t be edited.'
-    : !workingCopy
-      ? 'Changes can’t be decided here.'
-      : items.length === 0
-        ? 'There are no tracked changes.'
-        : undefined
+  const unavailable = hidden
+    ? 'Show the changes first.'
+    : readOnly
+      ? 'This document can’t be edited.'
+      : !workingCopy
+        ? 'Changes can’t be decided here.'
+        : items.length === 0
+          ? 'There are no tracked changes.'
+          : undefined
 
   const goTo = (next: number) => {
     const item = items[next]
-    if (!item) return
+    if (!item || hidden) return
     setIndex(next)
     if (item.paragraphId) revealParagraph(item.paragraphId)
   }
@@ -177,8 +181,11 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
       ...(targetUnavailable ? { targetUnavailable } : {}),
       undecidableCount: items.length - decidable.length,
       canPrevious:
-        items.length > 0 && (activeIndex === null || activeIndex > 0),
+        !hidden &&
+        items.length > 0 &&
+        (activeIndex === null || activeIndex > 0),
       canNext:
+        !hidden &&
         items.length > 0 &&
         (activeIndex === null || activeIndex < items.length - 1),
       onPreviousChange: () => step(-1),

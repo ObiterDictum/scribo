@@ -29,6 +29,9 @@
         "@scribo/ooxml": "workspace:*",
         "zod": "^4.3.6",
       },
+      "devDependencies": {
+        "jszip": "^3.10.1",
+      },
     },
     "packages/ooxml": {
       "name": "@scribo/ooxml",

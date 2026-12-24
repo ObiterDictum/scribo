@@ -3347,6 +3347,18 @@
     border-color: var(--scribo-accent);
   }
 
+  .scribo-hidden-changes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 14px;
+    align-items: baseline;
+    padding: 6px 16px;
+    border-bottom: 1px solid var(--scribo-line);
+    background: var(--scribo-accent-soft);
+    color: var(--scribo-ink);
+    font-size: var(--scribo-text-caption);
+  }
+
   .scribo-editor-workspace {
     margin-bottom: var(--scribo-formatting-sheet-height, 0px);
   }

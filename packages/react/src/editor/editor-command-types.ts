@@ -90,6 +90,8 @@ export type EditorChromeProps = InsertRibbonProps & {
   }
   onOpenVerify?: () => void
   onToggleTrackChanges?: () => void
+  changesShown: boolean
+  onToggleChangesShown?: () => void
   onZoom: (next: number) => void
   onZoomMode?: (mode: ZoomMode) => void
   onExportText?: () => void
