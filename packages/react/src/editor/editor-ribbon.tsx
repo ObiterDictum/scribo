@@ -146,7 +146,7 @@ export function EditorRibbon({
 
   if (layout === 'hidden') {
     return (
-      <div className="pointer-events-none absolute right-4 bottom-4 z-40">
+      <div className="scribo-floating-chrome pointer-events-none absolute right-4 z-40">
         <div className="pointer-events-auto rounded-full border border-line bg-raised p-1 shadow-lg">
           <EditorIconButton
             label="Show toolbar"
@@ -161,7 +161,7 @@ export function EditorRibbon({
 
   if (layout === 'floating') {
     return (
-      <div className="pointer-events-none absolute inset-x-0 bottom-4 z-40 flex justify-center px-4">
+      <div className="scribo-floating-chrome pointer-events-none absolute inset-x-0 z-40 flex justify-center px-4">
         <div
           data-floating-toolbar
           className="pointer-events-auto flex max-w-full min-w-0 items-center gap-1 rounded-full border border-line bg-raised px-2 py-1 shadow-lg"
@@ -449,8 +449,10 @@ function RibbonOverflowMenu({ items }: { items: readonly ReactNode[] }) {
             variant="ghost"
             size="sm"
             className="h-7 w-7 shrink-0 rounded-sm px-0 text-muted pointer-coarse:h-11 pointer-coarse:w-11"
+            data-ribbon-more
             aria-label="More commands"
             title="More commands"
+            onMouseDown={(event) => event.preventDefault()}
             iconStart={<DotsThree size={16} aria-hidden />}
           />
         }

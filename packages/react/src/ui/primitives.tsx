@@ -1211,6 +1211,7 @@ interface PopoverContextValue {
   anchorRef: RefObject<HTMLElement | null>
   popupRef: RefObject<HTMLDivElement | null>
   contentId: string
+  dismiss: (details: OpenChangeDetails) => void
 }
 
 const PopoverContext = createContext<PopoverContextValue | null>(null)
@@ -1221,6 +1222,8 @@ type PopoverStackEntry = {
   anchorRef: RefObject<HTMLElement | null>
   close: (details: OpenChangeDetails) => void
   opener: HTMLElement | null
+  parent: PopoverStackEntry | null
+  persistent: boolean
 }
 
 const POPOVER_CONTROL_SELECTOR =
@@ -1236,11 +1239,40 @@ function popoverControlAt(target: EventTarget | null): HTMLElement | null {
 }
 
 function popoverEntryContains(entry: PopoverStackEntry, target: Node) {
+  if (entry.popupRef.current?.contains(target)) return true
+  if (entry.persistent) return false
   return Boolean(
-    entry.popupRef.current?.contains(target) ||
     entry.triggerRef.current?.contains(target) ||
     entry.anchorRef.current?.contains(target),
   )
+}
+
+function topPopover(matches: (entry: PopoverStackEntry) => boolean) {
+  return [...popoverStack].reverse().find(matches)
+}
+
+function popoverEntryAt(target: Node) {
+  return topPopover((entry) => popoverEntryContains(entry, target))
+}
+
+function isWithinPopover(
+  entry: PopoverStackEntry | null | undefined,
+  ancestor: PopoverStackEntry,
+): boolean {
+  if (!entry) return false
+  return entry === ancestor || isWithinPopover(entry.parent, ancestor)
+}
+
+function closePopovers(
+  closing: (entry: PopoverStackEntry) => boolean,
+  details: OpenChangeDetails,
+) {
+  const closed = popoverStack.filter(closing)
+  if (closed.length === 0) return
+  for (const entry of closed)
+    popoverStack.splice(popoverStack.indexOf(entry), 1)
+  syncPopoverListeners()
+  for (const entry of closed) entry.close(details)
 }
 
 function syncPopoverListeners() {
@@ -1250,9 +1282,11 @@ function syncPopoverListeners() {
   popoverListenersAttached = listening
   if (listening) {
     window.addEventListener('pointerdown', onPopoverPointerDown, true)
+    window.addEventListener('focusin', onPopoverFocusIn, true)
     window.addEventListener('keydown', onPopoverKeyDown, true)
   } else {
     window.removeEventListener('pointerdown', onPopoverPointerDown, true)
+    window.removeEventListener('focusin', onPopoverFocusIn, true)
     window.removeEventListener('keydown', onPopoverKeyDown, true)
     lastPopoverControl = null
   }
@@ -1261,42 +1295,50 @@ function syncPopoverListeners() {
 function onPopoverPointerDown(event: PointerEvent) {
   const target = event.target
   if (!(target instanceof Node)) return
-  let keepIndex = -1
-  for (let index = popoverStack.length - 1; index >= 0; index -= 1) {
-    if (popoverEntryContains(popoverStack[index], target)) {
-      keepIndex = index
-      break
-    }
-  }
-  if (keepIndex === popoverStack.length - 1) {
-    lastPopoverControl = popoverControlAt(target)
-    return
-  }
-  lastPopoverControl = keepIndex >= 0 ? popoverControlAt(target) : null
-  const closed = popoverStack.splice(keepIndex + 1)
-  syncPopoverListeners()
-  for (const entry of closed) entry.close({ reason: 'outside-press' })
+  const pressed = popoverEntryAt(target)
+  lastPopoverControl = pressed ? popoverControlAt(target) : null
+  closePopovers(
+    (entry) => !entry.persistent && !isWithinPopover(pressed, entry),
+    { reason: 'outside-press' },
+  )
+}
+
+function onPopoverFocusIn(event: FocusEvent) {
+  if (popoverControlAt(event.target) !== lastPopoverControl)
+    lastPopoverControl = null
 }
 
 function onPopoverKeyDown(event: KeyboardEvent) {
+  lastPopoverControl = null
   if (event.key !== 'Escape' || event.isComposing) return
-  const entry = popoverStack[popoverStack.length - 1]
+  const entry = topPopover((item) => !item.persistent || popoverHasFocus(item))
   if (!entry) return
   event.preventDefault()
   event.stopPropagation()
-  popoverStack.pop()
-  syncPopoverListeners()
-  const active = document.activeElement
-  const insidePopup =
-    active instanceof Node &&
-    entry.popupRef.current !== null &&
-    entry.popupRef.current.contains(active)
-  entry.close({ reason: 'escape-key' })
-  if (insidePopup) entry.opener?.focus({ preventScroll: true })
+  dismissPopover(entry, { reason: 'escape-key' })
+}
+
+function popoverHasFocus(entry: PopoverStackEntry) {
+  return Boolean(entry.popupRef.current?.contains(document.activeElement))
+}
+
+function dismissPopover(entry: PopoverStackEntry, details: OpenChangeDetails) {
+  const hadFocus = popoverHasFocus(entry)
+  closePopovers((item) => isWithinPopover(item, entry), details)
+  const focusLost =
+    popoverHasFocus(entry) || document.activeElement === document.body
+  if (hadFocus && focusLost) entry.opener?.focus({ preventScroll: true })
 }
 
 function registerPopover(entry: PopoverStackEntry) {
   if (popoverStack.includes(entry)) return
+  if (entry.persistent) {
+    closePopovers((item) => !item.persistent, { reason: 'replaced' })
+  }
+  entry.parent =
+    entry.persistent || !entry.opener
+      ? null
+      : (popoverEntryAt(entry.opener) ?? null)
   popoverStack.push(entry)
   syncPopoverListeners()
 }
@@ -1304,11 +1346,11 @@ function registerPopover(entry: PopoverStackEntry) {
 function unregisterPopover(entry: PopoverStackEntry) {
   const index = popoverStack.indexOf(entry)
   if (index === -1) return
-  const closed = popoverStack.splice(index)
+  popoverStack.splice(index, 1)
   syncPopoverListeners()
-  for (const child of closed.slice(1)) {
-    child.close({ reason: 'parent-close' })
-  }
+  closePopovers((item) => isWithinPopover(item, entry), {
+    reason: 'parent-close',
+  })
 }
 
 function popoverOpener(
@@ -1339,6 +1381,7 @@ export interface PopoverProps {
   open?: boolean
   defaultOpen?: boolean
   onOpenChange?: OpenChangeHandler
+  persistent?: boolean
 }
 
 export function Popover({
@@ -1346,6 +1389,7 @@ export function Popover({
   open: controlledOpen,
   defaultOpen = false,
   onOpenChange,
+  persistent = false,
 }: PopoverProps) {
   const { open, setOpen } = useOpenState({
     open: controlledOpen,
@@ -1367,8 +1411,13 @@ export function Popover({
       anchorRef,
       close: (details) => setOpenRef.current(false, details),
       opener: null,
+      parent: null,
+      persistent,
     }
   }
+  const dismiss = useCallback((details: OpenChangeDetails) => {
+    if (entryRef.current) dismissPopover(entryRef.current, details)
+  }, [])
 
   useEffect(() => {
     const entry = entryRef.current
@@ -1394,6 +1443,7 @@ export function Popover({
         anchorRef,
         popupRef,
         contentId,
+        dismiss,
       }}
     >
       {children}
@@ -1440,7 +1490,21 @@ export function PopoverPortal({ children }: { children: ReactNode }) {
   return open ? <>{children}</> : null
 }
 
+export function PopoverClose({
+  onClick,
+  ...props
+}: Omit<ButtonProps, 'render' | 'nativeButton'>) {
+  const { dismiss } = usePopoverContext()
+  return (
+    <Button
+      {...props}
+      onClick={chain(onClick, () => dismiss({ reason: 'close-press' }))}
+    />
+  )
+}
+
 export interface PopoverPositionerProps extends HTMLAttributes<HTMLDivElement> {
+  position?: { left: number; top: number }
   anchor?: HTMLElement | null
   side?: FloatingSide
   align?: FloatingAlign
@@ -1451,6 +1515,7 @@ export interface PopoverPositionerProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 export function PopoverPositioner({
+  position: fixedPosition,
   anchor,
   side = 'bottom',
   align = 'center',
@@ -1474,15 +1539,16 @@ export function PopoverPositioner({
     anchorRef.current = anchorElement
   }, [anchorElement, anchorRef])
 
-  const position = useFloatingPosition({
+  const anchored = useFloatingPosition({
     anchor: anchorElement,
-    open: context.open,
+    open: context.open && fixedPosition === undefined,
     side,
     align,
     sideOffset,
     alignOffset,
     panelRef: context.popupRef,
   })
+  const position = fixedPosition ?? anchored
 
   return (
     <div

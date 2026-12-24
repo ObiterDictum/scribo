@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ClipboardEvent as ReactClipboardEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -16,6 +17,8 @@ import {
   type DocumentModelWire,
 } from '@scribo/contracts'
 import {
+  formatShortcut,
+  shortcutAttribute,
   applyInsertEmphasis,
   applyPasteText,
   applyReplaceSegments,
@@ -116,6 +119,7 @@ import {
 import { EditorRibbon } from './editor-ribbon'
 import {
   editorMenus,
+  FORMATTING_PANEL_SHORTCUT,
   type EditorChromeActions,
   type EditorChromeProps,
 } from './editor-commands'
@@ -137,6 +141,7 @@ import { useComments } from './use-comments'
 import { useSpelling } from './spelling'
 import { useToolbarLayout } from './toolbar-layout'
 import { useDocumentSelection } from './use-document-selection'
+import { useFormattingPanel } from './use-formatting-panel'
 import {
   describeSelection,
   revealOffsets,
@@ -496,10 +501,8 @@ export function ScriboEditor({
   const [replaceText, setReplaceText] = useState('')
   const [findIndex, setFindIndex] = useState<number | null>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
-  const [formattingOpen, setFormattingOpen] = useState(false)
-  const [formattingAnchor, setFormattingAnchor] = useState<HTMLElement | null>(
-    null,
-  )
+  const rootRef = useRef<HTMLElement | null>(null)
+  const formattingPanel = useFormattingPanel(rootRef)
   const [selectionPosition, setSelectionPosition] =
     useState<SelectionToolbarPosition | null>(null)
   const [toolbarLayout, setToolbarLayout] = useToolbarLayout()
@@ -1679,14 +1682,6 @@ export function ScriboEditor({
     downloadPlainText(safeBaseName(title), modelPlainText(painted))
   })
 
-  const openFormattingPanel = useLatestCallback(() => {
-    if (typeof document === 'undefined') return
-    setFormattingAnchor(
-      document.querySelector<HTMLElement>('[data-editor-toolbar]') ?? null,
-    )
-    setFormattingOpen(true)
-  })
-
   useEffect(() => {
     if (!selection || typeof document === 'undefined') {
       setSelectionPosition(null)
@@ -1781,7 +1776,10 @@ export function ScriboEditor({
       return
     }
     if (readOnly) return
-    if (key === 'b') {
+    if (key === 'd' && !event.shiftKey && !event.altKey) {
+      event.preventDefault()
+      formattingPanel.toggleByShortcut()
+    } else if (key === 'b') {
       event.preventDefault()
       format.onToggleBold()
     } else if (key === 'i') {
@@ -1818,7 +1816,7 @@ export function ScriboEditor({
   const actions: EditorChromeActions = {
     toolbarLayout,
     onToolbarLayout: setToolbarLayout,
-    openFormatting: openFormattingPanel,
+    openFormatting: formattingPanel.openWithFocus,
     openFind,
     openPalette: () => setPaletteOpen(true),
     openTable: insertions.openTable,
@@ -1923,11 +1921,20 @@ export function ScriboEditor({
       sidePanel
     ) : undefined
 
+  const editorStyle: CSSProperties & {
+    '--scribo-formatting-sheet-height': string
+  } = {
+    '--scribo-formatting-sheet-height': `${formattingPanel.reservedHeight}px`,
+  }
+
   return (
     <section
+      ref={rootRef}
       data-scribo-editor
       aria-label={title ?? 'Document editor'}
       className="relative flex h-full min-h-0 flex-col overflow-hidden bg-surface text-ink"
+      data-formatting-sheet={formattingPanel.reservedHeight > 0 || undefined}
+      style={editorStyle}
       onKeyDownCapture={handleKeyDownCapture}
       onKeyDown={handleKeyDown}
     >
@@ -1944,7 +1951,7 @@ export function ScriboEditor({
         formattingStrip={formatBarItems({
           format,
           editing,
-          onOpenFormatting: openFormattingPanel,
+          formattingPanel,
         })}
         layout={toolbarLayout}
         onLayout={setToolbarLayout}
@@ -1954,7 +1961,7 @@ export function ScriboEditor({
         <EditorFindBar find={findToolbar} onClose={closeFind} />
       ) : null}
 
-      <div className="flex min-h-0 flex-1 items-stretch overflow-hidden">
+      <div className="scribo-editor-workspace flex min-h-0 flex-1 items-stretch overflow-hidden">
         <InlineChangeReview.Provider value={review.inline}>
           <DocumentDesk
             deskRef={deskRef}
@@ -2075,9 +2082,10 @@ export function ScriboEditor({
       <DocumentPrintStyle box={pages[0]?.box} />
 
       <EditorFormattingPanel
-        open={formattingOpen}
-        onOpenChange={setFormattingOpen}
-        anchor={formattingAnchor}
+        open={formattingPanel.open}
+        onOpenChange={formattingPanel.onOpenChange}
+        editor={rootRef}
+        onReserveHeight={formattingPanel.setReservedHeight}
         format={format}
       />
       <EditorCommandPalette
@@ -2177,11 +2185,14 @@ const LIST_BUTTONS = [
 function formatBarItems({
   format,
   editing,
-  onOpenFormatting,
+  formattingPanel,
 }: {
   format: DocumentFormatToolbar
   editing: boolean
-  onOpenFormatting: () => void
+  formattingPanel: Pick<
+    ReturnType<typeof useFormattingPanel>,
+    'open' | 'toggle' | 'toggleRef'
+  >
 }): ReactNode[] {
   const disabled = !editing
   const emphasisDisabled = disabled || Boolean(format.emphasisUnavailable)
@@ -2379,8 +2390,11 @@ function formatBarItems({
       <FormatDivider />
       <EditorIconButton
         label="More formatting"
-        hint="Font, paragraph and page"
-        onClick={onOpenFormatting}
+        hint={`Font, paragraph and page (${formatShortcut(FORMATTING_PANEL_SHORTCUT)})`}
+        keyshortcuts={shortcutAttribute(FORMATTING_PANEL_SHORTCUT)}
+        expanded={formattingPanel.open}
+        buttonRef={formattingPanel.toggleRef}
+        onClick={formattingPanel.toggle}
         icon={<TextAa size={16} aria-hidden />}
       />
     </div>,

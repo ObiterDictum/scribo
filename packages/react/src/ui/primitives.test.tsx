@@ -323,6 +323,18 @@ describe('Popover dismissal', () => {
     expect(document.activeElement === trigger).toBe(true)
   })
 
+  it('returns focus to the keyboard opener, not a button pressed earlier', () => {
+    act(() => root.render(<NestedPopovers />))
+    pressPointer(buttonByText('Bold'))
+    const moreFormatting = buttonByText('More formatting')
+    act(() => moreFormatting.focus())
+    click(moreFormatting)
+    const font = buttonByText('Font')
+    act(() => font.focus())
+    pressEscape(font)
+    expect(document.activeElement === moreFormatting).toBe(true)
+  })
+
   it('counts a click inside a child popup as inside its parent', () => {
     openNestedChild()
     pressPointer(buttonByText('Font'))
@@ -412,6 +424,19 @@ describe('Popover stack lifetime', () => {
     pressEscape(firstCommand)
     expect(document.querySelector('.scribo-popover') === null).toBe(true)
     expect(document.activeElement === buttonByText('First trigger')).toBe(true)
+  })
+
+  it('keeps a popup open when an unrelated one is removed', () => {
+    const view = (first: boolean) => (
+      <div>
+        {first ? <div key="first">{labelledPopover('First')}</div> : null}
+        <div key="second">{labelledPopover('Second')}</div>
+      </div>
+    )
+    act(() => root.render(view(true)))
+    expect(document.querySelectorAll('.scribo-popover').length).toBe(2)
+    act(() => root.render(view(false)))
+    expect(document.querySelectorAll('.scribo-popover').length).toBe(1)
   })
 
   it('survives Strict Mode and quick open and close', () => {

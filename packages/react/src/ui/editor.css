@@ -3347,8 +3347,85 @@
     border-color: var(--scribo-accent);
   }
 
+  .scribo-editor-workspace {
+    margin-bottom: var(--scribo-formatting-sheet-height, 0px);
+  }
+
+  .scribo-floating-chrome {
+    bottom: 16px;
+  }
+
+  :scope[data-formatting-sheet] > .scribo-floating-chrome {
+    bottom: calc(44px + var(--scribo-formatting-sheet-height, 0px));
+  }
+
+  .scribo-popover-positioner[data-behind-modal] {
+    opacity: 0;
+    pointer-events: none;
+  }
+
   .scribo-formatting-panel {
-    max-width: min(22rem, calc(100vw - 16px));
+    display: flex;
+    flex-direction: column;
+    width: min(22rem, calc(100vw - 16px));
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .scribo-formatting-panel:focus-visible {
+    outline: 2px solid var(--scribo-ring);
+    outline-offset: -2px;
+  }
+
+  .scribo-formatting-panel[data-panel-mode='sheet'] {
+    border-inline: 0;
+    border-radius: 0;
+  }
+
+  .scribo-formatting-panel-header {
+    display: flex;
+    align-items: center;
+    flex: none;
+    gap: 4px;
+    padding: 6px 8px 6px 16px;
+    border-bottom: 1px solid var(--scribo-line);
+    user-select: none;
+  }
+
+  .scribo-formatting-panel-header[data-movable] {
+    padding-inline-start: 8px;
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .scribo-formatting-panel-header[data-movable]:active {
+    cursor: grabbing;
+  }
+
+  .scribo-formatting-panel-handle {
+    cursor: inherit;
+  }
+
+  .scribo-formatting-panel-button {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+  }
+
+  @media (pointer: coarse) {
+    .scribo-formatting-panel-button {
+      width: 44px;
+      height: 44px;
+    }
+  }
+
+  .scribo-formatting-panel-body {
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 16px;
+    overscroll-behavior: contain;
   }
 
   .scribo-selection-toolbar {

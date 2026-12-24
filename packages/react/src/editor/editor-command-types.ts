@@ -144,4 +144,6 @@ export type EditorChromeActions = {
   onToolbarLayout?: (layout: ToolbarLayout) => void
 }
 
+export const FORMATTING_PANEL_SHORTCUT = ['primary', 'D'] as const
+
 export const EDITING_HINT = 'Requires an editable document.'

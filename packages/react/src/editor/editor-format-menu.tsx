@@ -16,6 +16,7 @@ import type {
 } from './ribbon-types'
 import {
   EDITING_HINT,
+  FORMATTING_PANEL_SHORTCUT,
   type EditorChromeActions,
   type EditorChromeProps,
   type EditorCommand,
@@ -239,6 +240,7 @@ export function buildFormatMenu(
             id: 'formatting-panel',
             label: 'Font, paragraph and page',
             opensSurface: true,
+            shortcut: FORMATTING_PANEL_SHORTCUT,
             disabled: !editing,
             disabledReason: EDITING_HINT,
             run: actions.openFormatting,

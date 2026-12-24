@@ -9,7 +9,11 @@ import {
   cn,
 } from '../ui'
 import type { EditorCommand, EditorMenu } from './editor-commands'
-import { ALL_COMMANDS_SHORTCUT, editorCommandList } from './editor-commands'
+import {
+  ALL_COMMANDS_SHORTCUT,
+  FORMATTING_PANEL_SHORTCUT,
+  editorCommandList,
+} from './editor-commands'
 import { formatShortcut, isMacPlatform, shortcutLabels } from '@scribo/core'
 
 type Hit = {
@@ -174,6 +178,7 @@ const SHORTCUTS: ReadonlyArray<{ keys: readonly string[]; action: string }> = [
   { keys: ['primary', 'B'], action: 'Bold' },
   { keys: ['primary', 'I'], action: 'Italic' },
   { keys: ['primary', 'U'], action: 'Underline' },
+  { keys: FORMATTING_PANEL_SHORTCUT, action: 'Font, paragraph and page' },
 ]
 
 function ShortcutHelp() {
