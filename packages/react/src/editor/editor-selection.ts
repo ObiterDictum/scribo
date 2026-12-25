@@ -30,6 +30,8 @@ export type EditorRevealTarget = {
   readonly paragraphId: string
   readonly from?: number
   readonly to?: number
+  readonly endParagraphId?: string
+  readonly endOffset?: number
 }
 
 /** Calls the host can make on a mounted editor, through its `ref`. */

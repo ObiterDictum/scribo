@@ -125,6 +125,7 @@ type EditorRibbonProps = {
   versionLabel?: string
   showSidePanelToggle?: boolean
   formattingStrip?: readonly ReactNode[]
+  reviewTools?: readonly ReactNode[]
   layout?: ToolbarLayout
   onLayout?: (layout: ToolbarLayout) => void
 }
@@ -138,6 +139,7 @@ export function EditorRibbon({
   versionLabel,
   showSidePanelToggle = false,
   formattingStrip,
+  reviewTools,
   layout = 'ribbon',
   onLayout,
 }: EditorRibbonProps) {
@@ -215,6 +217,21 @@ export function EditorRibbon({
       : active.groups
           .filter(ribbonGroupHasContent)
           .map((group) => <RibbonGroup key={group.label} group={group} />)
+  const hostReview = active?.id === 'review' ? reviewTools : undefined
+  const reviewPanel = hostReview ? (
+    <div
+      role="tabpanel"
+      id={panelId(active.id)}
+      aria-labelledby={tabId(active.id)}
+      className="scribo-ribbon-panel flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+    >
+      {hostReview.map((item, index) => (
+        <div key={String(index)} className="flex shrink-0 items-center">
+          {item}
+        </div>
+      ))}
+    </div>
+  ) : null
 
   if (layout === 'hidden') {
     return (
@@ -246,14 +263,16 @@ export function EditorRibbon({
             aria-label="Document toolbar"
             className="scribo-floating-panel flex min-w-0 items-center gap-1 overflow-x-auto"
           >
-            {active ? (
-              <RibbonPanel
-                id={panelId(active.id)}
-                labelledBy={tabId(active.id)}
-                items={panelItems}
-                collapse={false}
-              />
-            ) : null}
+            {active
+              ? (reviewPanel ?? (
+                  <RibbonPanel
+                    id={panelId(active.id)}
+                    labelledBy={tabId(active.id)}
+                    items={panelItems}
+                    collapse={false}
+                  />
+                ))
+              : null}
           </div>
           <ToolbarDivider />
           <AllCommands onOpenPalette={onOpenPalette} />
@@ -338,14 +357,16 @@ export function EditorRibbon({
       aria-label="Document toolbar"
       className="scribo-ribbon-panel-row flex min-w-0 items-center gap-1 px-3"
     >
-      {active ? (
-        <RibbonPanel
-          id={panelId(active.id)}
-          labelledBy={tabId(active.id)}
-          items={panelItems}
-          collapse
-        />
-      ) : null}
+      {active
+        ? (reviewPanel ?? (
+            <RibbonPanel
+              id={panelId(active.id)}
+              labelledBy={tabId(active.id)}
+              items={panelItems}
+              collapse
+            />
+          ))
+        : null}
     </div>
   )
 

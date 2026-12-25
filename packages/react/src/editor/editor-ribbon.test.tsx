@@ -393,3 +393,143 @@ describe('ribbon tabs and actions', () => {
     ).toBe(true)
   })
 })
+
+const changedModel: DocumentModelWire = {
+  ...model,
+  stories: [
+    {
+      ...model.stories[0]!,
+      paragraphs: [
+        {
+          id: 'p1',
+          runs: [
+            { id: 'r1', text: 'Pay in ', preservedXmlFragments: [] },
+            { id: 'r2', text: ' days.', preservedXmlFragments: [] },
+          ],
+          preservedXmlFragments: [],
+        },
+        {
+          id: 'p2',
+          runs: [{ id: 'r3', text: 'Second.', preservedXmlFragments: [] }],
+          preservedXmlFragments: [],
+        },
+      ],
+    },
+  ],
+  changes: [
+    {
+      id: 'change-del',
+      ooxmlId: '0',
+      author: 'Sam Example',
+      date: '2026-12-24T15:40:00.000Z',
+      storyPartName: 'word/document.xml',
+      paragraphId: 'p1',
+      text: '30',
+      kind: 'delete',
+      elementName: 'del',
+      inlinePosition: {
+        beforeRunId: 'r2',
+        segments: [{ text: '30', deleted: true, author: 'Sam Example' }],
+      },
+    },
+    {
+      id: 'change-ins',
+      ooxmlId: '1',
+      author: 'Sam Example',
+      date: '2026-12-24T15:40:00.000Z',
+      storyPartName: 'word/document.xml',
+      paragraphId: 'p1',
+      text: '60',
+      kind: 'insert',
+      elementName: 'ins',
+      inlinePosition: {
+        beforeRunId: 'r2',
+        segments: [{ text: '60', deleted: false, author: 'Sam Example' }],
+      },
+    },
+  ],
+}
+
+describe('host review controls', () => {
+  it('renders the host review tools in the Review tab without an overflow menu', () => {
+    render(
+      <ScriboEditor
+        model={model}
+        reviewTools={[
+          <button type="button">Show changes</button>,
+          <button type="button">Add comment</button>,
+        ]}
+      />,
+    )
+    click(find('#ribbon-tab-review'))
+    const panel = find('#ribbon-panel-review')
+    expect(panel.textContent).toBe('Show changesAdd comment')
+    expect(document.querySelector('[data-ribbon-more]')).toBeNull()
+    setRibbonWidth(360)
+    expect(document.querySelector('[data-ribbon-more]')).toBeNull()
+    expect(panel.textContent).toBe('Show changesAdd comment')
+  })
+
+  it('marks the host changes as active and reports a chosen inline change to the host', () => {
+    const chosen: string[] = []
+    render(
+      <ScriboEditor
+        model={changedModel}
+        activeChangeIds={['change-del', 'change-ins']}
+        onSelectChange={(id) => chosen.push(id)}
+      />,
+    )
+    const spans = [
+      ...document.querySelectorAll<HTMLElement>('[data-inline-change]'),
+    ]
+    expect(spans.map((span) => span.getAttribute('aria-current'))).toEqual([
+      'true',
+      'true',
+    ])
+    click(find('[data-inline-change="change-del"]'))
+    expect(chosen).toEqual(['change-del'])
+    expect(document.querySelector('[aria-label="Side panel"]')).toBeNull()
+  })
+
+  it('shows the host review counts in the status bar', () => {
+    render(
+      <ScriboEditor
+        model={changedModel}
+        reviewCounts={{ changes: 3, comments: 2 }}
+      />,
+    )
+    expect(find('.scribo-status-item--changes').textContent).toBe(
+      '3 tracked changes',
+    )
+    expect(find('.scribo-status-item--comments').textContent).toBe('2 comments')
+  })
+
+  it('reveals a selection that spans paragraphs', () => {
+    let handle: import('./editor-selection').ScriboEditorHandle | null = null
+    const seen: (import('./editor-selection').EditorSelection | null)[] = []
+    render(
+      <ScriboEditor
+        model={changedModel}
+        ref={(node) => {
+          handle = node
+        }}
+        onSelectionChange={(selection) => {
+          seen.push(selection)
+        }}
+      />,
+    )
+    act(() => {
+      expect(
+        handle?.reveal({
+          paragraphId: 'p1',
+          from: 1,
+          to: 3,
+          endParagraphId: 'p2',
+          endOffset: 2,
+        }),
+      ).toBe(true)
+    })
+    expect(seen.at(-1)?.ranges).toHaveLength(2)
+    expect(seen.at(-1)?.text).toBe('ay in  days.\nSe')
+  })
+})
