@@ -126,6 +126,7 @@ type EditorRibbonProps = {
   showSidePanelToggle?: boolean
   formattingStrip?: readonly ReactNode[]
   reviewTools?: readonly ReactNode[]
+  defaultTab?: EditorMenuId
   layout?: ToolbarLayout
   onLayout?: (layout: ToolbarLayout) => void
 }
@@ -140,14 +141,17 @@ export function EditorRibbon({
   showSidePanelToggle = false,
   formattingStrip,
   reviewTools,
+  defaultTab,
   layout = 'ribbon',
   onLayout,
 }: EditorRibbonProps) {
-  const [selectedId, setSelectedId] = useState<EditorMenuId>(
-    menus.some((menu) => menu.id === DEFAULT_TAB_ID)
+  const [selectedId, setSelectedId] = useState<EditorMenuId>(() => {
+    if (defaultTab && menus.some((menu) => menu.id === defaultTab))
+      return defaultTab
+    return menus.some((menu) => menu.id === DEFAULT_TAB_ID)
       ? DEFAULT_TAB_ID
-      : (menus[0]?.id ?? DEFAULT_TAB_ID),
-  )
+      : (menus[0]?.id ?? DEFAULT_TAB_ID)
+  })
   const [shownLayout, setShownLayout] = useState<ToolbarLayout>(
     layout === 'hidden' ? 'ribbon' : layout,
   )

@@ -125,6 +125,7 @@ import {
   FORMATTING_PANEL_SHORTCUT,
   type EditorChromeActions,
   type EditorChromeProps,
+  type EditorMenuId,
 } from './editor-commands'
 import type { DocumentFindToolbar, DocumentFormatToolbar } from './ribbon-types'
 import { EditorFindBar, focusFindField } from './editor-find-bar'
@@ -411,6 +412,8 @@ export interface ScriboEditorProps {
   showTitle?: boolean
   /** Controls for the Review tab supplied by the host instead of the default review commands. */
   reviewTools?: readonly ReactNode[]
+  /** The ribbon tab open first. */
+  defaultTab?: EditorMenuId
   /** Tracked changes the host marks as chosen in the document. */
   activeChangeIds?: readonly string[]
   /** A tracked change was chosen in the document. */
@@ -467,6 +470,7 @@ export function ScriboEditor({
   statusBarText,
   showTitle = true,
   reviewTools,
+  defaultTab,
   activeChangeIds,
   onSelectChange,
   onMoveChange,
@@ -2101,6 +2105,7 @@ export function ScriboEditor({
           formattingPanel,
         })}
         reviewTools={reviewTools}
+        defaultTab={defaultTab}
         layout={toolbarLayout}
         onLayout={setToolbarLayout}
       />
