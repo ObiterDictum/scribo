@@ -1417,13 +1417,6 @@
     text-decoration-color: var(--scribo-track-property);
   }
 
-  [data-inline-change][aria-current='true'] {
-    outline: 2px solid var(--scribo-ring);
-    outline-offset: 1px;
-    border-radius: 3px;
-    z-index: 2;
-  }
-
   [data-inline-change] :is([data-inline-change]) {
     position: relative;
     z-index: 10;
@@ -3171,6 +3164,13 @@
     min-width: 0;
     padding-right: 2px;
   }
+  .scribo-ribbon-actions .scribo-all-commands {
+    width: auto;
+  }
+
+  .scribo-ribbon-actions .scribo-ctrl-k-icon {
+    display: none;
+  }
 
   .scribo-ribbon-actions > * {
     flex-shrink: 0;
@@ -3240,8 +3240,19 @@
       display: none;
     }
 
-    .scribo-ribbon-actions span:has(> .scribo-ctrl-k) {
+    .scribo-ribbon-actions .scribo-ctrl-k {
       display: none;
+    }
+
+    .scribo-ribbon-actions .scribo-ctrl-k-icon {
+      display: inline-flex;
+    }
+
+    .scribo-ribbon-actions .scribo-all-commands {
+      width: 44px;
+      min-height: 44px;
+      justify-content: center;
+      padding: 0;
     }
   }
 
