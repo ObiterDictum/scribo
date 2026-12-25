@@ -2,7 +2,11 @@ import { act, type ReactNode } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { JSDOM } from 'jsdom'
-import type { DocumentModelWire } from '@scribo/contracts'
+import type {
+  DocumentImportedComment,
+  DocumentModelWire,
+} from '@scribo/contracts'
+import { emptyEditorState, emptyFormatDrafts } from '@scribo/core'
 
 const model: DocumentModelWire = {
   version: 1,
@@ -112,6 +116,7 @@ Object.assign(globalThis, {
 })
 const { createRoot } = await import('react-dom/client')
 const { ScriboEditor } = await import('./scribo-editor')
+const { useComments } = await import('./use-comments')
 
 let root: Root
 
@@ -531,5 +536,80 @@ describe('host review controls', () => {
     })
     expect(seen.at(-1)?.ranges).toHaveLength(2)
     expect(seen.at(-1)?.text).toBe('ay in  days.\nSe')
+  })
+})
+
+function ExternalCommentsProbe({
+  comments,
+  activeCommentId,
+}: {
+  comments: DocumentImportedComment[]
+  activeCommentId?: string
+}) {
+  const marks = useComments({
+    model,
+    editorState: emptyEditorState(),
+    formatDrafts: emptyFormatDrafts,
+    workingCopy: undefined,
+    readOnly: true,
+    author: 'Sam Example',
+    trackChanges: false,
+    caret: null,
+    chosen: [],
+    onStaged: () => undefined,
+    onNotice: () => undefined,
+    onOpen: () => undefined,
+    externalComments: comments,
+    activeCommentId,
+  }).marks
+  return <pre data-marks>{JSON.stringify(marks)}</pre>
+}
+
+const externalComment: DocumentImportedComment = {
+  id: 'comment-1',
+  ooxmlId: null,
+  author: 'Alex Example',
+  createdAt: '2026-01-01T00:00:00Z',
+  body: 'Check this wording',
+  bodyTruncated: false,
+  paraId: 'p1',
+  anchor: { paragraphId: 'p1', startOffset: 0, endOffset: 8 },
+  resolved: false,
+  parentId: null,
+}
+
+describe('external comment marks', () => {
+  it('marks open host comments and marks the chosen one active', () => {
+    render(
+      <ExternalCommentsProbe
+        comments={[
+          externalComment,
+          {
+            ...externalComment,
+            id: 'comment-resolved',
+            anchor: { paragraphId: 'p1', startOffset: 8, endOffset: 15 },
+            resolved: true,
+          },
+        ]}
+      />,
+    )
+    const marks = JSON.parse(find('[data-marks]').textContent ?? '[]') as {
+      id: string
+      active: boolean
+    }[]
+    expect(marks.map((mark) => [mark.id, mark.active])).toEqual([
+      ['comment-1', false],
+    ])
+    render(
+      <ExternalCommentsProbe
+        comments={[externalComment]}
+        activeCommentId="comment-1"
+      />,
+    )
+    expect(
+      JSON.parse(find('[data-marks]').textContent ?? '[]').map(
+        (mark: { id: string; active: boolean }) => [mark.id, mark.active],
+      ),
+    ).toEqual([['comment-1', true]])
   })
 })

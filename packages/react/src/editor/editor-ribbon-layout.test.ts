@@ -154,6 +154,27 @@ describe('ribbon container layout', () => {
     expect(6 * minTabWidth + 5 * tabsGap).toBeLessThanOrEqual(320 - 24)
   })
 
+  it('marks active tracked changes with the accent outline and hides the command hint in narrow ribbons', () => {
+    const activeChange = scoped.find(
+      (rule) => rule.prelude === "[data-inline-change][aria-current='true']",
+    )
+    expect(declarations(activeChange?.body ?? '').outline).toBe(
+      '2px solid var(--scribo-ring)',
+    )
+    const activeTab = scoped.find(
+      (rule) => rule.prelude === ".scribo-ribbon-tab[aria-selected='true']",
+    )
+    const activeTabStyle = declarations(activeTab?.body ?? '')
+    expect(activeTabStyle['border-bottom-color']).toBe('var(--scribo-accent)')
+    expect(activeTabStyle.color).toBe('var(--scribo-accent)')
+    const narrow = scoped.find(
+      (rule) =>
+        rule.prelude === '@container scribo-ribbon (max-width: 420px)' &&
+        rule.body.includes('.scribo-ctrl-k'),
+    )
+    expect(narrow?.body).toContain('display: none')
+  })
+
   const chromiumCheck = resolveChromium()
   const requireChromium = process.env.SCRIBO_REQUIRE_CHROMIUM === '1'
 

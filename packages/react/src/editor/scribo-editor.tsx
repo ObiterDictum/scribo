@@ -14,6 +14,7 @@ import {
 import {
   normaliseEditText,
   type DocumentEditOperation,
+  type DocumentImportedComment,
   type DocumentModelWire,
 } from '@scribo/contracts'
 import {
@@ -422,6 +423,10 @@ export interface ScriboEditorProps {
   onMoveChange?: (fromChangeId: string, direction: -1 | 1) => void
   /** A comment mark was chosen in the document. */
   onSelectComment?: (commentId: string) => void
+  /** Comments supplied by the host to mark in the document. */
+  externalComments?: readonly DocumentImportedComment[]
+  /** The comment the host marks as chosen. */
+  activeCommentId?: string
   /** Status-bar review counts when the host keeps or groups the review itself. */
   reviewCounts?: { readonly changes: number; readonly comments: number }
   /** Called when the caret or selection moves, with null once nothing in the document is chosen. */
@@ -475,6 +480,8 @@ export function ScriboEditor({
   onSelectChange,
   onMoveChange,
   onSelectComment,
+  externalComments,
+  activeCommentId,
   reviewCounts,
   onSelectionChange,
   ref,
@@ -1503,6 +1510,8 @@ export function ScriboEditor({
     },
     onNotice: setNotice,
     onOpen: () => setReviewPanel('comments'),
+    externalComments,
+    activeCommentId,
   })
   const cleanCommentMarks = useMemo(
     () =>
@@ -1510,10 +1519,14 @@ export function ScriboEditor({
       commentMarks(
         clean.model,
         EMPTY_EDITOR_STATE,
-        commentThreads(clean.model),
-        comments.active?.comment.id,
+        commentThreads(
+          externalComments
+            ? { ...clean.model, comments: [...externalComments] }
+            : clean.model,
+        ),
+        activeCommentId ?? comments.active?.comment.id,
       ),
-    [clean, comments.active],
+    [clean, comments.active, externalComments, activeCommentId],
   )
   const commentAt = useCommentMarks(
     deskRef,
