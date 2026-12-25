@@ -128,7 +128,7 @@ describe('ribbon container layout', () => {
     expect(tabs['border-bottom']).toBe('1px solid #e2e5ea')
     expect(tab.flex).toBe('0 0 auto')
     expect(tab['min-width']).toBe('44px')
-    expect(tab.padding).toBe('0 8px')
+    expect(tab.padding).toBe('0 4px')
 
     const firstGroup = narrow.find((rule) =>
       rule.prelude.includes('.scribo-ribbon-group:first-child'),
@@ -142,7 +142,7 @@ describe('ribbon container layout', () => {
     )
     expect(panel.padding).toBe('0 12px')
 
-    // Six tabs at their 44px touch width and 8px side padding fit a 320px
+    // Six tabs at their 44px touch width and narrow side padding fit a 320px
     // editor pane, so no tab is clipped or hidden under the actions.
     const minTabWidth = Number.parseFloat(tab['min-width'] ?? '0')
     const tabsGap = Number.parseFloat(
