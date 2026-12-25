@@ -252,7 +252,7 @@ function isItalicTitle(source: CitationSource) {
 const INTRODUCED = /^(?:re|ex p)\s/iu
 
 /** The name a case goes by once it has been cited in full. */
-export function caseShortName(name: string) {
+function caseShortName(name: string) {
   const nickname = /\((The [^()]+)\)\s*$/u.exec(name)?.[1]
   if (nickname) return nickname
   const review = /^R \(([^()]+)\) v /u.exec(name)?.[1]

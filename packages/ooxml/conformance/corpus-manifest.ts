@@ -6,7 +6,7 @@ export type ConformanceCorpusProfileId =
   | 'sections-notes-headers-footers'
   | 'tables-fields-bundle'
 
-export type ConformanceProvenance = {
+type ConformanceProvenance = {
   readonly note: string
   readonly author: 'Scribo conformance generator'
   readonly externalSources: readonly string[]

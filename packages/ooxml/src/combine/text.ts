@@ -15,7 +15,7 @@ type Hunk = { start: number; end: number; from: number; to: number }
 const MAX_CELLS = 9_000_000
 
 /** Where two lists differ, by the longest run they have in common. */
-export function differences(
+function differences(
   base: readonly string[],
   other: readonly string[],
 ): Hunk[] {

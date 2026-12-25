@@ -1,0 +1,10 @@
+{
+  // Published packages keep their package.json entry exports as public API.
+  "includeEntryExports": false,
+  // The private playground workspace is internal, so its entry exports are checked too.
+  "workspaces": {
+    "packages/playground": {
+      "includeEntryExports": true,
+    },
+  },
+}

@@ -37,7 +37,7 @@ function joined(items: readonly string[]) {
 export const recipientsOf = ({ recipients }: Pick<SentSummary, 'recipients'>) =>
   joined(recipients)
 
-export function sentWhat({ included, versionIds }: SentSummary) {
+function sentWhat({ included, versionIds }: SentSummary) {
   if (included === 'document') return ''
   return included === 'full-history'
     ? ', with the full history'

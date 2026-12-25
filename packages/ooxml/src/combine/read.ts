@@ -72,7 +72,7 @@ export function viewPart(
   }
 }
 
-export function childrenOf(view: PartView, element: XmlElement) {
+function childrenOf(view: PartView, element: XmlElement) {
   return view.children.get(element) ?? []
 }
 
@@ -216,7 +216,7 @@ const REVISION_NAMES =
   /^(?:ins|del|moveFrom|moveTo|cellIns|cellDel|cellMerge|\w+Change)$/u
 
 /** The same for two elements Word would show the same way. */
-export function meaning(view: PartView, element: XmlElement): string {
+function meaning(view: PartView, element: XmlElement): string {
   const isRevision =
     isWord(element, element.localName) && REVISION_NAMES.test(element.localName)
   const attributes = element.attributes
@@ -247,7 +247,7 @@ export type Properties = ReadonlyMap<string, Property>
 
 const NO_PROPERTIES: Properties = new Map()
 
-export function propertiesIn(
+function propertiesIn(
   view: PartView,
   element: XmlElement | undefined,
 ): Properties {
@@ -376,7 +376,7 @@ function checksum(bytes: Uint8Array) {
   return sum >>> 0
 }
 
-export function readParagraph(node: Node): Paragraph {
+function readParagraph(node: Node): Paragraph {
   const { view, element: paragraph } = node
   const atoms: Atom[] = []
   const markers: Marker[] = []
@@ -573,7 +573,7 @@ export function paragraphOf(node: Node): Paragraph {
   return paragraph
 }
 
-export function look(properties: Properties) {
+function look(properties: Properties) {
   return [...properties]
     .flatMap(([name, property]) =>
       property.meaning === '' ? [] : [`${name}${property.meaning}`],

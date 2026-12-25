@@ -76,7 +76,7 @@ function lineAt(lines: WrappedLine[], offset: number): number {
 }
 
 /** The text position nearest a point, measured on the painted lines. */
-export function paintedOffsetAt(
+function paintedOffsetAt(
   overlay: HTMLElement,
   lines: WrappedLine[],
   clientX: number,

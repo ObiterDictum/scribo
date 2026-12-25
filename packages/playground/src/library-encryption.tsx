@@ -27,7 +27,7 @@ export type OpenLibraryState = Extract<LibraryState, { isLocked: false }>
 const DAY = 24 * 60 * 60 * 1_000
 
 /** A drive that is only away for a while is nothing to bother anyone with. */
-export const isBehind = ({ problem, completedAt }: BackupState) =>
+const isBehind = ({ problem, completedAt }: BackupState) =>
   problem !== null &&
   (completedAt === null || Date.now() - Date.parse(completedAt) > DAY)
 
