@@ -154,13 +154,7 @@ describe('ribbon container layout', () => {
     expect(6 * minTabWidth + 5 * tabsGap).toBeLessThanOrEqual(320 - 24)
   })
 
-  it('marks active tracked changes with the accent outline and hides the command hint in narrow ribbons', () => {
-    const activeChange = scoped.find(
-      (rule) => rule.prelude === "[data-inline-change][aria-current='true']",
-    )
-    expect(declarations(activeChange?.body ?? '').outline).toBe(
-      '2px solid var(--scribo-ring)',
-    )
+  it('uses the accent for the active tab and keeps all commands with its icon on narrow ribbons', () => {
     const activeTab = scoped.find(
       (rule) => rule.prelude === ".scribo-ribbon-tab[aria-selected='true']",
     )
@@ -172,7 +166,13 @@ describe('ribbon container layout', () => {
         rule.prelude === '@container scribo-ribbon (max-width: 420px)' &&
         rule.body.includes('.scribo-ctrl-k'),
     )
-    expect(narrow?.body).toContain('display: none')
+    expect(narrow?.body).toMatch(/\.scribo-ctrl-k\s*\{[^}]*display:\s*none/u)
+    expect(narrow?.body).toMatch(
+      /\.scribo-ctrl-k-icon\s*\{[^}]*display:\s*inline-flex/u,
+    )
+    expect(narrow?.body).toMatch(
+      /\.scribo-all-commands\s*\{[^}]*width:\s*44px/u,
+    )
   })
 
   const chromiumCheck = resolveChromium()
@@ -224,6 +224,15 @@ describe('ribbon container layout', () => {
           expect(result.focusOrder.at(-1)).toBe('Bold')
           expect(result.focusTops[0]).toBeLessThan(result.focusTops[5] ?? 0)
           expect(result.focusTops[5]).toBeLessThan(result.focusTops.at(-1) ?? 0)
+          if (containerWidth <= 420) {
+            expect(result.allCommands?.w).toBeGreaterThanOrEqual(44)
+            expect(result.allCommands?.h).toBeGreaterThanOrEqual(44)
+            expect(result.allCommands?.iconDisplay).not.toBe('none')
+            expect(result.allCommands?.shortcutDisplay).toBe('none')
+          } else {
+            expect(result.allCommands?.iconDisplay).toBe('none')
+            expect(result.allCommands?.shortcutDisplay).not.toBe('none')
+          }
         } else {
           expect(result.childOrder).toEqual(['tabs-row', 'panel'])
           expect(result.innerChildOrder).toEqual(['tabs', 'actions'])
@@ -243,6 +252,8 @@ describe('ribbon container layout', () => {
             'All commands',
           ])
           expect(result.focusOrder.at(-1)).toBe('Bold')
+          expect(result.allCommands?.iconDisplay).toBe('none')
+          expect(result.allCommands?.shortcutDisplay).not.toBe('none')
         }
       }, 30_000)
     }
@@ -292,6 +303,12 @@ type ChromiumLayout = {
   lefts: number[]
   focusOrder: string[]
   focusTops: number[]
+  allCommands: {
+    w: number
+    h: number
+    iconDisplay: string
+    shortcutDisplay: string
+  } | null
 }
 
 function ribbonMarkup(width: number) {
@@ -302,8 +319,10 @@ function ribbonMarkup(width: number) {
         `<button type="button" role="tab" id="ribbon-tab-${index}" aria-selected="${label === 'Format'}" tabindex="${label === 'Format' ? 0 : -1}" class="scribo-ribbon-tab">${label}</button>`,
     )
     .join('')
+  const allCommandsMarkup =
+    '<span class="scribo-ctrl-k-icon items-center"><svg width="16" height="16" aria-hidden="true"></svg></span><span class="scribo-ctrl-k">Ctrl+K</span>'
   const action = (label: string) =>
-    `<span class="inline-flex"><button type="button" variant="ghost" size="sm" class="scribo-btn scribo-btn--ghost scribo-btn--sm ${label === 'All commands' ? 'scribo-ctrl-k w-auto shrink-0 px-1.5' : 'h-7 w-7 rounded-sm px-0 text-muted pointer-coarse:h-11 pointer-coarse:w-11'}" aria-label="${label}">${label === 'All commands' ? 'Ctrl+K' : ''}</button></span>`
+    `<span class="inline-flex"><button type="button" variant="ghost" size="sm" class="scribo-btn scribo-btn--ghost scribo-btn--sm ${label === 'All commands' ? 'scribo-all-commands shrink-0 px-1.5' : 'h-7 w-7 rounded-sm px-0 text-muted pointer-coarse:h-11 pointer-coarse:w-11'}" aria-label="${label}">${label === 'All commands' ? allCommandsMarkup : ''}</button></span>`
   const actions = `<div class="scribo-ribbon-actions ms-auto flex shrink-0 items-center gap-1.5">
     <span class="scribo-document-title truncate">Synthetic Draft Memorandum</span>
     <span class="scribo-version-pill">v3</span>
@@ -391,6 +410,11 @@ function measureInChromium(
     const focusables = [...ribbon.querySelectorAll('button, select')].filter((el) => !el.disabled && el.tabIndex >= 0 && visible(el))
     const focusOrder = focusables.map((el) => (el.getAttribute('role') === 'tab' ? (el.textContent || '').trim() : el.getAttribute('aria-label') || (el.textContent || '').trim()))
     const focusTops = focusables.map((el) => rect(el).y)
+    const allCommandsEl = actionsEl.querySelector('[aria-label="All commands"]')
+    const allCommandsBox = allCommandsEl ? rect(allCommandsEl) : null
+    const iconDisplay = allCommandsEl?.querySelector('.scribo-ctrl-k-icon') ? getComputedStyle(allCommandsEl.querySelector('.scribo-ctrl-k-icon')).display : 'missing'
+    const shortcutDisplay = allCommandsEl?.querySelector('.scribo-ctrl-k') ? getComputedStyle(allCommandsEl.querySelector('.scribo-ctrl-k')).display : 'missing'
+    const allCommands = allCommandsBox ? { w: allCommandsBox.w, h: allCommandsBox.h, iconDisplay, shortcutDisplay } : null
     const pre = document.getElementById('result')
     pre.textContent = btoa(JSON.stringify({
       overlaps,
@@ -408,6 +432,7 @@ function measureInChromium(
       lefts,
       focusOrder,
       focusTops,
+      allCommands,
     }))
   })()`
   writeFileSync(

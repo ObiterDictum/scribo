@@ -605,13 +605,22 @@ function AllCommands({ onOpenPalette }: { onOpenPalette: () => void }) {
       hint={`All commands (${shortcut})`}
       keyshortcuts={shortcutAttribute(ALL_COMMANDS_SHORTCUT, isMac)}
       onClick={onOpenPalette}
-      className="scribo-ctrl-k w-auto shrink-0 px-1.5"
+      className="scribo-all-commands shrink-0 px-1.5"
       icon={
-        isMac ? (
-          <Command size={16} aria-hidden />
-        ) : (
-          <KeyboardHint aria-hidden>{shortcut}</KeyboardHint>
-        )
+        <>
+          <span
+            className={
+              isMac ? 'inline-flex' : 'scribo-ctrl-k-icon items-center'
+            }
+          >
+            <Command size={16} aria-hidden />
+          </span>
+          {isMac ? null : (
+            <KeyboardHint className="scribo-ctrl-k" aria-hidden>
+              {shortcut}
+            </KeyboardHint>
+          )}
+        </>
       }
     />
   )
