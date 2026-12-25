@@ -1417,6 +1417,13 @@
     text-decoration-color: var(--scribo-track-property);
   }
 
+  [data-inline-change][aria-current='true'] {
+    outline: 2px solid var(--scribo-ring);
+    outline-offset: 1px;
+    border-radius: 3px;
+    z-index: 2;
+  }
+
   [data-inline-change] :is([data-inline-change]) {
     position: relative;
     z-index: 10;
@@ -3144,14 +3151,14 @@
   }
 
   .scribo-ribbon-tab[aria-selected='true'] {
-    border-bottom-color: #2563eb;
+    border-bottom-color: var(--scribo-accent);
     background: transparent;
-    color: #2563eb;
+    color: var(--scribo-accent);
     font-weight: 600;
   }
 
   .scribo-ribbon-tab:focus-visible {
-    outline: 2px solid #2563eb;
+    outline: 2px solid var(--scribo-ring);
     outline-offset: -2px;
   }
 
@@ -3230,6 +3237,10 @@
 
   @container scribo-ribbon (max-width: 420px) {
     .scribo-ribbon-actions .scribo-ribbon-divider {
+      display: none;
+    }
+
+    .scribo-ribbon-actions span:has(> .scribo-ctrl-k) {
       display: none;
     }
   }
@@ -3636,6 +3647,7 @@
 
   ::highlight(scribo-comment-active) {
     background-color: var(--scribo-comment-mark-active);
+    text-decoration: underline;
   }
 
   .scribo-link-button {
