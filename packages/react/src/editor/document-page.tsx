@@ -1,13 +1,11 @@
 import { useRef, type ReactNode, type RefObject } from 'react'
 import { documentPrintPageRule } from '@scribo/core'
 import { A4_HEIGHT_PX, A4_WIDTH_PX } from '@scribo/core'
-import { useSplitDeskMetrics } from './matter-split-scale'
 
 export function DocumentDesk({
   children,
   overlay,
   deskRef,
-  paperWidth = null,
   horizontalScroll = true,
   paddingX = 12,
 }: {
@@ -19,7 +17,6 @@ export function DocumentDesk({
   paddingX?: number
 }) {
   const ownRef = useRef<HTMLDivElement>(null)
-  useSplitDeskMetrics(deskRef ?? ownRef, paperWidth)
   return (
     <div
       ref={deskRef ?? ownRef}

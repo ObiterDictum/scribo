@@ -9,21 +9,21 @@ export type RunSummary = {
   readonly hyperlinkTarget?: string
 }
 
-export type ParagraphSummary = {
+type ParagraphSummary = {
   readonly id: string
   readonly styleId?: string
   readonly text: string
   readonly runs: readonly RunSummary[]
 }
 
-export type StorySummary = {
+type StorySummary = {
   readonly kind: DocumentStoryWire['kind']
   readonly partName: string
   readonly paragraphCount: number
   readonly textLength: number
 }
 
-export type DocumentCounts = {
+type DocumentCounts = {
   readonly paragraphs: number
   readonly tables: number
   readonly comments: number

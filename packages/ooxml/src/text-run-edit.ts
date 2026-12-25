@@ -133,7 +133,7 @@ function tabReplacements(
   }))
 }
 
-export function textBreakReplacements(
+function textBreakReplacements(
   anchor: TextRunAnchor,
   origin: number,
 ): OverlayReplacement[] {
@@ -154,7 +154,7 @@ export function wordRunInnerTextXml(prefix: string, text: string) {
     .join('')
 }
 
-export function lineBreakRunReplacements(
+function lineBreakRunReplacements(
   anchor: TextRunAnchor,
   text: string,
   source: string,

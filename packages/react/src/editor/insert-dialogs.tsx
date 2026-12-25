@@ -145,7 +145,7 @@ export function LinkDialog({
 }
 
 /** People leave out `https://` and `mailto:`; a link needs them. */
-export function linkTarget(address: string) {
+function linkTarget(address: string) {
   const typed = address.trim()
   if (!typed) return undefined
   const full = /^[a-z][a-z\d+.-]*:/iu.test(typed)

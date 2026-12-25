@@ -56,7 +56,7 @@ import {
 import { useBehindModal } from './use-behind-modal'
 import { useFormattingPanelPlacement } from './use-formatting-panel-placement'
 
-export const FONT_FAMILY_NAMES = [
+const FONT_FAMILY_NAMES = [
   'Calibri',
   'Arial',
   'Georgia',
@@ -74,7 +74,7 @@ export const FONT_FAMILY_OPTIONS = FONT_FAMILY_NAMES.map((name) => ({
   label: name,
 }))
 
-export const FONT_SIZE_POINTS = [
+const FONT_SIZE_POINTS = [
   '8',
   '9',
   '10',

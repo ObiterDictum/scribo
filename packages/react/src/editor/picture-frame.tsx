@@ -37,15 +37,6 @@ export type PictureInteraction = {
   onResize: (target: PictureTarget, size: PictureSize) => void
 }
 
-export function paintedPictureSize(runId: string): PictureSize | undefined {
-  const node = document.querySelector(`[data-picture-run-id="${runId}"]`)
-  if (!(node instanceof HTMLElement)) return undefined
-  const widthPx = Number.parseFloat(node.style.width)
-  const heightPx = Number.parseFloat(node.style.height)
-  if (!(widthPx > 0) || !(heightPx > 0)) return undefined
-  return { widthPx, heightPx }
-}
-
 type Drag = {
   corner: Corner
   startX: number

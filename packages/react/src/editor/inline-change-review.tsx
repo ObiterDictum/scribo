@@ -24,7 +24,7 @@ const BREAK_LABELS = new Map([
   ['\u21e5', 'Column break'],
 ])
 
-export function labelledBreaks(text: string) {
+function labelledBreaks(text: string) {
   return markBreaks(text)
     .split(/([\u21df\u21e5])/u)
     .map((part, index) => {

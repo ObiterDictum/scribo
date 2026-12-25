@@ -13,16 +13,15 @@ import {
   type HTMLAttributes,
   type InputHTMLAttributes,
   type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEventHandler,
   type ReactElement,
   type ReactNode,
   type Ref,
   type RefObject,
 } from 'react'
-import { ArrowsInSimple, ArrowsOutSimple, CaretDown, X } from './icons'
+import { CaretDown, X } from './icons'
 import { cn } from './cn'
 
-export type RenderProp =
+type RenderProp =
   | ReactElement
   | ((
       props: Record<string, unknown>,
@@ -269,7 +268,7 @@ export interface ButtonProps extends Omit<
   'data-testid'?: string
 }
 
-export function buttonClassName({
+function buttonClassName({
   variant = 'primary',
   size = 'md',
   loading = false,
@@ -349,30 +348,6 @@ export function Button({
   )
 }
 
-export type BadgeTone =
-  'neutral' | 'brand' | 'info' | 'success' | 'warning' | 'danger'
-
-export interface BadgeProps extends Omit<
-  HTMLAttributes<HTMLSpanElement>,
-  'children'
-> {
-  tone?: BadgeTone
-  children: ReactNode
-}
-
-export function Badge({
-  tone = 'neutral',
-  className,
-  children,
-  ...props
-}: BadgeProps) {
-  return (
-    <span data-tone={tone} className={cn('scribo-badge', className)} {...props}>
-      {children}
-    </span>
-  )
-}
-
 export interface InputProps extends Omit<
   InputHTMLAttributes<HTMLInputElement>,
   'children'
@@ -440,7 +415,7 @@ export function Input({
   )
 }
 
-export interface SelectOption {
+interface SelectOption {
   value: string
   label: string
 }
@@ -551,79 +526,7 @@ export function KeyboardHint({
   return <kbd className={cn('scribo-kbd', className)} {...props} />
 }
 
-export interface EmptyStateProps {
-  title: ReactNode
-  body?: ReactNode
-  icon?: ReactNode
-  action?: ReactNode
-  className?: string
-}
-
-export function EmptyState({
-  title,
-  body,
-  icon,
-  action,
-  className,
-}: EmptyStateProps) {
-  return (
-    <div className={cn('scribo-empty', className)}>
-      {icon ? <div className="scribo-empty-icon">{icon}</div> : null}
-      <div className="scribo-empty-copy">
-        <h2 className="scribo-empty-title">{title}</h2>
-        {body ? <p className="scribo-empty-body">{body}</p> : null}
-      </div>
-      {action ? <div className="scribo-empty-action">{action}</div> : null}
-    </div>
-  )
-}
-
-export const FORMER_MEMBER_MARKER = '(former member)'
-
-export type PersonSummary = { name: string; formerMember?: boolean }
-
-export function formerMemberName(name: string, formerMember?: boolean) {
-  return formerMember ? `${name} ${FORMER_MEMBER_MARKER}` : name
-}
-
-export function PersonName({
-  person,
-  className,
-}: {
-  person: PersonSummary
-  className?: string
-}) {
-  return (
-    <span className={className}>
-      {person.name}
-      {person.formerMember ? (
-        <span className="scribo-person-former"> {FORMER_MEMBER_MARKER}</span>
-      ) : null}
-    </span>
-  )
-}
-
 export type PanelPosition = { x: number; y: number }
-
-export interface PanelPopout {
-  mode: 'docked' | 'floating'
-  position: PanelPosition
-  onToggle: () => void
-  onMove: (position: PanelPosition) => void
-  canFloat: boolean
-  minTop?: number
-}
-
-export interface DockedPanelProps {
-  title: ReactNode
-  titleText?: string
-  onClose: () => void
-  action?: ReactNode
-  footer?: ReactNode
-  children: ReactNode
-  className?: string
-  popout?: PanelPopout
-}
 
 export function clampPanelPosition(
   position: PanelPosition,
@@ -637,182 +540,6 @@ export function clampPanelPosition(
     x: Math.min(Math.max(8, Math.round(position.x)), maxX),
     y: Math.min(Math.max(minTop, Math.round(position.y)), maxY),
   }
-}
-
-export function DockedPanel({
-  title,
-  titleText,
-  onClose,
-  action,
-  footer,
-  children,
-  className,
-  popout,
-}: DockedPanelProps) {
-  const name = titleText ?? (typeof title === 'string' ? title : undefined)
-  const panelRef = useRef<HTMLElement>(null)
-  const drag = useRef<{
-    pointerId: number
-    startX: number
-    startY: number
-    origin: PanelPosition
-  } | null>(null)
-  const floating = popout?.mode === 'floating'
-
-  const move = (next: PanelPosition) => {
-    if (!popout) return
-    const rect = panelRef.current?.getBoundingClientRect()
-    popout.onMove(
-      clampPanelPosition(
-        next,
-        { width: window.innerWidth, height: window.innerHeight },
-        {
-          width: rect?.width ?? 380,
-          height: rect?.height ?? 480,
-        },
-        popout.minTop,
-      ),
-    )
-  }
-
-  const titleNode = <h2 className="scribo-panel-title">{title}</h2>
-
-  return (
-    <aside
-      ref={panelRef}
-      data-docked-panel
-      data-panel-mode={floating ? 'floating' : 'docked'}
-      aria-label={name}
-      style={
-        floating && popout
-          ? { left: popout.position.x, top: popout.position.y }
-          : undefined
-      }
-      className={cn(
-        'scribo-panel',
-        floating && 'scribo-panel--floating',
-        className,
-      )}
-    >
-      <div
-        className={cn(
-          'scribo-panel-header',
-          floating && 'scribo-panel-header--floating',
-        )}
-        onPointerDown={
-          floating
-            ? (event) => {
-                if ((event.target as HTMLElement).closest('button')) return
-                if (!popout) return
-                drag.current = {
-                  pointerId: event.pointerId,
-                  startX: event.clientX,
-                  startY: event.clientY,
-                  origin: popout.position,
-                }
-                event.currentTarget.setPointerCapture(event.pointerId)
-              }
-            : undefined
-        }
-        onPointerMove={
-          floating
-            ? (event) => {
-                const state = drag.current
-                if (!state || state.pointerId !== event.pointerId) return
-                move({
-                  x: state.origin.x + event.clientX - state.startX,
-                  y: state.origin.y + event.clientY - state.startY,
-                })
-              }
-            : undefined
-        }
-        onPointerUp={
-          floating
-            ? (event) => {
-                if (drag.current?.pointerId !== event.pointerId) return
-                drag.current = null
-                event.currentTarget.releasePointerCapture(event.pointerId)
-              }
-            : undefined
-        }
-        onPointerCancel={
-          floating
-            ? () => {
-                drag.current = null
-              }
-            : undefined
-        }
-      >
-        {floating ? (
-          <div
-            tabIndex={0}
-            role="group"
-            aria-label={`Move ${name ?? 'panel'} panel: arrow keys move it, Shift moves further`}
-            className="scribo-panel-title-wrap"
-            onKeyDown={(event: ReactKeyboardEvent<HTMLDivElement>) => {
-              const step = event.shiftKey ? 64 : 16
-              const delta =
-                event.key === 'ArrowLeft'
-                  ? { x: -step, y: 0 }
-                  : event.key === 'ArrowRight'
-                    ? { x: step, y: 0 }
-                    : event.key === 'ArrowUp'
-                      ? { x: 0, y: -step }
-                      : event.key === 'ArrowDown'
-                        ? { x: 0, y: step }
-                        : null
-              if (!delta || !popout) return
-              event.preventDefault()
-              move({
-                x: popout.position.x + delta.x,
-                y: popout.position.y + delta.y,
-              })
-            }}
-          >
-            {titleNode}
-          </div>
-        ) : (
-          <div className="scribo-panel-title-wrap">{titleNode}</div>
-        )}
-        <div className="scribo-panel-actions">
-          {action}
-          {popout?.canFloat ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="scribo-panel-action-btn"
-              aria-label={
-                floating
-                  ? `Dock ${name ?? 'panel'}`
-                  : `Pop out ${name ?? 'panel'}`
-              }
-              aria-pressed={floating}
-              onClick={popout.onToggle}
-              iconStart={
-                floating ? (
-                  <ArrowsInSimple size={14} aria-hidden={true} />
-                ) : (
-                  <ArrowsOutSimple size={14} aria-hidden={true} />
-                )
-              }
-            >
-              {floating ? 'Dock' : 'Pop out'}
-            </Button>
-          ) : null}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="scribo-panel-action-btn scribo-panel-close-btn"
-            aria-label={name ? `Close ${name}` : 'Close panel'}
-            onClick={onClose}
-            iconStart={<X size={14} aria-hidden={true} />}
-          />
-        </div>
-      </div>
-      <div className="scribo-panel-body">{children}</div>
-      {footer ? <div className="scribo-panel-footer">{footer}</div> : null}
-    </aside>
-  )
 }
 
 interface TooltipContextValue {
@@ -940,267 +667,6 @@ export function TooltipContent({
     >
       {children}
     </div>
-  )
-}
-
-interface MenuContextValue {
-  open: boolean
-  setOpen: (next: boolean, details?: OpenChangeDetails) => void
-  triggerRef: RefObject<HTMLElement | null>
-  contentId: string
-}
-
-const MenuContext = createContext<MenuContextValue | null>(null)
-
-function useMenuContext() {
-  const value = useContext(MenuContext)
-  if (!value) {
-    throw new Error('Menu parts must be rendered inside <Menu>')
-  }
-  return value
-}
-
-export interface MenuProps {
-  children?: ReactNode
-  open?: boolean
-  defaultOpen?: boolean
-  onOpenChange?: OpenChangeHandler
-}
-
-export function Menu({
-  children,
-  open: controlledOpen,
-  defaultOpen = false,
-  onOpenChange,
-}: MenuProps) {
-  const { open, setOpen } = useOpenState({
-    open: controlledOpen,
-    defaultOpen,
-    onOpenChange,
-  })
-  const triggerRef = useRef<HTMLElement | null>(null)
-  const id = useId()
-  const contentId = `${id}-menu`
-  return (
-    <MenuContext.Provider value={{ open, setOpen, triggerRef, contentId }}>
-      {children}
-    </MenuContext.Provider>
-  )
-}
-
-export interface MenuTriggerProps extends Omit<
-  ButtonHTMLAttributes<HTMLButtonElement>,
-  'children'
-> {
-  render?: RenderProp
-  children?: ReactNode
-  ref?: Ref<HTMLElement>
-}
-
-export function MenuTrigger({
-  render,
-  children,
-  className,
-  ref,
-  ...rest
-}: MenuTriggerProps) {
-  const { open, setOpen, triggerRef, contentId } = useMenuContext()
-  const mergedRef = useMergedRef<HTMLElement>(ref, triggerRef)
-  const ownProps: Record<string, unknown> = {
-    ...rest,
-    ref: mergedRef,
-    className,
-    children,
-    'aria-haspopup': 'menu',
-    'aria-expanded': open,
-    'aria-controls': open ? contentId : undefined,
-    'data-popup-open': open || undefined,
-    onClick: chain(rest.onClick, () =>
-      setOpen(!open, { reason: 'trigger-press' }),
-    ),
-    onKeyDown: chain(
-      rest.onKeyDown,
-      (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-        event.preventDefault()
-        setOpen(true, { reason: 'trigger-key' })
-      },
-    ),
-  }
-  return mergeRender(render, <button type="button" />, ownProps)
-}
-
-export interface MenuContentProps extends Omit<
-  HTMLAttributes<HTMLDivElement>,
-  'children'
-> {
-  align?: 'start' | 'center' | 'end'
-  children?: ReactNode
-  ref?: Ref<HTMLDivElement>
-}
-
-export function MenuContent({
-  align = 'end',
-  className,
-  children,
-  ref,
-  onKeyDown,
-  style,
-  ...rest
-}: MenuContentProps) {
-  const { open, setOpen, triggerRef, contentId } = useMenuContext()
-  const contentRef = useRef<HTMLDivElement>(null)
-  const mergedRef = useMergedRef<HTMLDivElement>(ref, contentRef)
-  const position = useFloatingPosition({
-    anchor: triggerRef.current,
-    open,
-    side: 'bottom',
-    align,
-    sideOffset: 8,
-    panelRef: contentRef,
-  })
-
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target
-      if (!(target instanceof Node)) return
-      if (
-        contentRef.current?.contains(target) ||
-        triggerRef.current?.contains(target)
-      ) {
-        return
-      }
-      setOpen(false, { reason: 'outside-press' })
-    }
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      setOpen(false, { reason: 'escape-key' })
-      triggerRef.current?.focus()
-    }
-    document.addEventListener('pointerdown', onPointerDown, true)
-    document.addEventListener('keydown', onEscape)
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true)
-      document.removeEventListener('keydown', onEscape)
-    }
-  }, [open, setOpen, triggerRef])
-
-  useEffect(() => {
-    if (!open) return
-    const first = contentRef.current?.querySelector<HTMLElement>(
-      '[role="menuitem"]:not([disabled])',
-    )
-    const target = first ?? contentRef.current
-    target?.focus({ preventScroll: true })
-  }, [open])
-
-  if (!open) return null
-
-  return (
-    <div
-      ref={mergedRef}
-      id={contentId}
-      role="menu"
-      tabIndex={-1}
-      className={cn('scribo-menu', className)}
-      style={{
-        position: 'fixed',
-        left: position?.left ?? 0,
-        top: position?.top ?? 0,
-        visibility: position ? undefined : 'hidden',
-        ...style,
-      }}
-      onKeyDown={chain(
-        onKeyDown,
-        (event: ReactKeyboardEvent<HTMLDivElement>) => {
-          const key = event.key
-          if (
-            key !== 'ArrowDown' &&
-            key !== 'ArrowUp' &&
-            key !== 'Home' &&
-            key !== 'End'
-          ) {
-            return
-          }
-          const items = [
-            ...(contentRef.current?.querySelectorAll<HTMLElement>(
-              '[role="menuitem"]:not([disabled])',
-            ) ?? []),
-          ]
-          if (items.length === 0) return
-          event.preventDefault()
-          const active = document.activeElement
-          const currentIndex =
-            active instanceof HTMLElement ? items.indexOf(active) : -1
-          let nextIndex = 0
-          if (key === 'ArrowDown') {
-            nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length
-          } else if (key === 'ArrowUp') {
-            nextIndex = currentIndex <= 0 ? items.length - 1 : currentIndex - 1
-          } else if (key === 'End') {
-            nextIndex = items.length - 1
-          }
-          items[nextIndex]?.focus()
-        },
-      )}
-      {...rest}
-    >
-      {children}
-    </div>
-  )
-}
-
-export interface MenuItemProps extends Omit<
-  ButtonHTMLAttributes<HTMLButtonElement>,
-  'onClick'
-> {
-  onClick?: MouseEventHandler<HTMLButtonElement>
-  ref?: Ref<HTMLButtonElement>
-}
-
-export function MenuItem({
-  className,
-  disabled,
-  onClick,
-  children,
-  ref,
-  ...rest
-}: MenuItemProps) {
-  const { setOpen } = useMenuContext()
-  return (
-    <button
-      ref={ref}
-      type="button"
-      role="menuitem"
-      tabIndex={-1}
-      disabled={disabled}
-      data-disabled={disabled || undefined}
-      className={cn('scribo-menu-item', className)}
-      onClick={(event) => {
-        onClick?.(event)
-        if (!event.defaultPrevented) {
-          setOpen(false, { reason: 'item-press' })
-        }
-      }}
-      {...rest}
-    >
-      {children}
-    </button>
-  )
-}
-
-export function MenuSeparator({
-  className,
-  ...props
-}: HTMLAttributes<HTMLDivElement>) {
-  return (
-    <div
-      role="separator"
-      className={cn('scribo-menu-separator', className)}
-      {...props}
-    />
   )
 }
 
@@ -1761,34 +1227,7 @@ export function DialogContent({
   )
 }
 
-export function DialogTrigger({
-  render,
-  children,
-  className,
-  ref,
-  onClick,
-  type = 'button',
-  ...rest
-}: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & {
-  render?: RenderProp
-  children?: ReactNode
-  ref?: Ref<HTMLElement>
-}) {
-  const { open, setOpen } = useDialogContext()
-  return mergeRender(render, <button type="button" />, {
-    ...rest,
-    type,
-    ref,
-    className,
-    children,
-    'aria-haspopup': 'dialog',
-    'aria-expanded': open,
-    'data-popup-open': open || undefined,
-    onClick: chain(onClick, () => setOpen(true, { reason: 'trigger-press' })),
-  })
-}
-
-export function DialogClose({
+function DialogClose({
   render,
   children,
   className,

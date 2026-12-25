@@ -214,17 +214,13 @@ export function clearDocumentDraftsMatching(
   } catch {}
 }
 
-export function keyIncludesUser(key: string, userId: string) {
+function keyIncludesUser(key: string, userId: string) {
   return key.split('.').includes(userId)
 }
 
 let memoryTabId: string | null = null
 let writesSuspended = false
 let rememberedUserId: string | null = null
-
-export function suspendDocumentDraftWrites() {
-  writesSuspended = true
-}
 
 export function resumeDocumentDraftWrites() {
   writesSuspended = false
@@ -248,12 +244,5 @@ export function clearStoredDocumentDrafts() {
     if (rememberedUserId) {
       clearDocumentDraftsForUser(window.localStorage, rememberedUserId)
     }
-  } catch {}
-}
-
-export function clearStoredDocumentDraftsForUser(userId: string) {
-  if (typeof window === 'undefined') return
-  try {
-    clearDocumentDraftsForUser(window.localStorage, userId)
   } catch {}
 }

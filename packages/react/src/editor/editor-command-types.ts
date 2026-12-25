@@ -55,7 +55,7 @@ export type EditorMenu = {
 
 export type CitationStyle = 'oscola' | 'house'
 
-export type InsertRibbonProps = {
+type InsertRibbonProps = {
   structure?: DocumentStructureToolbar
   breakUnavailable?: string
   onPageBreak?: () => void

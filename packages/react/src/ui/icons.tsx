@@ -1,7 +1,5 @@
 import type { CSSProperties, ReactNode, SVGProps } from 'react'
 
-export type IconWeight = 'regular' | 'bold' | 'fill'
-
 export interface IconProps extends Omit<
   SVGProps<SVGSVGElement>,
   'children' | 'color'
@@ -90,28 +88,6 @@ export function ArrowsClockwise(props: IconProps) {
     <IconBase {...props}>
       <path d="M4 12a8 8 0 0 1 14.34-4.66M20 7v5h-5" />
       <path d="M20 12a8 8 0 0 1-14.34 4.66M4 17v-5h5" />
-    </IconBase>
-  )
-}
-
-export function ArrowsInSimple(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <path d="M9 9L4 4M9 4H4v5" />
-      <path d="M15 9l5-5M15 4h5v5" />
-      <path d="M9 15l-5 5M9 20H4v-5" />
-      <path d="M15 15l5 5M15 20h5v-5" />
-    </IconBase>
-  )
-}
-
-export function ArrowsOutSimple(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <path d="M4 4l6 6M4 9V4h5" />
-      <path d="M20 4l-6 6M20 9V4h-5" />
-      <path d="M4 20l6-6M4 15v5h5" />
-      <path d="M20 20l-6-6M20 15v5h-5" />
     </IconBase>
   )
 }
@@ -264,16 +240,6 @@ export function Eraser(props: IconProps) {
     <IconBase {...props}>
       <path d="M4 15l9-9 6 6-8 8H7z" />
       <path d="M10 20h10M9 10l6 6" />
-    </IconBase>
-  )
-}
-
-export function EyeSlash(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z" />
-      <circle cx="12" cy="12" r="3" />
-      <path d="M4 4l16 16" />
     </IconBase>
   )
 }
@@ -583,15 +549,6 @@ export function TextB(props: IconProps) {
   return (
     <IconBase {...props}>
       <path d="M7 5h6a3 3 0 0 1 0 6H7zM7 11h7a4 4 0 0 1 0 8H7z" />
-    </IconBase>
-  )
-}
-
-export function TextColor(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <path d="M5 16L11 4h2l6 12M8 12h8" />
-      <path d="M4 20h16" />
     </IconBase>
   )
 }

@@ -5,7 +5,7 @@ import JSZip from 'jszip'
 import type { ConformanceCorpusProfileId } from './corpus-manifest'
 import { conformanceFixtureParts } from './corpus-parts'
 
-export const FIXED_DATE = new Date('2026-08-10T00:00:00.000Z')
+const FIXED_DATE = new Date('2026-08-10T00:00:00.000Z')
 export const FIXED_TIMESTAMP = '2026-08-10T00:00:00.000Z'
 export const FIXED_IDENTITIES = {
   client: 'Northbridge Holdings Ltd',

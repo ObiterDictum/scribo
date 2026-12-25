@@ -16,7 +16,8 @@
     "lint": "oxlint && bun scripts/check-private-paths.mjs && bun scripts/check-package-boundaries.mjs",
     "playground": "bun run --filter @scribo/playground dev",
     "test": "bun run --workspaces --if-present test",
-    "typecheck": "bun run --workspaces --if-present typecheck"
+    "typecheck": "bun run --workspaces --if-present typecheck",
+    "dead-code": "knip"
   },
   "overrides": {
     "@scribo/ooxml": "workspace:*"
@@ -24,6 +25,7 @@
   "devDependencies": {
     "@types/bun": "1.4.2",
     "@types/node": "^22.15.18",
+    "knip": "6.58.0",
     "oxlint": "1.73.0",
     "playwright": "1.62.1",
     "prettier": "^3.9.5",
