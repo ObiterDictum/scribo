@@ -46,6 +46,54 @@ const dom = new JSDOM('<!doctype html><body></body>', {
   pretendToBeVisual: true,
 })
 const win = dom.window
+
+type ResizeEntry = { target: Element; contentRect: { width: number } }
+type ResizeCallback = (entries: readonly ResizeEntry[]) => void
+const resizeObservers = new Set<{
+  callback: ResizeCallback
+  targets: Set<Element>
+}>()
+
+class TestResizeObserver {
+  readonly callback: ResizeCallback
+  readonly targets = new Set<Element>()
+  constructor(callback: ResizeCallback) {
+    this.callback = callback
+    resizeObservers.add(this)
+  }
+  observe(target: Element) {
+    this.targets.add(target)
+  }
+  unobserve(target: Element) {
+    this.targets.delete(target)
+  }
+  disconnect() {
+    this.targets.clear()
+    resizeObservers.delete(this)
+  }
+}
+
+function setRibbonWidth(width: number) {
+  act(() => {
+    for (const observer of resizeObservers) {
+      const targets = [...observer.targets].filter(
+        (target) =>
+          target.isConnected && target.classList.contains('scribo-ribbon'),
+      )
+      if (targets.length === 0) continue
+      observer.callback(
+        targets.map(
+          (target) =>
+            ({
+              target,
+              contentRect: { width },
+            }) as unknown as ResizeObserverEntry,
+        ),
+      )
+    }
+  })
+}
+
 Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
   window: win,
@@ -57,6 +105,7 @@ Object.assign(globalThis, {
   HTMLButtonElement: win.HTMLButtonElement,
   HTMLTextAreaElement: win.HTMLTextAreaElement,
   MutationObserver: win.MutationObserver,
+  ResizeObserver: TestResizeObserver,
   getComputedStyle: win.getComputedStyle.bind(win),
   requestAnimationFrame: win.requestAnimationFrame.bind(win),
   cancelAnimationFrame: win.cancelAnimationFrame.bind(win),
@@ -78,6 +127,11 @@ afterEach(() => {
 
 function render(content: ReactNode) {
   act(() => root.render(content))
+}
+
+function renderAtWidth(width: number, content: ReactNode) {
+  render(content)
+  setRibbonWidth(width)
 }
 
 function find<T extends Element = HTMLElement>(
@@ -190,5 +244,113 @@ describe('ribbon tabs and actions', () => {
     key(tabs[5]!, 'Home')
     expect(tabs[0]?.getAttribute('aria-selected')).toBe('true')
     expect(document.activeElement).toBe(tabs[0])
+  })
+
+  for (const width of [320, 390, 600]) {
+    it(`orders actions, tabs and the open tab tools in the DOM at ${width}px`, () => {
+      renderAtWidth(
+        width,
+        <ScriboEditor
+          model={model}
+          title="Synthetic draft"
+          versionLabel="v3"
+          onSave={() => {}}
+          onToggleSidePanel={() => {}}
+        />,
+      )
+      // The viewport is still wider than 700px; only the editor pane is narrow.
+      expect(win.innerWidth).toBeGreaterThan(700)
+      const ribbon = find('.scribo-ribbon')
+      expect(ribbon.getAttribute('data-ribbon-narrow')).toBe('true')
+      const [actions, tabs, panel] = [...ribbon.children]
+      expect(actions?.classList.contains('scribo-ribbon-actions')).toBe(true)
+      expect(tabs?.classList.contains('scribo-ribbon-tabs')).toBe(true)
+      expect(panel?.classList.contains('scribo-ribbon-panel-row')).toBe(true)
+      expect(
+        actions!.compareDocumentPosition(tabs!) &
+          win.Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy()
+      expect(
+        tabs!.compareDocumentPosition(panel!) &
+          win.Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy()
+
+      const focusable = [
+        ...ribbon.querySelectorAll<HTMLElement>('button, select'),
+      ]
+        .filter((element) => {
+          const button = element as HTMLButtonElement
+          return !button.disabled && (element.tabIndex ?? 0) >= 0
+        })
+        .map((element) =>
+          element.getAttribute('role') === 'tab'
+            ? element.textContent?.trim()
+            : element.getAttribute('aria-label'),
+        )
+      expect(focusable.slice(0, 3)).toEqual([
+        'Save',
+        'Hide panel',
+        'All commands',
+      ])
+      expect(focusable[3]).toBe('Format')
+      expect(focusable.slice(4)).toContain('Font family')
+      expect(
+        focusable
+          .slice(4)
+          .some((label) =>
+            ['Save', 'Hide panel', 'All commands'].includes(label ?? ''),
+          ),
+      ).toBe(false)
+
+      const insert = [
+        ...ribbon.querySelectorAll<HTMLButtonElement>('[role=tab]'),
+      ].find((tab) => tab.textContent === 'Insert')
+      expect(insert).toBeDefined()
+      click(insert!)
+      expect(find('[role=tabpanel]').getAttribute('aria-labelledby')).toBe(
+        insert!.id,
+      )
+      const childrenAfterClick = [...ribbon.children]
+      expect(childrenAfterClick[0]).toBe(actions)
+      expect(childrenAfterClick[1]).toBe(tabs)
+      expect(childrenAfterClick[2]).toBe(panel)
+    })
+  }
+
+  it('keeps the wide row and reorders in the DOM when the pane crosses 700px', () => {
+    render(
+      <ScriboEditor
+        model={model}
+        title="Synthetic draft"
+        versionLabel="v3"
+        onSave={() => {}}
+      />,
+    )
+    const ribbon = find('.scribo-ribbon')
+    expect(ribbon.getAttribute('data-ribbon-narrow')).toBeNull()
+    const wideChildren = [...ribbon.children]
+    expect(wideChildren[0]?.classList.contains('scribo-ribbon-tabs-row')).toBe(
+      true,
+    )
+    expect(
+      [...wideChildren[0]!.children].map((child) =>
+        child.classList.contains('scribo-ribbon-tabs') ? 'tabs' : 'actions',
+      ),
+    ).toEqual(['tabs', 'actions'])
+
+    setRibbonWidth(600)
+    expect(ribbon.getAttribute('data-ribbon-narrow')).toBe('true')
+    expect(
+      [...ribbon.children].slice(0, 2).map((child) => child.className),
+    ).toEqual([
+      expect.stringContaining('scribo-ribbon-actions'),
+      expect.stringContaining('scribo-ribbon-tabs'),
+    ])
+
+    setRibbonWidth(1440)
+    expect(ribbon.getAttribute('data-ribbon-narrow')).toBeNull()
+    expect(
+      [...ribbon.children][0]?.classList.contains('scribo-ribbon-tabs-row'),
+    ).toBe(true)
   })
 })

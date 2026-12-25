@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { RIBBON_NARROW_MAX_WIDTH } from './editor-ribbon'
 
 const css = readFileSync(new URL('../ui/editor.css', import.meta.url), 'utf8')
 
@@ -71,8 +72,8 @@ const stack = scoped
   })
   .find(
     (rule) =>
-      rule?.body.includes('.scribo-ribbon-tabs-row') &&
-      rule.body.includes('.scribo-ribbon-actions'),
+      rule?.body.includes('.scribo-ribbon-actions') &&
+      rule.body.includes('.scribo-ribbon-tabs'),
   )
 
 function ruleIn(rules: readonly Rule[], selector: string) {
@@ -86,8 +87,8 @@ describe('ribbon container layout', () => {
     expect(ribbonDeclarations['container-type']).toBe('inline-size')
     expect(ribbonDeclarations['container-name']).toBe('scribo-ribbon')
     expect(stack).toBeDefined()
-    expect(stack?.maxWidth).toBeGreaterThanOrEqual(600)
-    expect(stack?.maxWidth).toBeLessThan(1440)
+    expect(stack?.maxWidth).toBe(RIBBON_NARROW_MAX_WIDTH)
+    expect(stack?.maxWidth).toBe(700)
     for (const viewportRule of scoped.filter((rule) =>
       rule.prelude.startsWith('@media '),
     )) {
@@ -96,29 +97,43 @@ describe('ribbon container layout', () => {
     }
   })
 
-  it('stacks tabs and actions at 320px, 390px and 600px widths with no overlap', () => {
-    const width = stack?.maxWidth ?? 0
-    for (const containerWidth of [320, 390, 600]) {
-      expect(containerWidth).toBeLessThanOrEqual(width)
-    }
+  it('lays out actions, tabs and tools as three aligned rows without reordering CSS', () => {
     const narrow = stack?.rules ?? []
-    const tabsRow = ruleIn(narrow, '.scribo-ribbon-tabs-row')
     const tabs = ruleIn(narrow, '.scribo-ribbon-tabs')
     const tab = ruleIn(narrow, '.scribo-ribbon-tab')
     const actions = ruleIn(narrow, '.scribo-ribbon-actions')
 
-    expect(tabsRow['flex-wrap']).toBe('wrap')
-    expect(tabsRow.height).toBe('auto')
-    expect(tabsRow.gap).toBe('0')
-    expect(tabsRow.padding).toBe('0')
-    expect(tabs.flex).toBe('1 1 100%')
+    // The component renders this same DOM order; CSS must not hide a
+    // mismatch with order/flex-direction tricks.
+    expect(stack?.body).not.toMatch(/\border\s*:/u)
+    expect(stack?.body).not.toContain('column-reverse')
+
+    expect(actions.width).toBe('100%')
+    expect(actions['flex-wrap']).toBe('wrap')
+    expect(actions['justify-content']).toBe('flex-start')
+    expect(actions['margin-inline-start']).toBe('0')
+    expect(actions.padding).toBe('6px 12px')
+    expect(actions['border-bottom']).toBe('1px solid #e2e5ea')
+    expect(tabs.width).toBe('100%')
     expect(tabs['min-width']).toBe('0')
     expect(tabs['overflow-x']).toBe('auto')
+    expect(tabs.padding).toBe('0 12px')
+    expect(tabs['border-bottom']).toBe('1px solid #e2e5ea')
     expect(tab.flex).toBe('0 0 auto')
     expect(tab['min-width']).toBe('44px')
-    expect(actions.flex).toBe('1 1 100%')
-    expect(actions['flex-wrap']).toBe('wrap')
-    expect(actions['margin-inline-start']).toBe('0')
+    expect(tab.padding).toBe('0 8px')
+
+    const firstGroup = narrow.find((rule) =>
+      rule.prelude.includes('.scribo-ribbon-group:first-child'),
+    )
+    expect(declarations(firstGroup?.body ?? '')['padding-inline-start']).toBe(
+      '0',
+    )
+    const panel = declarations(
+      scoped.find((rule) => rule.prelude === '.scribo-ribbon-panel-row')
+        ?.body ?? '',
+    )
+    expect(panel.padding).toBe('0 12px')
 
     // Six tabs at their 44px touch width and 8px side padding fit a 320px
     // editor pane, so no tab is clipped or hidden under the actions.
@@ -133,24 +148,85 @@ describe('ribbon container layout', () => {
   })
 
   const chromium = process.env.SCRIBO_CHROMIUM
-  const browserCases = [320, 390, 600, 1440]
 
   if (!chromium) {
-    it.skip('has zero tab/action overlap and Format hit in Chromium (set SCRIBO_CHROMIUM)', () => {})
+    it.skip('has zero overlap, row order and hit target in Chromium (set SCRIBO_CHROMIUM)', () => {})
   } else {
-    for (const containerWidth of browserCases) {
-      it(`has zero tab/action overlap and Format hit in Chromium at ${containerWidth}px`, () => {
+    for (const containerWidth of [320, 390, 600, 1440]) {
+      it(`has zero overlap, ordered rows and Format hit in Chromium at ${containerWidth}px`, () => {
         const result = measureInChromium(chromium, containerWidth)
         expect(result.overlaps).toEqual([])
         expect(result.outside).toEqual([])
         expect(result.formatHit).toBe('Format')
         expect(result.clicked).toBe('Format')
+
+        const narrow = containerWidth <= RIBBON_NARROW_MAX_WIDTH
+        if (narrow) {
+          expect(result.childOrder).toEqual(['actions', 'tabs', 'panel'])
+          expect(result.actionsBottom).toBeLessThanOrEqual(result.tabsTop + 0.5)
+          expect(result.tabsBottom).toBeLessThanOrEqual(result.panelTop + 0.5)
+          expect(
+            Math.max(...result.lefts) - Math.min(...result.lefts),
+          ).toBeLessThanOrEqual(0.5)
+          expect(result.lefts.every((left) => Math.abs(left - 12) <= 0.5)).toBe(
+            true,
+          )
+          expect(result.focusOrder.slice(0, 5)).toEqual([
+            'Save',
+            'Undo',
+            'Redo',
+            'Hide panel',
+            'All commands',
+          ])
+          expect(result.focusOrder[5]).toBe('Format')
+          expect(result.focusOrder.at(-1)).toBe('Bold')
+          expect(result.focusTops[0]).toBeLessThan(result.focusTops[5] ?? 0)
+          expect(result.focusTops[5]).toBeLessThan(result.focusTops.at(-1) ?? 0)
+        } else {
+          expect(result.childOrder).toEqual(['tabs-row', 'panel'])
+          expect(result.innerChildOrder).toEqual(['tabs', 'actions'])
+          expect(
+            Math.abs(result.actionsCenter - result.tabsCenter),
+          ).toBeLessThan(2)
+          expect(result.tabsBottom).toBeLessThanOrEqual(result.panelTop + 0.5)
+          expect(result.actionsBottom).toBeLessThanOrEqual(
+            result.panelTop + 0.5,
+          )
+          expect(result.focusOrder[0]).toBe('Format')
+          expect(result.focusOrder.slice(1, 6)).toEqual([
+            'Save',
+            'Undo',
+            'Redo',
+            'Hide panel',
+            'All commands',
+          ])
+          expect(result.focusOrder.at(-1)).toBe('Bold')
+        }
       })
     }
   }
 })
 
+type ChromiumLayout = {
+  overlaps: unknown[]
+  outside: unknown[]
+  formatHit: string | null
+  clicked: string | null
+  childOrder: string[]
+  innerChildOrder: string[]
+  actionsBottom: number
+  actionsCenter: number
+  tabsTop: number
+  tabsBottom: number
+  tabsCenter: number
+  panelTop: number
+  lefts: number[]
+  focusOrder: string[]
+  focusTops: number[]
+}
+
 function ribbonMarkup(width: number) {
+  const narrow = width <= RIBBON_NARROW_MAX_WIDTH
   const tabs = ['File', 'Edit', 'Insert', 'Format', 'Review', 'View']
     .map(
       (label, index) =>
@@ -159,26 +235,38 @@ function ribbonMarkup(width: number) {
     .join('')
   const action = (label: string) =>
     `<span class="inline-flex"><button type="button" variant="ghost" size="sm" class="scribo-btn scribo-btn--ghost scribo-btn--sm ${label === 'All commands' ? 'scribo-ctrl-k w-auto shrink-0 px-1.5' : 'h-7 w-7 rounded-sm px-0 text-muted pointer-coarse:h-11 pointer-coarse:w-11'}" aria-label="${label}">${label === 'All commands' ? 'Ctrl+K' : ''}</button></span>`
-  return `<section data-scribo-editor style="width:${width}px;height:800px">
-  <div class="scribo-ribbon shrink-0">
-    <div class="scribo-ribbon-tabs-row flex items-center gap-2 px-3">
-      <div role="tablist" aria-label="Ribbon tabs" class="scribo-ribbon-tabs flex shrink-0 items-center gap-0.5">${tabs}</div>
-      <div class="scribo-ribbon-actions ms-auto flex shrink-0 items-center gap-1.5">
-        <span class="scribo-document-title truncate">Synthetic Draft Memorandum</span>
-        <span class="scribo-version-pill">v3</span>
-        <div class="scribo-ribbon-divider mx-1 h-5 w-px shrink-0 self-center bg-line" aria-hidden></div>
-        ${action('Save')}
-        ${action('Undo')}
-        ${action('Redo')}
-        ${action('Hide panel')}
-        ${action('All commands')}
+  const actions = `<div class="scribo-ribbon-actions ms-auto flex shrink-0 items-center gap-1.5">
+    <span class="scribo-document-title truncate">Synthetic Draft Memorandum</span>
+    <span class="scribo-version-pill">v3</span>
+    <div class="scribo-ribbon-divider mx-1 h-5 w-px shrink-0 self-center bg-line" aria-hidden></div>
+    ${action('Save')}
+    ${action('Undo')}
+    ${action('Redo')}
+    ${action('Hide panel')}
+    ${action('All commands')}
+  </div>`
+  const tabList = `<div role="tablist" aria-label="Ribbon tabs" class="scribo-ribbon-tabs flex shrink-0 items-center gap-0.5">${tabs}</div>`
+  const panel = `<div data-editor-toolbar role="toolbar" aria-label="Document toolbar" class="scribo-ribbon-panel-row flex min-w-0 items-center gap-1 px-3">
+    <div role="tabpanel" id="ribbon-panel-format" aria-labelledby="ribbon-tab-3" class="scribo-ribbon-panel flex min-w-0 flex-1 items-center gap-1">
+      <div data-ribbon-item class="flex shrink-0 items-center">
+        <div role="group" aria-label="Character" title="Character" class="scribo-ribbon-group flex shrink-0 items-center border-e border-line px-1.5">
+          <div class="flex items-center gap-1"><button type="button" class="scribo-btn scribo-btn--ghost scribo-btn--sm h-7 w-7 rounded-sm px-0 text-muted" aria-label="Bold">Bold</button></div>
+        </div>
       </div>
     </div>
-  </div>
+  </div>`
+  const top = narrow
+    ? `${actions}${tabList}`
+    : `<div class="scribo-ribbon-tabs-row flex items-center gap-2 px-3">${tabList}${actions}</div>`
+  return `<section data-scribo-editor style="width:${width}px;height:800px">
+  <div class="scribo-ribbon shrink-0"${narrow ? ' data-ribbon-narrow="true"' : ''}>${top}${panel}</div>
 </section>`
 }
 
-function measureInChromium(chromium: string, containerWidth: number) {
+function measureInChromium(
+  chromium: string,
+  containerWidth: number,
+): ChromiumLayout {
   const directory = mkdtempSync(join(tmpdir(), 'scribo-ribbon-layout-'))
   const file = join(directory, 'layout.html')
   const script = `(() => {
@@ -186,6 +274,10 @@ function measureInChromium(chromium: string, containerWidth: number) {
       const box = el.getBoundingClientRect()
       return { x: box.x, y: box.y, w: box.width, h: box.height, right: box.right, bottom: box.bottom }
     }
+    const ribbon = document.querySelector('.scribo-ribbon')
+    const tabsEl = document.querySelector('.scribo-ribbon-tabs')
+    const actionsEl = document.querySelector('.scribo-ribbon-actions')
+    const panelEl = document.querySelector('.scribo-ribbon-panel-row')
     const tabs = [...document.querySelectorAll('.scribo-ribbon-tab')].map((el) => ({ text: (el.textContent || '').trim(), ...rect(el) }))
     const actions = [...document.querySelectorAll('.scribo-ribbon-actions button, .scribo-ribbon-actions .scribo-version-pill')].map((el) => ({ label: el.getAttribute('aria-label') || (el.textContent || '').trim(), ...rect(el) }))
     const overlaps = []
@@ -215,8 +307,39 @@ function measureInChromium(chromium: string, containerWidth: number) {
       }, { capture: true })
       hit?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y }))
     }
+    const rowName = (el) => el.classList.contains('scribo-ribbon-actions') ? 'actions' : el.classList.contains('scribo-ribbon-tabs') ? 'tabs' : el.classList.contains('scribo-ribbon-tabs-row') ? 'tabs-row' : el.classList.contains('scribo-ribbon-panel-row') ? 'panel' : el.className
+    const childOrder = [...ribbon.children].map(rowName)
+    const tabsRow = ribbon.querySelector('.scribo-ribbon-tabs-row')
+    const innerChildOrder = tabsRow ? [...tabsRow.children].map(rowName) : []
+    const actionsBox = rect(actionsEl)
+    const tabsBox = rect(tabsEl)
+    const panelBox = rect(panelEl)
+    const visible = (el) => { const box = el.getBoundingClientRect(); return box.width > 0 && box.height > 0 }
+    const firstAction = [...actionsEl.children].find(visible)
+    const firstTab = tabsEl.querySelector('.scribo-ribbon-tab')
+    const firstPanelControl = [...panelEl.querySelectorAll('button, select')].find(visible)
+    const lefts = [rect(firstAction).x, rect(firstTab).x, rect(firstPanelControl).x]
+    const focusables = [...ribbon.querySelectorAll('button, select')].filter((el) => !el.disabled && el.tabIndex >= 0 && visible(el))
+    const focusOrder = focusables.map((el) => (el.getAttribute('role') === 'tab' ? (el.textContent || '').trim() : el.getAttribute('aria-label') || (el.textContent || '').trim()))
+    const focusTops = focusables.map((el) => rect(el).y)
     const pre = document.getElementById('result')
-    pre.textContent = btoa(JSON.stringify({ overlaps, outside, formatHit, clicked, tabs, actions }))
+    pre.textContent = btoa(JSON.stringify({
+      overlaps,
+      outside,
+      formatHit,
+      clicked,
+      childOrder,
+      innerChildOrder,
+      actionsBottom: actionsBox.bottom,
+      actionsCenter: actionsBox.y + actionsBox.h / 2,
+      tabsTop: tabsBox.y,
+      tabsBottom: tabsBox.bottom,
+      tabsCenter: tabsBox.y + tabsBox.h / 2,
+      panelTop: panelBox.y,
+      lefts,
+      focusOrder,
+      focusTops,
+    }))
   })()`
   writeFileSync(
     file,
@@ -245,12 +368,7 @@ function measureInChromium(chromium: string, containerWidth: number) {
         `Chromium returned no layout result: ${new TextDecoder().decode(process.stderr)}`,
       )
     }
-    return JSON.parse(atob(match[1])) as {
-      overlaps: unknown[]
-      outside: unknown[]
-      formatHit: string | null
-      clicked: string | null
-    }
+    return JSON.parse(atob(match[1])) as ChromiumLayout
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }

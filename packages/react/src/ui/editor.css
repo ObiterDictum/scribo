@@ -3173,25 +3173,35 @@
     flex-shrink: 1;
   }
 
-  /* Narrow editor panes and small screens stack the actions under the tabs so
-   * the two groups never share the same space, whatever the viewport width. */
+  /* Narrow editor panes put document-wide actions first, then the tabs, then
+   * the active tab's tools. The editor renders the same DOM order, whatever
+   * the viewport width. */
   @container scribo-ribbon (max-width: 700px) {
-    .scribo-ribbon-tabs-row {
+    .scribo-ribbon-actions {
+      flex: 1 1 100%;
       flex-wrap: wrap;
-      align-items: stretch;
-      gap: 0;
+      justify-content: flex-start;
+      column-gap: 6px;
+      row-gap: 4px;
+      width: 100%;
       height: auto;
-      min-height: 0;
-      padding: 0;
+      min-width: 0;
+      margin-inline-start: 0;
+      padding: 6px 12px;
+      border-bottom: 1px solid #e2e5ea;
     }
 
     .scribo-ribbon-tabs {
       flex: 1 1 100%;
+      width: 100%;
       max-width: 100%;
       min-width: 0;
+      align-items: stretch;
       padding: 0 12px;
       overflow-x: auto;
       overflow-y: hidden;
+      border-bottom: 1px solid #e2e5ea;
+      background: #ffffff;
       scrollbar-width: none;
       -ms-overflow-style: none;
     }
@@ -3207,17 +3217,14 @@
       padding: 0 8px;
     }
 
-    .scribo-ribbon-actions {
-      flex: 1 1 100%;
-      flex-wrap: wrap;
-      justify-content: flex-start;
-      column-gap: 6px;
-      row-gap: 4px;
-      height: auto;
-      min-width: 0;
-      margin-inline-start: 0;
-      padding: 4px 12px 6px;
-      border-top: 1px solid #e2e5ea;
+    .scribo-ribbon-panel-row
+      > .scribo-ribbon-panel
+      > :first-child
+      > .scribo-ribbon-group,
+    .scribo-ribbon-panel-row
+      > .scribo-ribbon-panel
+      > .scribo-ribbon-group:first-child {
+      padding-inline-start: 0;
     }
   }
 
