@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { chromium as playwrightChromium } from 'playwright'
 import { RIBBON_NARROW_MAX_WIDTH } from './editor-ribbon'
 
 const css = readFileSync(new URL('../ui/editor.css', import.meta.url), 'utf8')
@@ -147,11 +154,25 @@ describe('ribbon container layout', () => {
     expect(6 * minTabWidth + 5 * tabsGap).toBeLessThanOrEqual(320 - 24)
   })
 
-  const chromium = process.env.SCRIBO_CHROMIUM
+  const chromiumCheck = resolveChromium()
+  const requireChromium = process.env.SCRIBO_REQUIRE_CHROMIUM === '1'
 
-  if (!chromium) {
-    it.skip('has zero overlap, row order and hit target in Chromium (set SCRIBO_CHROMIUM)', () => {})
+  if (chromiumCheck.error) {
+    it('finds the Chromium binary for the layout check', () => {
+      throw new Error(chromiumCheck.error ?? 'Chromium binary not found')
+    })
+  } else if (!chromiumCheck.path) {
+    if (requireChromium) {
+      it('requires Chromium for the layout check', () => {
+        throw new Error(
+          'Set SCRIBO_CHROMIUM=1 and install Playwright Chromium before this check.',
+        )
+      })
+    } else {
+      it.skip('has zero overlap, row order and hit target in Chromium (set SCRIBO_CHROMIUM)', () => {})
+    }
   } else {
+    const chromium = chromiumCheck.path
     for (const containerWidth of [320, 390, 600, 1440]) {
       it(`has zero overlap, ordered rows and Format hit in Chromium at ${containerWidth}px`, () => {
         const result = measureInChromium(chromium, containerWidth)
@@ -202,10 +223,37 @@ describe('ribbon container layout', () => {
           ])
           expect(result.focusOrder.at(-1)).toBe('Bold')
         }
-      })
+      }, 30_000)
     }
   }
 })
+
+function resolveChromium() {
+  const setting = process.env.SCRIBO_CHROMIUM
+  if (!setting || setting === '0' || setting === 'false') {
+    return { path: null, error: null }
+  }
+  let path: string
+  if (setting === '1' || setting === 'true') {
+    try {
+      path = playwrightChromium.executablePath()
+    } catch (error) {
+      return {
+        path: null,
+        error: `Could not resolve Playwright Chromium: ${String(error)}`,
+      }
+    }
+  } else {
+    path = setting
+  }
+  if (!existsSync(path)) {
+    return {
+      path: null,
+      error: `Chromium binary not found at ${path}. Run "bunx playwright install chromium" first.`,
+    }
+  }
+  return { path, error: null }
+}
 
 type ChromiumLayout = {
   overlaps: unknown[]
