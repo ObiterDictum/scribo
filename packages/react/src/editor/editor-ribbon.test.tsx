@@ -317,6 +317,45 @@ describe('ribbon tabs and actions', () => {
     })
   }
 
+  it('keeps focus on Save and the selected tab when crossing 700px', () => {
+    render(
+      <ScriboEditor
+        model={model}
+        title="Synthetic draft"
+        versionLabel="v3"
+        onSave={() => {}}
+        onToggleSidePanel={() => {}}
+      />,
+    )
+    setRibbonWidth(800)
+    const saveWide = find('[aria-label="Save"]')
+    act(() => saveWide.focus())
+    expect(document.activeElement).toBe(saveWide)
+
+    setRibbonWidth(600)
+    const saveNarrow = find('[aria-label="Save"]')
+    expect(document.activeElement).toBe(saveNarrow)
+    setRibbonWidth(800)
+    expect(document.activeElement).toBe(find('[aria-label="Save"]'))
+
+    const formatWide = find('#ribbon-tab-format')
+    act(() => formatWide.focus())
+    setRibbonWidth(600)
+    expect(document.activeElement?.id).toBe('ribbon-tab-format')
+    setRibbonWidth(800)
+    expect(document.activeElement?.id).toBe('ribbon-tab-format')
+
+    key(document.activeElement!, 'ArrowRight')
+    expect(document.activeElement?.id).toBe('ribbon-tab-review')
+    setRibbonWidth(600)
+    expect(document.activeElement?.id).toBe('ribbon-tab-review')
+    expect(find('#ribbon-tab-review').getAttribute('aria-selected')).toBe(
+      'true',
+    )
+    setRibbonWidth(800)
+    expect(document.activeElement?.id).toBe('ribbon-tab-review')
+  })
+
   it('keeps the wide row and reorders in the DOM when the pane crosses 700px', () => {
     render(
       <ScriboEditor

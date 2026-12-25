@@ -48,11 +48,33 @@ import type { ToolbarLayout } from './toolbar-layout'
 const DEFAULT_TAB_ID: EditorMenuId = 'format'
 export const RIBBON_NARROW_MAX_WIDTH = 700
 
+function ribbonControlKey(element: Element): string | null {
+  if (element.id) return `id:${element.id}`
+  const label = element.getAttribute('aria-label')
+  if (label) return `label:${label}`
+  const text = element.textContent?.trim()
+  return text ? `text:${element.tagName}:${text}` : null
+}
+
+function restoreRibbonFocus(root: HTMLElement, key: string) {
+  const controls = root.querySelectorAll<HTMLElement>(
+    'button, select, input, textarea, a[href], [tabindex]',
+  )
+  for (const control of controls) {
+    if (control.hasAttribute('disabled')) continue
+    if (ribbonControlKey(control) !== key) continue
+    control.focus({ preventScroll: true })
+    if (document.activeElement === control) return
+  }
+}
+
 function useNarrowRibbon(
   ref: RefObject<HTMLDivElement | null>,
   active: boolean,
 ) {
   const [narrow, setNarrow] = useState(false)
+  const narrowRef = useRef(false)
+  const pendingFocusRef = useRef<string | null>(null)
   useLayoutEffect(() => {
     if (!active) return undefined
     const node = ref.current
@@ -60,7 +82,14 @@ function useNarrowRibbon(
     const measure = (width = node.getBoundingClientRect().width) => {
       if (!(width > 0)) return
       const next = width <= RIBBON_NARROW_MAX_WIDTH
-      setNarrow((current) => (current === next ? current : next))
+      if (narrowRef.current === next) return
+      const focused = document.activeElement
+      pendingFocusRef.current =
+        focused && focused !== node && node.contains(focused)
+          ? ribbonControlKey(focused)
+          : null
+      narrowRef.current = next
+      setNarrow(next)
     }
     measure()
     if (typeof ResizeObserver === 'undefined') {
@@ -76,6 +105,14 @@ function useNarrowRibbon(
     observer.observe(node)
     return () => observer.disconnect()
   }, [active, ref])
+  useLayoutEffect(() => {
+    const key = pendingFocusRef.current
+    if (!key) return
+    pendingFocusRef.current = null
+    const node = ref.current
+    if (!node) return
+    restoreRibbonFocus(node, key)
+  }, [narrow, ref])
   return narrow
 }
 
