@@ -3086,6 +3086,8 @@
     border-bottom: 1px solid #e2e5ea;
     background: #ffffff;
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    container-type: inline-size;
+    container-name: scribo-ribbon;
   }
 
   .scribo-ribbon-tabs-row {
@@ -3097,10 +3099,9 @@
     padding: 0 12px;
     border-bottom: 1px solid #e2e5ea;
     background: #ffffff;
-    container-type: inline-size;
   }
 
-  @container (max-width: 640px) {
+  @container scribo-ribbon (max-width: 640px) {
     .scribo-ribbon-actions .scribo-document-title {
       display: none;
     }
@@ -3170,6 +3171,67 @@
 
   .scribo-ribbon-actions .scribo-document-title {
     flex-shrink: 1;
+  }
+
+  /* Narrow editor panes put document-wide actions first, then the tabs, then
+   * the active tab's tools. The editor renders the same DOM order, whatever
+   * the viewport width. */
+  @container scribo-ribbon (max-width: 700px) {
+    .scribo-ribbon-actions {
+      flex: 1 1 100%;
+      flex-wrap: wrap;
+      justify-content: flex-start;
+      column-gap: 6px;
+      row-gap: 4px;
+      width: 100%;
+      height: auto;
+      min-width: 0;
+      margin-inline-start: 0;
+      padding: 6px 12px;
+      border-bottom: 1px solid #e2e5ea;
+    }
+
+    .scribo-ribbon-tabs {
+      flex: 1 1 100%;
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      align-items: stretch;
+      padding: 0 12px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      border-bottom: 1px solid #e2e5ea;
+      background: #ffffff;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+
+    .scribo-ribbon-tabs::-webkit-scrollbar {
+      display: none;
+    }
+
+    .scribo-ribbon-tab {
+      flex: 0 0 auto;
+      justify-content: center;
+      min-width: 44px;
+      padding: 0 4px;
+    }
+
+    .scribo-ribbon-panel-row
+      > .scribo-ribbon-panel
+      > :first-child
+      > .scribo-ribbon-group,
+    .scribo-ribbon-panel-row
+      > .scribo-ribbon-panel
+      > .scribo-ribbon-group:first-child {
+      padding-inline-start: 0;
+    }
+  }
+
+  @container scribo-ribbon (max-width: 420px) {
+    .scribo-ribbon-actions .scribo-ribbon-divider {
+      display: none;
+    }
   }
 
   .scribo-document-title {
