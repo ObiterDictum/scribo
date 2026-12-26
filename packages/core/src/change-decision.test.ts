@@ -91,3 +91,58 @@ describe('a paragraph with no words left', () => {
     ).not.toContain('00000001')
   })
 })
+
+describe('words and a paragraph break deleted by different people', () => {
+  const removed = `<w:del ${by(1)}><w:r><w:delText>Alpha</w:delText></w:r></w:del>`
+  const mark = `<w:del ${by(2).replace('Alice', 'Bob')}/>`
+  const body =
+    paragraph('00000001', removed, `<w:rPr>${mark}</w:rPr>`) +
+    paragraph('00000002', words('Beta')) +
+    paragraph('00000003', words('End'))
+  const pending = async (bytes: Uint8Array) =>
+    (await parseDocx(bytes)).model.changes.map(({ author, text }) => [
+      author,
+      text,
+    ])
+
+  it.each([
+    ['accept', 'Bob', [['Alice', 'Alpha']], ['00000002', '00000003']],
+    ['accept', 'Alice', [['Bob', '']], ['00000001', '00000002', '00000003']],
+    [
+      'reject',
+      'Bob',
+      [['Alice', 'Alpha']],
+      ['00000001', '00000002', '00000003'],
+    ],
+    ['reject', 'Alice', [['Bob', '']], ['00000001', '00000002', '00000003']],
+  ] as const)(
+    'can %s only what %s deleted, then the rest',
+    async (decision, author, left, paragraphs) => {
+      const bytes = await trackedDocx(body)
+      const choose = async (from: Uint8Array, who?: string) =>
+        applyEditBatch(from, {
+          decision,
+          changeIds: (await parseDocx(from)).model.changes
+            .filter((change) => !who || change.author === who)
+            .map(({ id }) => id),
+        })
+      const first = await choose(bytes, author)
+      expect(await pending(first)).toEqual(left.map((item) => [...item]))
+      const zip = await JSZip.loadAsync(first)
+      const xml = (await zip.file('word/document.xml')?.async('string')) ?? ''
+      expect(
+        [...xml.matchAll(/w14:paraId="(\w+)"/gu)].map(([, id]) => id),
+      ).toEqual([...paragraphs])
+      expect(xml.includes(removed)).toBe(author === 'Bob')
+      expect(xml.includes(mark)).toBe(author === 'Alice')
+      const last = await choose(first)
+      expect(await pending(last)).toEqual([])
+      const whole = await choose(bytes)
+      const texts = async (copy: Uint8Array) =>
+        (await parseDocx(copy)).model.stories[0]?.paragraphs.map(({ runs }) =>
+          runs.map(({ text }) => text).join(''),
+        )
+      expect(await texts(last)).toEqual(await texts(whole))
+    },
+  )
+})

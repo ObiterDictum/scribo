@@ -422,6 +422,21 @@ describe('changes that can’t all be decided', () => {
     },
   )
 
+  it('can accept more than one batch when it starts between a break and its words', async () => {
+    const others = Array.from({ length: 499 }, (_, index) =>
+      paragraph(words('K') + ins(index + 10, words('+'))),
+    ).join('')
+    const copy = await open(
+      paragraph(words('First')) +
+        `<w:p><w:pPr><w:rPr>${del(1)}</w:rPr></w:pPr><w:del w:id="2" ${by}><w:r><w:delText>Gone</w:delText></w:r></w:del></w:p>` +
+        table(row(cell('Kept'))) +
+        others,
+    )
+    const model = await decide(copy, 'accept')
+    expect(model.changes).toEqual([])
+    expect(texts(model)?.slice(0, 3)).toEqual(['First', 'Kept', 'K+'])
+  })
+
   it.each(['accept', 'reject'] as const)(
     'can %s more than one batch when it starts between a row’s two marks',
     async (decision) => {

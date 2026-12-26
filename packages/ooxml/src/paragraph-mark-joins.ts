@@ -50,6 +50,7 @@ export type ParagraphJoin = {
   survivor: Shell
   /** The paragraph whose properties and identity the joined one takes. */
   keeper: Shell
+  undecidedMarks?: TrackedChangeNode[]
 }
 
 /**
@@ -146,9 +147,41 @@ export function planReturnedJoins(
       const keeper = [...joined]
         .reverse()
         .find(({ paragraph }) => filled.has(paragraph.start))
-      return { ...join, keeper: keeper ?? survivor }
+      return keeper
+        ? {
+            ...join,
+            keeper,
+            undecidedMarks: undecidedMarksOn(
+              document,
+              partName,
+              survivor,
+              rejected,
+            ),
+          }
+        : join
     })
   })
+}
+
+function undecidedMarksOn(
+  document: OoxmlDocument,
+  partName: string,
+  { properties }: Shell,
+  decided: readonly TrackedChangeNode[],
+) {
+  const { overlay } = requireEditablePart(document, partName)
+  return [...document.trackedChanges.values()].filter(
+    (change) =>
+      change.partName === partName &&
+      properties !== undefined &&
+      change.range.start >= properties.start &&
+      change.range.end <= properties.end &&
+      change.wire.kind !== 'property' &&
+      !change.subject &&
+      !change.absorbed &&
+      !decided.includes(change) &&
+      !overlay.replacements.has(`tracked-change:${change.wire.id}`),
+  )
 }
 
 /** Whether a paragraph has another directly after it, which it could join. */
@@ -311,6 +344,7 @@ export function changesDroppedByJoins(
         (change) =>
           paragraph !== join.keeper.paragraph &&
           !marks.has(change) &&
+          !join.undecidedMarks?.includes(change) &&
           change.partName === join.partName &&
           properties !== undefined &&
           change.range.start >= properties.start &&
@@ -330,12 +364,33 @@ export function applyParagraphJoins(
   document: OoxmlDocument,
   joins: readonly (Omit<ParagraphJoin, 'joined'> & { joined: Shell[] })[],
 ) {
-  for (const { partName, joined, survivor, keeper } of joins) {
+  for (const {
+    partName,
+    joined,
+    survivor,
+    keeper,
+    undecidedMarks = [],
+  } of joins) {
     const part = requireEditablePart(document, partName)
     const { overlay } = part
     const first = joined[0]
     if (!first) continue
     const start = keeper.paragraph.start
+    if (undecidedMarks.length > 0) {
+      const decided = [...document.trackedChanges.values()].find(
+        (change) =>
+          change.partName === partName &&
+          change.insertedMarkRange?.start === start,
+      )
+      const key = `tracked-change:${decided?.wire.id ?? ''}`
+      const place = overlay.replacements.get(key)
+      if (!place) throw invalidDecision()
+      setOverlayReplacement(overlay, key, {
+        ...place,
+        value: undecidedMarks.map((mark) => mark.sourceFragment).join(''),
+      })
+      for (const mark of undecidedMarks) mark.relocated = true
+    }
     const value = applyFragmentReplacements(
       overlay.source.slice(start, keeper.headEnd),
       takeReplacements(overlay, start, keeper.headEnd).map((item) => ({

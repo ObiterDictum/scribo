@@ -583,7 +583,9 @@ describe('OOXML document edits', () => {
     )
     expect(() =>
       applyTrackedChangeDecisions(document, [mark.id], 'accept'),
-    ).toThrowError(expect.objectContaining({ code: 'last-paragraph-required' }))
+    ).toThrowError(
+      expect.objectContaining({ code: 'invalid-tracked-change-decision' }),
+    )
     expect(document.trackedChanges.get(run.id)?.absorbed).toBeFalsy()
     expect(
       await zipText(await serialiseDocx(document), 'word/document.xml'),

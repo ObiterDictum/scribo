@@ -92,6 +92,8 @@ export function applyWhole<Result>(
     absorbed: change.absorbed,
     relocated: change.relocated,
     rowRemoved: change.rowRemoved,
+    paragraphMarkRange: change.paragraphMarkRange,
+    joinParagraphRange: change.joinParagraphRange,
   }))
   try {
     const result = apply()

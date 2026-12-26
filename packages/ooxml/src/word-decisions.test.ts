@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import JSZip from 'jszip'
 
 import { buildOoxmlFixture } from '../fixtures/builder'
-import { WORD_DECISIONS } from '../fixtures/word-decisions'
+import { WORD_CHOICES, WORD_DECISIONS } from '../fixtures/word-decisions'
 import { parseDocx } from './parse'
 import { serialiseDocx } from './serialise'
 import { applyTrackedChangeDecisions } from './tracked-change-decisions'
@@ -86,5 +86,27 @@ describe('decisions as Word makes them', () => {
     const { model } = await open(original)
     expect(model.changeSubjects?.[0]?.text).toContain('Merge starts here')
     expect(model.undecidableChanges).toBeUndefined()
+  })
+})
+
+describe('one change decided on its own, as Word does it', () => {
+  it.each(
+    WORD_CHOICES.map(
+      (choice) => [choice.action, choice.name, choice.madeBy, choice] as const,
+    ),
+  )('%s: %s (made by %s)', async (action, _name, _madeBy, choice) => {
+    const document = await open(choice.original)
+    const chosen = document.model.changes.filter(
+      ({ storyPartName, inlinePosition }) =>
+        storyPartName === PART &&
+        (inlinePosition === null) === (choice.decides === 'break'),
+    )
+    expect(chosen).toHaveLength(1)
+    applyTrackedChangeDecisions(
+      document,
+      chosen.map(({ id }) => id),
+      action,
+    )
+    expect(sameInWord(await bodyOf(document))).toBe(sameInWord(choice.result))
   })
 })

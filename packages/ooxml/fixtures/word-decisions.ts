@@ -285,3 +285,73 @@ export const WORD_DECISIONS: WordDecision[] = [
       SECTION,
   },
 ]
+
+type WordChoice = {
+  name: string
+  madeBy: WordDecision['madeBy']
+  original: string
+  decides: 'words' | 'break'
+  action: 'accept' | 'reject'
+  result: string
+}
+
+const PAGE = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>'
+const byAlice = (content: string) =>
+  `<w:del w:id="1" w:author="Alice"><w:r><w:delText>${content}</w:delText></w:r></w:del>`
+const byBob = '<w:del w:id="2" w:author="Bob"/>'
+const rest = p('Beta') + p('End')
+const alpha = '<w:r><w:t>Alpha</w:t></w:r>'
+const beta = '<w:r><w:t>Beta</w:t></w:r>'
+const alphaGone = marked(byBob, byAlice('Alpha')) + rest + PAGE
+const joinedOn = `<w:p>${byAlice('Alpha')}${beta}</w:p>${p('End')}`
+
+export const WORD_CHOICES: WordChoice[] = [
+  {
+    name: 'only the break of a deleted paragraph',
+    madeBy: 'Word',
+    original: goneParagraph(0, 'Alpha') + rest + SECTION,
+    decides: 'break',
+    action: 'accept',
+    result: `<w:p>${gone(1, 'Alpha')}${beta}</w:p>${p('End')}${SECTION}`,
+  },
+  {
+    name: 'Bob’s break after words Alice deleted',
+    madeBy: 'hand, decided by Word',
+    original: alphaGone,
+    decides: 'break',
+    action: 'accept',
+    result: joinedOn + PAGE,
+  },
+  {
+    name: 'words Alice deleted before Bob’s break',
+    madeBy: 'hand, decided by Word',
+    original: alphaGone,
+    decides: 'words',
+    action: 'accept',
+    result: marked(byBob, '') + rest + PAGE,
+  },
+  {
+    name: 'Bob’s break after words Alice deleted',
+    madeBy: 'hand, decided by Word',
+    original: alphaGone,
+    decides: 'break',
+    action: 'reject',
+    result: `<w:p>${byAlice('Alpha')}</w:p>${rest}${PAGE}`,
+  },
+  {
+    name: 'words Alice deleted before Bob’s break',
+    madeBy: 'hand, decided by Word',
+    original: alphaGone,
+    decides: 'words',
+    action: 'reject',
+    result: marked(byBob, alpha) + rest + PAGE,
+  },
+  {
+    name: 'Bob’s break after words nobody deleted',
+    madeBy: 'hand, decided by Word',
+    original: marked(byBob, alpha) + rest + PAGE,
+    decides: 'break',
+    action: 'accept',
+    result: `<w:p>${alpha}${beta}</w:p>${p('End')}${PAGE}`,
+  },
+]

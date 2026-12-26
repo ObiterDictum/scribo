@@ -32,6 +32,7 @@ import {
   replacedRanges,
   type DecisionAction,
 } from './tracked-change-replacement'
+import { joinWhereWordsAreUndecided } from './undecided-words'
 
 export function applyTrackedChangeDecisions(
   document: OoxmlDocument,
@@ -68,6 +69,7 @@ function decide(
   const live = requested.filter(
     ({ partName, range }) => !inRemovedRow(partName, range),
   )
+  if (action === 'accept') joinWhereWordsAreUndecided(document, live)
   const chosenRemovals =
     action === 'reject'
       ? resolveRemovalParagraphs(

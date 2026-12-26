@@ -132,6 +132,10 @@ what has no id, to show to the reader.
 Entries in `model.changes` are unchanged. A reader built before these lists
 ignores them, and shows a row with no words as it did before.
 
+Accepting only a deleted paragraph break joins the paragraph to the next one, as
+Word does. Changes to its words that weren't chosen stay, still undecided. A
+recorded change to the look of the first paragraph goes with its break.
+
 A decision that can't be applied whole throws `invalid-tracked-change-decision`
 and leaves the document as it was. These are refused:
 
@@ -155,9 +159,10 @@ Two known limits:
 - Deciding only half of a row move that can't be decided as a move can leave
   empty `moveFromRangeStart` and `moveFromRangeEnd` markers in the file. They
   hold no words.
-- A deleted break before a table can sometimes be accepted only together with the
-  table's rows. Accepting it alone is refused, but `undecidableChanges` doesn't
-  say so beforehand.
+- A deleted break with no paragraph to join can sometimes be accepted only
+  together with something else: the rows of the table after it, or every deletion
+  in its own paragraph. Accepting it alone is refused, but `undecidableChanges`
+  doesn't say so beforehand.
 
 At most 500 ids can be decided at once. `stageDecision` splits up longer lists.
 A host that splits them itself should not send a removed row's `rowChangeIds`
