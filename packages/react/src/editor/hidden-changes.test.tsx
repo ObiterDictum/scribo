@@ -2,6 +2,7 @@ import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { JSDOM } from 'jsdom'
+import JSZip from 'jszip'
 import type {
   DocumentEditOperation,
   DocumentModelWire,
@@ -37,6 +38,7 @@ Object.assign(globalThis, {
   requestAnimationFrame: win.requestAnimationFrame.bind(win),
   cancelAnimationFrame: win.cancelAnimationFrame.bind(win),
 })
+win.HTMLElement.prototype.scrollIntoView = () => undefined
 const { createRoot } = await import('react-dom/client')
 const { ScriboEditor } = await import('./scribo-editor')
 const { useWorkingCopy } = await import('../use-working-copy')
@@ -126,8 +128,8 @@ const settled = async (done: () => boolean) => {
 }
 const hidden = () => /hidden/u.test(note() ?? '')
 
-async function show(tracking = true) {
-  const opened = await open()
+async function show(tracking = true, start = open()) {
+  const opened = await start
   load = () => Promise.resolve(opened.bytes)
   act(() => root.render(<Host opened={opened} tracking={tracking} />))
   const review = [...document.querySelectorAll('[role="tab"]')].find(
@@ -242,5 +244,56 @@ describe('hiding changes', () => {
     const review = [...document.querySelectorAll('[role="tab"]')].at(-2)
     if (review) click(review)
     expect(toggle()).toHaveProperty('disabled', true)
+  })
+})
+
+describe('deciding on changes', () => {
+  const notice = () =>
+    document.querySelector('.scribo-status-flag[role="status"]')?.textContent
+  const press = (label: string) => {
+    const button = [
+      ...document.querySelectorAll('.scribo-changes-panel button'),
+    ].find(({ textContent }) => textContent === label)
+    if (!button) throw new Error(`missing ${label}`)
+    click(button)
+  }
+
+  it('says what accepting everything leaves, and why a break has to wait', async () => {
+    const by = (author: string) =>
+      `w:author="${author}" w:date="2026-01-01T00:00:00Z"`
+    const zip = await JSZip.loadAsync(
+      await createSyntheticDocx([
+        'Waits.',
+        { table: { rows: 1, columns: 1 } },
+        'Last.',
+      ]),
+    )
+    const xml = (await zip.file('word/document.xml')?.async('string')) ?? ''
+    zip.file(
+      'word/document.xml',
+      xml.replace(
+        /<w:p>.*?<\/w:p>/u,
+        `<w:p><w:pPr><w:rPr><w:del w:id="1" ${by('Cal')}/></w:rPr></w:pPr><w:ins w:id="2" ${by('Ann')}><w:del w:id="3" ${by('Bob')}><w:r><w:delText>Rent</w:delText></w:r></w:del></w:ins></w:p>`,
+      ),
+    )
+    const bytes = await zip.generateAsync({ type: 'uint8array' })
+    const { model } = await parseDocx(bytes)
+    const draft = { editor: emptyEditorState(), format: emptyFormatDrafts }
+    await show(false, Promise.resolve({ bytes, model, draft }))
+    click(find('[role="toolbar"] [aria-label^="Changes"]'))
+    press('Accept all')
+    await settled(() => /still/u.test(notice() ?? ''))
+    expect(notice()).toBe('2 changes still need a decision.')
+
+    press('Accept')
+    await settled(() => /first/u.test(notice() ?? ''))
+    expect(notice()).toBe('Decide the other changes in this paragraph first.')
+
+    press('Accept all')
+    await settled(() =>
+      /no tracked changes/u.test(
+        find('.scribo-changes-panel').textContent ?? '',
+      ),
+    )
   })
 })

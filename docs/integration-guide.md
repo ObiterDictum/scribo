@@ -149,6 +149,14 @@ a paragraph whose deleted break has nothing to join, the break's id stays in
 `model.changes` as well and is not in the returned `changeIds`. Accepting both
 then takes the paragraph out.
 
+`stageDecision` returns those as `undecidedIds`: the changes in the new model
+that were neither there before nor left out of the decision, and any chosen break
+that had to wait. It is empty when nothing is left over. A host that uses
+`applyEditBatch` can get the same list from
+`leftUndecided(before, after, changeIds)`. Only two things make a chosen break
+wait: a deletion inside an addition, and formatting whose earlier state can't be
+read. With any other undecided change in the paragraph, the decision is refused.
+
 A decision that can't be applied whole throws `invalid-tracked-change-decision`
 and leaves the document as it was. These are refused:
 
@@ -182,7 +190,9 @@ Known limits:
 
 At most 500 ids can be decided at once. `stageDecision` splits up longer lists.
 A host that splits them itself should not send a removed row's `rowChangeIds`
-separately, because they are gone once the row is.
+separately, because they are gone once the row is. It should also keep a
+paragraph's changes together, and paragraphs that a decision joins, or the
+result can differ from deciding on everything at once.
 
 ## 4. Implementing `DocumentPersistenceAdapter`
 

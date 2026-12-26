@@ -57,6 +57,31 @@ export const onlyInWord = ({ undecidable, refuses }: ReviewItem) =>
     ? 'This can only be decided in Word.'
     : `This can only be ${refuses}ed in Word.`
 
+const stillToDecide = (count: number) =>
+  count === 1
+    ? '1 change still needs a decision.'
+    : `${String(count)} changes still need a decision.`
+
+function whyNotDecided(
+  { changes }: DocumentModelWire,
+  changeIds: readonly string[],
+) {
+  const chosen = changes.filter(({ id }) => changeIds.includes(id))
+  const waitsForOthers =
+    chosen.length > 0 &&
+    chosen.every(({ inlinePosition }) => !inlinePosition) &&
+    changes.some(
+      ({ id, paragraphId, undecidable }) =>
+        paragraphId !== undefined &&
+        paragraphId === chosen[0]?.paragraphId &&
+        !changeIds.includes(id) &&
+        undecidable !== 'missing-property-snapshot',
+    )
+  return waitsForOthers
+    ? 'Decide the other changes in this paragraph first.'
+    : 'That change couldn’t be decided. Nothing was changed.'
+}
+
 export function useChangeReview(context: ReviewContext): ChangeReview {
   const { model, readOnly, hidden, workingCopy } = context
   const items = useMemo(() => reviewItems(model), [model])
@@ -143,10 +168,13 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
           return
         }
         now.onStaged(staged.model, staged.caret)
+        const undecided = new Set(staged.undecidedIds)
+        const count = reviewItems(staged.model).filter((item) =>
+          item.changeIds.some((id) => undecided.has(id)),
+        ).length
+        if (count > 0) now.onNotice(stillToDecide(count))
       } catch {
-        latest.current.onNotice(
-          'That change couldn’t be decided. Nothing was changed.',
-        )
+        latest.current.onNotice(whyNotDecided(start.model, changeIds))
       } finally {
         setDeciding(false)
       }
