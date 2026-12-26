@@ -361,6 +361,7 @@ export interface ScriboEditorProps {
   onZoomChange?: (zoom: number) => void
   zoomMode?: ZoomMode
   onZoomModeChange?: (mode: ZoomMode) => void
+  initialView?: 'print' | 'web'
   readOnly?: boolean
   showRuler?: boolean
   onToggleRuler?: () => void
@@ -442,6 +443,7 @@ export function ScriboEditor({
   onZoomChange,
   zoomMode,
   onZoomModeChange,
+  initialView = 'print',
   readOnly: hostReadOnly = false,
   showRuler,
   onToggleRuler,
@@ -512,14 +514,14 @@ export function ScriboEditor({
   >(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [editingKind, setEditingKind] = useState<EditingKind>('document')
-  const [internalRuler, setInternalRuler] = useState(true)
+  const [internalRuler, setInternalRuler] = useState(false)
   const [internalZoom, setInternalZoom] = useState(100)
   const [internalZoomMode, setInternalZoomMode] =
     useState<ZoomMode>('fit-width')
   const [internalPanelWidth, setInternalPanelWidth] = useState(
     SIDE_PANEL_DEFAULT_WIDTH,
   )
-  const [view, setView] = useState<'print' | 'web'>('print')
+  const [view, setView] = useState<'print' | 'web'>(initialView)
   const [spelling, setSpelling] = useSpelling()
   const [internalNavOpen, setInternalNavOpen] = useState(true)
   const [reviewPanel, setReviewPanel] = useState<'changes' | 'comments' | null>(
@@ -2105,7 +2107,6 @@ export function ScriboEditor({
       <EditorRibbon
         menus={menus}
         props={chromeProps}
-        onOpenPalette={() => setPaletteOpen(true)}
         documentTitle={title}
         showDocumentTitle={showTitle}
         versionLabel={versionLabel}
@@ -2313,7 +2314,7 @@ export function ScriboEditor({
           {counts.words} {counts.words === 1 ? 'word' : 'words'}
         </span>
         <span className="scribo-status-item scribo-status-item--changes">
-          {changeCount} tracked {changeCount === 1 ? 'change' : 'changes'}
+          {changeCount} {changeCount === 1 ? 'change' : 'changes'}
         </span>
         <span className="scribo-status-item scribo-status-item--comments">
           {commentCount} {commentCount === 1 ? 'comment' : 'comments'}

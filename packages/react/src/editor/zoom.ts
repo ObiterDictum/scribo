@@ -40,7 +40,7 @@ export function clampZoom(value: number): number {
 }
 
 export function formatZoom(value: number): string {
-  return String(Math.round(value * 100) / 100)
+  return String(Math.round(value))
 }
 
 export interface FitLayoutInput {

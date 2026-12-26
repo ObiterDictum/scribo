@@ -55,6 +55,8 @@ function declarations(body: string) {
   return result
 }
 
+const root = rulesIn(css).find((rule) => rule.prelude === ':root')
+const rootTokens = declarations(root?.body ?? '')
 const scope = rulesIn(css).find((rule) => rule.prelude.startsWith('@scope '))
 const scoped = rulesIn(scope?.body ?? '')
 const ribbonDeclarations = Object.assign(
@@ -89,13 +91,28 @@ function ruleIn(rules: readonly Rule[], selector: string) {
   return declarations(rule.body)
 }
 
-describe('ribbon container layout', () => {
+function scopedRule(selector: string) {
+  const rule = scoped.find((item) => item.prelude === selector)
+  if (!rule) throw new Error(`missing scoped rule ${selector}`)
+  return declarations(rule.body)
+}
+
+describe('ribbon theme tokens and layout', () => {
+  it('sets the toolbar and menu sizes as host-overridable tokens', () => {
+    expect(rootTokens['--scribo-ribbon-row-height']).toBe('40px')
+    expect(rootTokens['--scribo-ribbon-font-size']).toBe(
+      'var(--scribo-text-meta)',
+    )
+    expect(rootTokens['--scribo-text-meta']).toBe('13px')
+    expect(rootTokens['--scribo-text-caption']).toBe('12px')
+  })
+
   it('responds to the editor pane width through a named container query', () => {
     expect(ribbonDeclarations['container-type']).toBe('inline-size')
     expect(ribbonDeclarations['container-name']).toBe('scribo-ribbon')
     expect(stack).toBeDefined()
     expect(stack?.maxWidth).toBe(RIBBON_NARROW_MAX_WIDTH)
-    expect(stack?.maxWidth).toBe(700)
+    expect(stack?.maxWidth).toBe(560)
     for (const viewportRule of scoped.filter((rule) =>
       rule.prelude.startsWith('@media '),
     )) {
@@ -104,75 +121,58 @@ describe('ribbon container layout', () => {
     }
   })
 
-  it('lays out actions, tabs and tools as three aligned rows without reordering CSS', () => {
+  it('styles the menu row and toolbar row at 40px with 13px text from tokens', () => {
+    const tabsRow = scopedRule('.scribo-ribbon-tabs-row')
+    const tab = scopedRule('.scribo-ribbon-tab')
+    const panel = scopedRule('.scribo-ribbon-panel-row')
+    const button = scopedRule('.scribo-ribbon .scribo-btn--sm')
+    expect(tabsRow.height).toBe('var(--scribo-ribbon-row-height)')
+    expect(tabsRow.padding).toBe('0 8px')
+    expect(tabsRow.background).toBe('var(--scribo-surface)')
+    expect(tabsRow['border-bottom']).toBe('1px solid var(--scribo-line)')
+    expect(tab.height).toBe('var(--scribo-ribbon-row-height)')
+    expect(tab.padding).toBe('0 10px')
+    expect(tab.color).toBe('var(--scribo-muted)')
+    expect(tab['font-size']).toBe('var(--scribo-ribbon-font-size)')
+    expect(panel.height).toBe('var(--scribo-ribbon-row-height)')
+    expect(panel.padding).toBe('0 8px')
+    expect(panel.background).toBe('var(--scribo-surface)')
+    expect(panel['border-bottom']).toBe('1px solid var(--scribo-line)')
+    expect(button.height).toBe('var(--scribo-ribbon-control)')
+    expect(button['font-size']).toBe('var(--scribo-ribbon-font-size)')
+  })
+
+  it('uses the brand underline and ink text for the active tab', () => {
+    const active = scopedRule(".scribo-ribbon-tab[aria-selected='true']")
+    expect(active.color).toBe('var(--scribo-ink)')
+    expect(active['box-shadow']).toBe('inset 0 -2px var(--scribo-accent)')
+    expect(active['font-weight']).toBe('500')
+  })
+
+  it('hides document actions and fits tabs and tools on narrow panes', () => {
     const narrow = stack?.rules ?? []
     const tabs = ruleIn(narrow, '.scribo-ribbon-tabs')
     const tab = ruleIn(narrow, '.scribo-ribbon-tab')
     const actions = ruleIn(narrow, '.scribo-ribbon-actions')
-
-    // The component renders this same DOM order; CSS must not hide a
-    // mismatch with order/flex-direction tricks.
-    expect(stack?.body).not.toMatch(/\border\s*:/u)
-    expect(stack?.body).not.toContain('column-reverse')
-
-    expect(actions.width).toBe('100%')
-    expect(actions['flex-wrap']).toBe('wrap')
-    expect(actions['justify-content']).toBe('flex-start')
-    expect(actions['margin-inline-start']).toBe('0')
-    expect(actions.padding).toBe('6px 12px')
-    expect(actions['border-bottom']).toBe('1px solid #e2e5ea')
+    const panel = ruleIn(narrow, '.scribo-ribbon-panel-row')
+    expect(actions.display).toBe('none')
     expect(tabs.width).toBe('100%')
     expect(tabs['min-width']).toBe('0')
     expect(tabs['overflow-x']).toBe('auto')
-    expect(tabs.padding).toBe('0 12px')
-    expect(tabs['border-bottom']).toBe('1px solid #e2e5ea')
-    expect(tab.flex).toBe('0 0 auto')
+    expect(tabs.padding).toBe('0 8px')
+    expect(tabs['border-bottom']).toBe('1px solid var(--scribo-line)')
+    expect(tab.flex).toBe('1 1 0%')
     expect(tab['min-width']).toBe('44px')
     expect(tab.padding).toBe('0 4px')
-
-    const firstGroup = narrow.find((rule) =>
-      rule.prelude.includes('.scribo-ribbon-group:first-child'),
+    expect(panel.height).toBe('48px')
+    expect(panel['min-height']).toBe('48px')
+    expect(panel.padding).toBe('0 6px')
+    expect(panel['justify-content']).toBe('space-between')
+    expect(scoped.some((rule) => rule.prelude.includes('scribo-ctrl-k'))).toBe(
+      false,
     )
-    expect(declarations(firstGroup?.body ?? '')['padding-inline-start']).toBe(
-      '0',
-    )
-    const panel = declarations(
-      scoped.find((rule) => rule.prelude === '.scribo-ribbon-panel-row')
-        ?.body ?? '',
-    )
-    expect(panel.padding).toBe('0 12px')
-
-    // Six tabs at their 44px touch width and narrow side padding fit a 320px
-    // editor pane, so no tab is clipped or hidden under the actions.
     const minTabWidth = Number.parseFloat(tab['min-width'] ?? '0')
-    const tabsGap = Number.parseFloat(
-      declarations(
-        scoped.find((rule) => rule.prelude === '.scribo-ribbon-tabs')?.body ??
-          '',
-      ).gap ?? '0',
-    )
-    expect(6 * minTabWidth + 5 * tabsGap).toBeLessThanOrEqual(320 - 24)
-  })
-
-  it('uses the accent for the active tab and keeps all commands with its icon on narrow ribbons', () => {
-    const activeTab = scoped.find(
-      (rule) => rule.prelude === ".scribo-ribbon-tab[aria-selected='true']",
-    )
-    const activeTabStyle = declarations(activeTab?.body ?? '')
-    expect(activeTabStyle['border-bottom-color']).toBe('var(--scribo-accent)')
-    expect(activeTabStyle.color).toBe('var(--scribo-accent)')
-    const narrow = scoped.find(
-      (rule) =>
-        rule.prelude === '@container scribo-ribbon (max-width: 420px)' &&
-        rule.body.includes('.scribo-ctrl-k'),
-    )
-    expect(narrow?.body).toMatch(/\.scribo-ctrl-k\s*\{[^}]*display:\s*none/u)
-    expect(narrow?.body).toMatch(
-      /\.scribo-ctrl-k-icon\s*\{[^}]*display:\s*inline-flex/u,
-    )
-    expect(narrow?.body).toMatch(
-      /\.scribo-all-commands\s*\{[^}]*width:\s*44px/u,
-    )
+    expect(6 * minTabWidth).toBeLessThanOrEqual(320 - 16)
   })
 
   const chromiumCheck = resolveChromium()
@@ -201,59 +201,38 @@ describe('ribbon container layout', () => {
         expect(result.outside).toEqual([])
         expect(result.formatHit).toBe('Format')
         expect(result.clicked).toBe('Format')
+        expect(result.tabFontSize).toBe('13px')
+        expect(result.panelFontSize).toBe('13px')
 
         const narrow = containerWidth <= RIBBON_NARROW_MAX_WIDTH
         if (narrow) {
           expect(result.childOrder).toEqual(['actions', 'tabs', 'panel'])
-          expect(result.actionsBottom).toBeLessThanOrEqual(result.tabsTop + 0.5)
+          expect(result.actionsVisible).toBe(false)
+          expect(result.tabsTop).toBeCloseTo(0, 1)
+          expect(result.menuHeight).toBe(40)
           expect(result.tabsBottom).toBeLessThanOrEqual(result.panelTop + 0.5)
-          expect(
-            Math.max(...result.lefts) - Math.min(...result.lefts),
-          ).toBeLessThanOrEqual(0.5)
-          expect(result.lefts.every((left) => Math.abs(left - 12) <= 0.5)).toBe(
-            true,
-          )
-          expect(result.focusOrder.slice(0, 5)).toEqual([
-            'Save',
-            'Undo',
-            'Redo',
-            'Hide panel',
-            'All commands',
-          ])
-          expect(result.focusOrder[5]).toBe('Format')
-          expect(result.focusOrder.at(-1)).toBe('Bold')
-          expect(result.focusTops[0]).toBeLessThan(result.focusTops[5] ?? 0)
-          expect(result.focusTops[5]).toBeLessThan(result.focusTops.at(-1) ?? 0)
-          if (containerWidth <= 420) {
-            expect(result.allCommands?.w).toBeGreaterThanOrEqual(44)
-            expect(result.allCommands?.h).toBeGreaterThanOrEqual(44)
-            expect(result.allCommands?.iconDisplay).not.toBe('none')
-            expect(result.allCommands?.shortcutDisplay).toBe('none')
-          } else {
-            expect(result.allCommands?.iconDisplay).toBe('none')
-            expect(result.allCommands?.shortcutDisplay).not.toBe('none')
-          }
+          expect(result.panelHeight).toBe(48)
+          expect(result.focusOrder).toEqual(['Format', 'Bold'])
+          expect(result.focusTops[0]).toBeLessThan(result.focusTops[1] ?? 0)
         } else {
           expect(result.childOrder).toEqual(['tabs-row', 'panel'])
           expect(result.innerChildOrder).toEqual(['tabs', 'actions'])
-          expect(
-            Math.abs(result.actionsCenter - result.tabsCenter),
-          ).toBeLessThan(2)
-          expect(result.tabsBottom).toBeLessThanOrEqual(result.panelTop + 0.5)
+          expect(result.actionsVisible).toBe(true)
+          expect(result.menuHeight).toBe(40)
+          expect(result.panelHeight).toBe(40)
           expect(result.actionsBottom).toBeLessThanOrEqual(
             result.panelTop + 0.5,
           )
-          expect(result.focusOrder[0]).toBe('Format')
-          expect(result.focusOrder.slice(1, 6)).toEqual([
+          expect(result.tabsBottom).toBeLessThanOrEqual(result.panelTop + 0.5)
+          expect(result.focusOrder).toEqual([
+            'Format',
             'Save',
             'Undo',
             'Redo',
             'Hide panel',
-            'All commands',
+            'Bold',
           ])
-          expect(result.focusOrder.at(-1)).toBe('Bold')
-          expect(result.allCommands?.iconDisplay).toBe('none')
-          expect(result.allCommands?.shortcutDisplay).not.toBe('none')
+          expect(result.focusOrder).not.toContain('All commands')
         }
       }, 30_000)
     }
@@ -294,21 +273,17 @@ type ChromiumLayout = {
   clicked: string | null
   childOrder: string[]
   innerChildOrder: string[]
+  actionsVisible: boolean
   actionsBottom: number
-  actionsCenter: number
   tabsTop: number
+  menuHeight: number
   tabsBottom: number
-  tabsCenter: number
   panelTop: number
-  lefts: number[]
+  panelHeight: number
+  tabFontSize: string
+  panelFontSize: string
   focusOrder: string[]
   focusTops: number[]
-  allCommands: {
-    w: number
-    h: number
-    iconDisplay: string
-    shortcutDisplay: string
-  } | null
 }
 
 function ribbonMarkup(width: number) {
@@ -319,35 +294,30 @@ function ribbonMarkup(width: number) {
         `<button type="button" role="tab" id="ribbon-tab-${index}" aria-selected="${label === 'Format'}" tabindex="${label === 'Format' ? 0 : -1}" class="scribo-ribbon-tab">${label}</button>`,
     )
     .join('')
-  const allCommandsMarkup =
-    '<span class="scribo-ctrl-k-icon items-center"><svg width="16" height="16" aria-hidden="true"></svg></span><span class="scribo-ctrl-k">Ctrl+K</span>'
   const action = (label: string) =>
-    `<span class="inline-flex"><button type="button" variant="ghost" size="sm" class="scribo-btn scribo-btn--ghost scribo-btn--sm ${label === 'All commands' ? 'scribo-all-commands shrink-0 px-1.5' : 'h-7 w-7 rounded-sm px-0 text-muted pointer-coarse:h-11 pointer-coarse:w-11'}" aria-label="${label}">${label === 'All commands' ? allCommandsMarkup : ''}</button></span>`
-  const actions = `<div class="scribo-ribbon-actions ms-auto flex shrink-0 items-center gap-1.5">
-    <span class="scribo-document-title truncate">Synthetic Draft Memorandum</span>
+    `<span class="inline-flex"><button type="button" class="scribo-btn scribo-btn--ghost scribo-btn--sm" aria-label="${label}"></button></span>`
+  const actions = `<div class="scribo-ribbon-actions">
+    <span class="scribo-document-title">Synthetic Draft Memorandum</span>
     <span class="scribo-version-pill">v3</span>
-    <div class="scribo-ribbon-divider mx-1 h-5 w-px shrink-0 self-center bg-line" aria-hidden></div>
+    <div class="scribo-ribbon-divider" aria-hidden></div>
     ${action('Save')}
     ${action('Undo')}
     ${action('Redo')}
     ${action('Hide panel')}
-    ${action('All commands')}
   </div>`
-  const tabList = `<div role="tablist" aria-label="Ribbon tabs" class="scribo-ribbon-tabs flex shrink-0 items-center gap-0.5">${tabs}</div>`
-  const panel = `<div data-editor-toolbar role="toolbar" aria-label="Document toolbar" class="scribo-ribbon-panel-row flex min-w-0 items-center gap-1 px-3">
-    <div role="tabpanel" id="ribbon-panel-format" aria-labelledby="ribbon-tab-3" class="scribo-ribbon-panel flex min-w-0 flex-1 items-center gap-1">
-      <div data-ribbon-item class="flex shrink-0 items-center">
-        <div role="group" aria-label="Character" title="Character" class="scribo-ribbon-group flex shrink-0 items-center border-e border-line px-1.5">
-          <div class="flex items-center gap-1"><button type="button" class="scribo-btn scribo-btn--ghost scribo-btn--sm h-7 w-7 rounded-sm px-0 text-muted" aria-label="Bold">Bold</button></div>
-        </div>
+  const tabList = `<div role="tablist" aria-label="Ribbon tabs" class="scribo-ribbon-tabs">${tabs}</div>`
+  const panel = `<div data-editor-toolbar role="toolbar" aria-label="Document toolbar" class="scribo-ribbon-panel-row">
+    <div role="tabpanel" id="ribbon-panel-format" aria-labelledby="ribbon-tab-3" class="scribo-ribbon-panel">
+      <div role="group" aria-label="Character" title="Character" class="scribo-ribbon-group">
+        <button type="button" class="scribo-btn scribo-btn--ghost scribo-btn--sm" aria-label="Bold">Bold</button>
       </div>
     </div>
   </div>`
   const top = narrow
     ? `${actions}${tabList}`
-    : `<div class="scribo-ribbon-tabs-row flex items-center gap-2 px-3">${tabList}${actions}</div>`
+    : `<div class="scribo-ribbon-tabs-row">${tabList}${actions}</div>`
   return `<section data-scribo-editor style="width:${width}px;height:800px">
-  <div class="scribo-ribbon shrink-0"${narrow ? ' data-ribbon-narrow="true"' : ''}>${top}${panel}</div>
+  <div class="scribo-ribbon"${narrow ? ' data-ribbon-narrow="true"' : ''}>${top}${panel}</div>
 </section>`
 }
 
@@ -377,8 +347,11 @@ function measureInChromium(
       }
     }
     const host = document.querySelector('[data-scribo-editor]').getBoundingClientRect()
+    const visible = (el) => { const box = el.getBoundingClientRect(); return box.width > 0 && box.height > 0 }
     const outside = []
     for (const item of [...tabs, ...actions]) {
+      if (!visible(document.elementFromPoint(item.x + 1, item.y + 1)) && !visible(document.querySelector('.scribo-ribbon-panel-row'))) continue
+      if (item.w === 0 || item.h === 0) continue
       if (item.x < host.x - 0.5 || item.right > host.right + 0.5 || item.y < host.y - 0.5 || item.bottom > host.bottom + 0.5) outside.push(item.text || item.label)
     }
     const format = tabs.find((tab) => tab.text === 'Format')
@@ -401,20 +374,13 @@ function measureInChromium(
     const innerChildOrder = tabsRow ? [...tabsRow.children].map(rowName) : []
     const actionsBox = rect(actionsEl)
     const tabsBox = rect(tabsEl)
+    const menuBox = tabsRow ? rect(tabsRow) : tabsBox
     const panelBox = rect(panelEl)
-    const visible = (el) => { const box = el.getBoundingClientRect(); return box.width > 0 && box.height > 0 }
-    const firstAction = [...actionsEl.children].find(visible)
     const firstTab = tabsEl.querySelector('.scribo-ribbon-tab')
-    const firstPanelControl = [...panelEl.querySelectorAll('button, select')].find(visible)
-    const lefts = [rect(firstAction).x, rect(firstTab).x, rect(firstPanelControl).x]
-    const focusables = [...ribbon.querySelectorAll('button, select')].filter((el) => !el.disabled && el.tabIndex >= 0 && visible(el))
+    const firstPanelControl = panelEl.querySelector('.scribo-ribbon-panel button')
+    const focusables = [...ribbon.querySelectorAll('button')].filter((el) => !el.disabled && el.tabIndex >= 0 && visible(el))
     const focusOrder = focusables.map((el) => (el.getAttribute('role') === 'tab' ? (el.textContent || '').trim() : el.getAttribute('aria-label') || (el.textContent || '').trim()))
     const focusTops = focusables.map((el) => rect(el).y)
-    const allCommandsEl = actionsEl.querySelector('[aria-label="All commands"]')
-    const allCommandsBox = allCommandsEl ? rect(allCommandsEl) : null
-    const iconDisplay = allCommandsEl?.querySelector('.scribo-ctrl-k-icon') ? getComputedStyle(allCommandsEl.querySelector('.scribo-ctrl-k-icon')).display : 'missing'
-    const shortcutDisplay = allCommandsEl?.querySelector('.scribo-ctrl-k') ? getComputedStyle(allCommandsEl.querySelector('.scribo-ctrl-k')).display : 'missing'
-    const allCommands = allCommandsBox ? { w: allCommandsBox.w, h: allCommandsBox.h, iconDisplay, shortcutDisplay } : null
     const pre = document.getElementById('result')
     pre.textContent = btoa(JSON.stringify({
       overlaps,
@@ -423,16 +389,17 @@ function measureInChromium(
       clicked,
       childOrder,
       innerChildOrder,
+      actionsVisible: visible(actionsEl),
       actionsBottom: actionsBox.bottom,
-      actionsCenter: actionsBox.y + actionsBox.h / 2,
       tabsTop: tabsBox.y,
+      menuHeight: menuBox.h,
       tabsBottom: tabsBox.bottom,
-      tabsCenter: tabsBox.y + tabsBox.h / 2,
       panelTop: panelBox.y,
-      lefts,
+      panelHeight: panelBox.h,
+      tabFontSize: getComputedStyle(firstTab).fontSize,
+      panelFontSize: getComputedStyle(firstPanelControl).fontSize,
       focusOrder,
       focusTops,
-      allCommands,
     }))
   })()`
   writeFileSync(
