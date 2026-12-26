@@ -422,15 +422,121 @@ describe('changes that can’t all be decided', () => {
     },
   )
 
+  const others = (count: number) =>
+    paragraph(
+      Array.from({ length: count }, (_, index) =>
+        ins(index + 100, words('+')),
+      ).join(''),
+    )
+  const nested = (id: number, text: string) =>
+    ins(
+      id,
+      `<w:del w:id="${id + 1}" ${by}><w:r><w:delText>${text}</w:delText></w:r></w:del>`,
+    )
+  const broken = (id: number, inner: string, kind = 'del') =>
+    `<w:p><w:pPr><w:rPr><w:${kind} w:id="${id}" ${by}/></w:rPr></w:pPr>${inner}</w:p>`
+  const shapes = {
+    'a table':
+      broken(1, words('Live') + nested(2, 'One')) +
+      paragraph(words('Next')) +
+      broken(4, nested(5, 'Two') + nested(7, 'Three')) +
+      table(row(cell('Cell'))),
+    'a paragraph':
+      broken(1, nested(2, 'One')) +
+      broken(4, nested(5, 'Two') + nested(7, 'Three')) +
+      paragraph(words('Next')),
+    'added breaks':
+      broken(1, words('Live') + nested(2, 'One'), 'ins') +
+      broken(4, nested(5, 'Two') + nested(7, 'Three'), 'ins') +
+      paragraph(words('Next')),
+    'a row that goes':
+      broken(1, words('Live') + nested(2, 'One')) +
+      `<w:tbl><w:tr><w:trPr>${ins(4)}${del(5)}</w:trPr>${cell('Cell')}</w:tr></w:tbl>` +
+      broken(6, nested(7, 'Two'), 'ins') +
+      paragraph(ins(9, words('Next'))),
+  }
+
+  it.each(
+    Object.entries(shapes).flatMap(([name, body]) =>
+      (['accept', 'reject'] as const).map(
+        (decision) => [decision, name, body] as const,
+      ),
+    ),
+  )(
+    'comes to the same to %s everything in batches before %s',
+    async (decision, _name, body) => {
+      const outcome = (model: DocumentModelWire) => ({
+        texts: texts(model)?.filter((text) => !text.startsWith('+')),
+        left: model.changes.map(({ ooxmlId, text }) => [ooxmlId, text]),
+      })
+      const whole = outcome(
+        await decide(await open(body + others(1)), decision),
+      )
+      for (let count = 494; count <= 500; count += 1)
+        expect([
+          count,
+          outcome(await decide(await open(body + others(count)), decision)),
+        ]).toEqual([count, whole])
+    },
+    60_000,
+  )
+
+  it.each(['accept', 'reject'] as const)(
+    'can %s a run of joined paragraphs longer than a batch',
+    async (decision) => {
+      const joined = (count: number) =>
+        Array.from({ length: count }, (_, index) =>
+          broken(
+            index * 4 + 1,
+            index === 1
+              ? nested(index * 4 + 2, 'Kept')
+              : `<w:del w:id="${index * 4 + 2}" ${by}><w:r><w:delText>-</w:delText></w:r></w:del>`,
+          ),
+        ).join('') + table(row(cell('Cell')))
+      const outcome = async (count: number) => {
+        const model = await decide(await open(joined(count)), decision)
+        return {
+          texts: texts(model)?.filter((text) => text !== '-'),
+          left: model.changes.map(({ ooxmlId, text }) => [ooxmlId, text]),
+        }
+      }
+      expect(await outcome(260)).toEqual(await outcome(4))
+    },
+    60_000,
+  )
+
+  it('lists what a decision leaves that was not chosen or known before', async () => {
+    const copy = await open(
+      broken(1, nested(2, 'One')) +
+        table(row(cell('Cell'))) +
+        paragraph(ins(4, words('Other'))),
+    )
+    const { stage } = stager(copy)
+    const chosen = copy.model.changes.filter(({ ooxmlId }) => ooxmlId !== '4')
+    const { model, undecidedIds } = await stageDecision(
+      {
+        model: copy.model,
+        state: emptyEditorState(),
+        format: emptyFormatDrafts,
+      },
+      null,
+      { decision: 'accept', changeIds: chosen.map(({ id }) => id) },
+      stage,
+    )
+    const left = model.changes.filter(({ id }) => undecidedIds.includes(id))
+    expect(left.map(({ ooxmlId }) => ooxmlId).sort()).toEqual(['1', '3'])
+    expect(model.changes).toHaveLength(3)
+  })
+
   it('can accept more than one batch when it starts between a break and its words', async () => {
-    const others = Array.from({ length: 499 }, (_, index) =>
+    const added = Array.from({ length: 499 }, (_, index) =>
       paragraph(words('K') + ins(index + 10, words('+'))),
     ).join('')
     const copy = await open(
       paragraph(words('First')) +
         `<w:p><w:pPr><w:rPr>${del(1)}</w:rPr></w:pPr><w:del w:id="2" ${by}><w:r><w:delText>Gone</w:delText></w:r></w:del></w:p>` +
         table(row(cell('Kept'))) +
-        others,
+        added,
     )
     const model = await decide(copy, 'accept')
     expect(model.changes).toEqual([])
