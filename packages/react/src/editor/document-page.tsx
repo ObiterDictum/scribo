@@ -21,7 +21,7 @@ export function DocumentDesk({
     <div
       ref={deskRef ?? ownRef}
       data-document-desk
-      className="relative min-h-0 min-w-0 flex-1 [scrollbar-gutter:stable] overflow-auto"
+      className="relative min-h-0 min-w-0 flex-1 overflow-auto"
       style={horizontalScroll ? undefined : { overflowX: 'hidden' }}
     >
       <div
