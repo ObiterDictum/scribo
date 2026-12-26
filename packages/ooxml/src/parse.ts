@@ -1,4 +1,8 @@
-import type { DocumentStoryKind, DocumentModelWire } from '@scribo/contracts'
+import type {
+  DocumentModelWire,
+  DocumentStoryKind,
+  DocumentUndecidableChange,
+} from '@scribo/contracts'
 
 import {
   createSequentialModelIdAllocator,
@@ -10,6 +14,7 @@ import {
 } from './model'
 import { extractImportedComments } from './comment-import'
 import { loadOoxmlZipEntries } from './package-loader'
+import { changeNotes } from './parts/change-subjects'
 import { readDocumentMarkings } from './parts/custom-properties'
 import { readDefaultTabStop, readTrackRevisions } from './parts/settings'
 import { parseContentTypes, isXmlPart } from './parts/content-types'
@@ -113,6 +118,7 @@ function parseParts(
   const paragraphAnchors: OoxmlDocument['paragraphAnchors'] = new Map()
   const preservedXmlFragments: DocumentModelWire['preservedXmlFragments'] = []
   const trackedChanges: OoxmlDocument['trackedChanges'] = new Map()
+  const unlistedChanges: DocumentUndecidableChange[] = []
 
   for (const [partName, kind] of typedParts.stories) {
     const part = sourceParts.get(partName)
@@ -140,6 +146,7 @@ function parseParts(
     for (const change of parsed.trackedChanges) {
       trackedChanges.set(change.wire.id, change)
     }
+    unlistedChanges.push(...parsed.unlistedChanges)
     stories.push(parsed.story)
     for (const anchor of parsed.anchors)
       textRunAnchors.set(anchor.wire.id, anchor)
@@ -172,7 +179,8 @@ function parseParts(
       numbering,
       relationships,
       preservedXmlFragments,
-      changes: [...trackedChanges.values()].map(({ wire }) => wire),
+      changes: changeNodes.map(({ wire }) => wire),
+      ...changeNotes(changeNodes, unlistedChanges),
       trackRevisions: readTrackRevisions({
         model: { relationships },
         sourceParts,

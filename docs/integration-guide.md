@@ -95,6 +95,26 @@ Rules:
 - Breaking changes to `@scribo/contracts` follow semver and ship with a
   compatibility note when the pin is bumped.
 
+### Tracked changes a host lists itself
+
+`model.changes` says what can be decided. Two optional lists beside it say more:
+
+- `changeSubjects` names the changes that are not to words or to a paragraph
+  mark. A `table-row` entry is a whole row, with its words in `text`; accepting
+  a deleted row, or rejecting an added one, removes the row.
+- `undecidableChanges` lists what Scribo leaves exactly as it is, with a
+  `reason`: tracked cells, table and section formatting, custom XML, and marks
+  in equations or in places it can't apply them. Entries with a `changeId` are
+  also in `model.changes`, with `undecidable` set; the others are only here, so
+  a host that says every change was decided should check this list first.
+
+Entries in `model.changes` are unchanged. A reader built before these lists
+ignores them, and shows a row with no words as it did before.
+
+A decision that can't be applied whole throws `invalid-tracked-change-decision`
+and leaves the document as it was. A row holding one side of an undecided move
+is refused until the move is decided, or both are decided together.
+
 ## 4. Implementing `DocumentPersistenceAdapter`
 
 Scribo operates on immutable `.docx` snapshots. History is **append-only**:

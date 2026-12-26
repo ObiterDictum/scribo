@@ -1,6 +1,7 @@
 import {
   TRACKED_DECISION_MAX_IDS,
   type ChangeDecision,
+  type DocumentChangeSubject,
   type DocumentChangeWire,
   type DocumentModelWire,
 } from '@scribo/contracts'
@@ -31,6 +32,8 @@ export type ReviewItem = {
   readonly paragraphId?: string
   /** It can't be decided from what the file records. */
   readonly undecidable: boolean
+  readonly subject?: DocumentChangeSubject['subject']
+  readonly subjectText?: string
 }
 
 type Side = 'added' | 'deleted' | undefined
@@ -76,6 +79,7 @@ function formattedWords(change: DocumentChangeWire, model: DocumentModelWire) {
 function reviewItem(
   changes: readonly DocumentChangeWire[],
   model: DocumentModelWire,
+  subject: DocumentChangeSubject | undefined,
 ): ReviewItem[] {
   const [first] = changes
   if (!first) return []
@@ -132,6 +136,8 @@ function reviewItem(
       undecidable: changes.some(
         (change) => change.undecidable === 'missing-property-snapshot',
       ),
+      ...(subject ? { subject: subject.subject } : {}),
+      ...(subject?.text ? { subjectText: subject.text } : {}),
     },
   ]
 }
@@ -140,6 +146,9 @@ function reviewItem(
 export function reviewItems(model: DocumentModelWire): ReviewItem[] {
   const groups: DocumentChangeWire[][] = []
   const moves = new Map<string, DocumentChangeWire[]>()
+  const subjects = new Map(
+    (model.changeSubjects ?? []).map((item) => [item.changeId, item]),
+  )
   const paragraphs = new Map(
     model.stories
       .flatMap((story) => story.paragraphs)
@@ -176,6 +185,8 @@ export function reviewItems(model: DocumentModelWire): ReviewItem[] {
     else if (
       previous &&
       last &&
+      !subjects.has(change.id) &&
+      !subjects.has(last.id) &&
       (together(last, change) || startedBy(previous, change))
     )
       previous.push(change)
@@ -185,7 +196,9 @@ export function reviewItems(model: DocumentModelWire): ReviewItem[] {
       if (key !== undefined) moves.set(key, group)
     }
   }
-  return groups.flatMap((group) => reviewItem(group, model))
+  return groups.flatMap((group) =>
+    reviewItem(group, model, subjects.get(group[0]?.id ?? '')),
+  )
 }
 
 const describe = (change: DocumentChangeWire) =>

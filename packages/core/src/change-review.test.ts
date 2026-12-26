@@ -16,6 +16,7 @@ import {
   type EditBatch,
   type WorkingCopy,
 } from './document-working-copy'
+import { trackedDocx } from './tracked-docx-test-support'
 
 const tracked = { author: 'Ann', date: '2026-01-01T00:00:00.000Z' }
 
@@ -283,5 +284,58 @@ describe('changes in a document with a table', () => {
       '',
       'After.',
     ])
+  })
+})
+
+describe('tracked rows', () => {
+  const by = 'w:author="Alice" w:date="2026-01-01T00:00:00Z"'
+  const paragraph = (id: string, inner: string) =>
+    `<w:p w14:paraId="${id}">${inner}</w:p>`
+  const row = (id: string, text: string, properties: string) =>
+    `<w:tr><w:trPr>${properties}</w:trPr><w:tc><w:tcPr/>${paragraph(id, `<w:r><w:t>${text}</w:t></w:r>`)}</w:tc></w:tr>`
+  const open = async () =>
+    openWorkingCopy(
+      await trackedDocx(
+        `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol/></w:tblGrid>${
+          row('00000001', 'Kept', '') +
+          row('00000002', 'Old', `<w:del w:id="1" ${by}/>`) +
+          row('00000003', 'New', `<w:ins w:id="2" ${by}/>`)
+        }</w:tbl>${paragraph('00000004', `<w:ins w:id="3" ${by}><w:r><w:t>After</w:t></w:r></w:ins>`)}`,
+      ),
+    )
+
+  it('are named as rows, each on its own', async () => {
+    const { model } = await open()
+    expect(
+      reviewItems(model).map(({ kind, text, subject, subjectText }) => [
+        kind,
+        text,
+        subject,
+        subjectText,
+      ]),
+    ).toEqual([
+      ['deleted', '', 'table-row', 'Old'],
+      ['added', '', 'table-row', 'New'],
+      ['added', 'After', undefined, undefined],
+    ])
+  })
+
+  it('go or stay with what was decided, one at a time or together', async () => {
+    const start = await open()
+    expect(texts(await decide(start, 'accept'))).toEqual([
+      'Kept',
+      'New',
+      'After',
+    ])
+    expect(texts(await decide(start, 'reject'))?.slice(0, 2)).toEqual([
+      'Kept',
+      'Old',
+    ])
+    const accepted = await decide(start, 'accept', ([first]) =>
+      first ? [first] : [],
+    )
+    expect(texts(accepted)).toEqual(['Kept', 'New', ''])
+    expect(reviewItems(accepted)).toHaveLength(2)
+    expect(texts(start.model)).toEqual(['Kept', 'Old', 'New', ''])
   })
 })

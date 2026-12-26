@@ -11,7 +11,21 @@ const KINDS: Record<ReviewItem['kind'], string> = {
   formatted: 'changed the formatting of',
 }
 
+const SUBJECTS: Record<NonNullable<ReviewItem['subject']>, string> = {
+  'table-row': 'A table row',
+  'paragraph-numbering': 'Paragraph numbering',
+  equation: 'Part of an equation',
+  properties: 'Formatting',
+}
+
 function Words({ item }: { item: ReviewItem }) {
+  if (item.subject)
+    return (
+      <>
+        {SUBJECTS[item.subject]}
+        {item.subjectText ? `: ${item.subjectText}` : null}
+      </>
+    )
   if (item.kind === 'deleted')
     return item.text ? <del>{item.text}</del> : <>A paragraph break</>
   return (

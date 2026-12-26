@@ -5,6 +5,7 @@ import {
 import type { DocumentChangeWire } from '@scribo/contracts'
 
 import type { ParagraphAnchor, TrackedChangeNode } from '../model'
+import { changePlace, isOnParagraphMark } from './change-subjects'
 import type { MoveRangeIndex } from './move-ranges'
 import { elementFragment } from './overlay'
 import {
@@ -133,15 +134,6 @@ function nearestEnclosing(ordered: readonly ParagraphAnchor[]): number[] {
   return enclosing
 }
 
-function isOnParagraphMark(element: XmlElement) {
-  return (
-    !!element.parent &&
-    isWord(element.parent, 'rPr') &&
-    !!element.parent.parent &&
-    isWord(element.parent.parent, 'pPr')
-  )
-}
-
 export function isParagraphMarkInsertion(element: XmlElement) {
   return isWord(element, 'ins') && isOnParagraphMark(element)
 }
@@ -215,6 +207,33 @@ function changeWire(
     return { ...common, kind: 'property', elementName, scope: 'run' }
   }
   return { ...common, kind: 'property', elementName, scope: 'paragraph' }
+}
+
+const RESTORED_NAMES = new Map([
+  ['delText', 't'],
+  ['delInstrText', 'instrText'],
+])
+
+function rowText(
+  source: string,
+  row: XmlElement,
+  childrenOf: TrackedChangeLookup['childrenOf'],
+) {
+  const paragraphs: string[] = []
+  const stack = [row]
+  while (stack.length > 0) {
+    const element = stack.pop()
+    if (!element) break
+    if (isWord(element, 'p')) paragraphs.push('')
+    if (
+      paragraphs.length > 0 &&
+      ['t', 'delText', 'tab', 'br', 'cr'].some((name) => isWord(element, name))
+    )
+      paragraphs[paragraphs.length - 1] += trackedElementText(source, element)
+    if (isWord(element, 'pPr')) continue
+    for (const child of [...childrenOf(element)].reverse()) stack.push(child)
+  }
+  return paragraphs.filter((text) => text.trim() !== '').join(' ')
 }
 
 export function trackedChange(
@@ -311,11 +330,14 @@ export function trackedChange(
   const insertedMark = isParagraphMarkInsertion(element)
     ? nearestWordAncestor(element, 'p')
     : undefined
+  const place = changePlace(element)
+  const row = element.parent?.parent
   let moveGroup: string | undefined
   let moveMarkers: TrackedChangeNode['moveMarkers']
   if (
     (elementName === 'moveFrom' || elementName === 'moveTo') &&
-    !isParagraphMarkMove(element)
+    !isParagraphMarkMove(element) &&
+    !place.subject
   ) {
     const membership = moveRanges.member(element)
     if (membership.kind === 'member') {
@@ -332,6 +354,10 @@ export function trackedChange(
     ...(moveGroup !== undefined ? { moveGroup } : {}),
     ...(moveMarkers !== undefined ? { moveMarkers } : {}),
     ...(lookRange ? { lookRange } : {}),
+    ...place,
+    ...(place.rowRange && row
+      ? { rowText: rowText(source, row, lookup.childrenOf) }
+      : {}),
     ...(insertedMark ? { insertedMarkRange: elementRange(insertedMark) } : {}),
     ...(propertiesParent
       ? { propertiesRange: elementRange(propertiesParent) }
@@ -347,12 +373,20 @@ export function trackedChange(
         }
       : {}),
     validMoveCounterpart: false,
-    deletedTextElements: textElements
-      .filter((candidate) => isWord(candidate, 'delText'))
-      .map((candidate) => ({
-        range: elementRange(candidate),
-        qualifiedName: candidate.qualifiedName,
-      })),
+    deletedTextElements: lookup.inside(element).flatMap((candidate) => {
+      const restoredName = isWord(candidate, candidate.localName)
+        ? RESTORED_NAMES.get(candidate.localName)
+        : undefined
+      return restoredName === undefined
+        ? []
+        : [
+            {
+              range: elementRange(candidate),
+              qualifiedName: candidate.qualifiedName,
+              restoredName,
+            },
+          ]
+    }),
     ...(paragraphMark
       ? {
           [isDeletedParagraph(paragraphMark)

@@ -1,10 +1,10 @@
 import {
   TRACKED_DECISION_MAX_IDS,
   type DocumentChangeWire,
-  type DocumentTrackedChangeDecisionRequest,
 } from '@scribo/contracts'
 
 import { carryComments } from './comment-carry'
+import { applyWhole } from './decision-safeguard'
 import { fieldBoundarySplit } from './field-spans'
 import { OoxmlError, type OoxmlDocument, type TrackedChangeNode } from './model'
 import { requireEditablePart } from './model-edit-overlay'
@@ -14,17 +14,28 @@ import {
   planParagraphJoins,
   planReturnedJoins,
 } from './paragraph-mark-joins'
-import { paragraphLook } from './paragraph-mark'
+import { hasUnsupportedPlace } from './parts/change-subjects'
+import { parseXmlElements, setOverlayReplacement } from './parts/overlay'
 import {
-  parseXmlElements,
-  renameFragmentElements,
-  setOverlayReplacement,
-} from './parts/overlay'
+  applyRowRemovals,
+  changesInRemovedRows,
+  planRowRemovals,
+  removesRow,
+} from './row-decisions'
+import { within, withinAny, type Range } from './table-removal'
+import {
+  decisionRange,
+  decisionRemovesContent,
+  decisionReplacement,
+  previousLook,
+  replacedRanges,
+  type DecisionAction,
+} from './tracked-change-replacement'
 
 export function applyTrackedChangeDecisions(
   document: OoxmlDocument,
   changeIds: readonly string[],
-  action: DocumentTrackedChangeDecisionRequest['action'],
+  action: DecisionAction,
   removeParagraphIds: readonly string[] = [],
 ) {
   return decideTrackedChanges(document, changeIds, action, removeParagraphIds)
@@ -35,18 +46,39 @@ export function applyTrackedChangeDecisions(
 export function decideTrackedChanges(
   document: OoxmlDocument,
   changeIds: readonly string[],
-  action: DocumentTrackedChangeDecisionRequest['action'],
+  action: DecisionAction,
   removeParagraphIds: readonly string[] = [],
 ) {
-  const requested = resolveTargets(document, changeIds)
+  return applyWhole(document, () =>
+    decide(document, changeIds, action, removeParagraphIds),
+  )
+}
+
+function decide(
+  document: OoxmlDocument,
+  changeIds: readonly string[],
+  action: DecisionAction,
+  removeParagraphIds: readonly string[],
+) {
+  const requested = resolveTargets(document, changeIds, action)
+  const rows = planRowRemovals(document, requested, action)
+  const inRemovedRow = (partName: string, range: Range) =>
+    withinAny(range, rows.get(partName)?.removed ?? [])
+  const live = requested.filter(
+    ({ partName, range }) => !inRemovedRow(partName, range),
+  )
   const removals =
     action === 'reject'
-      ? resolveRemovalParagraphs(document, requested, removeParagraphIds)
+      ? resolveRemovalParagraphs(
+          document,
+          requested,
+          removeParagraphIds,
+        ).filter((removal) => !inRemovedRow(removal.partName, removal))
       : []
   const joins =
     action === 'accept'
-      ? planParagraphJoins(document, requested)
-      : planReturnedJoins(document, requested, removals)
+      ? planParagraphJoins(document, live)
+      : planReturnedJoins(document, live, removals)
   const joinedMarks = new Set(
     joins.flatMap(({ joined, keeper }) =>
       joined
@@ -55,32 +87,34 @@ export function decideTrackedChanges(
     ),
   )
   const absorbed = uniqueChanges([
+    ...changesInRemovedRows(document, rows),
     ...(action === 'accept'
-      ? collectParagraphMarkSiblings(document, requested)
-      : []),
+      ? collectParagraphMarkSiblings(document, live)
+      : replacedNumbering(live)),
     ...changesDroppedByJoins(document, joins),
   ])
   const absorbedIds = new Set(absorbed.map((change) => change.wire.id))
-  const pending = uniqueChanges([...requested, ...absorbed]).filter(
+  const pending = uniqueChanges([...live, ...absorbed]).filter(
     (target) =>
       !target.absorbed &&
       !absorbedIds.has(target.wire.id) &&
       !removals.some(
         (removal) =>
-          removal.partName === target.partName &&
-          target.range.start >= removal.start &&
-          target.range.end <= removal.end,
+          removal.partName === target.partName && within(target.range, removal),
       ),
   )
   validateTargets(pending, action)
-  if (wouldRemoveLastParagraph(document, action, removals, pending)) {
+  const mainPart = document.model.stories.find(
+    (story) => story.kind === 'document',
+  )?.partName
+  if (
+    !(mainPart !== undefined && rows.has(mainPart)) &&
+    wouldRemoveLastParagraph(document, action, removals, pending)
+  ) {
     throw new OoxmlError('last-paragraph-required')
   }
-  const removalsByPart = new Map<string, { start: number; end: number }[]>()
-  const addRemoval = (
-    partName: string,
-    range: { start: number; end: number },
-  ) => {
+  const removalsByPart = new Map<string, Range[]>()
+  const addRemoval = (partName: string, range: Range) => {
     const ranges = removalsByPart.get(partName) ?? []
     ranges.push(range)
     removalsByPart.set(partName, ranges)
@@ -92,6 +126,22 @@ export function decideTrackedChanges(
       addRemoval(target.partName, range)
     }
   }
+  const decided = uniqueChanges([...requested, ...absorbed])
+  const paragraphs = new Map<string, ReadonlyMap<number, string>>()
+  for (const partName of new Set([...removalsByPart.keys(), ...rows.keys()])) {
+    paragraphs.set(
+      partName,
+      applyRowRemovals(
+        document,
+        partName,
+        rows.get(partName),
+        removalsByPart.get(partName) ?? [],
+        decided,
+      ),
+    )
+  }
+  for (const [partName, { removed }] of rows)
+    for (const range of removed) addRemoval(partName, range)
   for (const [partName, ranges] of removalsByPart) {
     const part = requireEditablePart(document, partName)
     if (
@@ -104,14 +154,25 @@ export function decideTrackedChanges(
       throw invalidDecision()
     }
   }
-  commitParagraphMarkSiblings(document, absorbed)
+  const paragraphNeededAt = (partName: string, { start }: Range) =>
+    paragraphs.get(partName)?.get(start) ?? ''
+  commitAbsorbed(document, absorbed, action)
+  for (const target of requested) {
+    if (!target.rowRange || !removesRow(target, action)) continue
+    target.absorbed = action
+    target.rowRemoved = true
+  }
 
   for (const removal of removals) {
     const part = requireEditablePart(document, removal.partName)
     setOverlayReplacement(
       part.overlay,
       `${removal.anchor.wire.id}:decision-remove`,
-      { start: removal.start, end: removal.end, value: '' },
+      {
+        start: removal.start,
+        end: removal.end,
+        value: paragraphNeededAt(removal.partName, removal),
+      },
     )
     part.dirty = true
     const story = document.model.stories.find((item) =>
@@ -140,7 +201,11 @@ export function decideTrackedChanges(
     setOverlayReplacement(part.overlay, `tracked-change:${target.wire.id}`, {
       start: range.start,
       end: range.end,
-      value: decisionReplacement(target, action),
+      value:
+        decisionReplacement(target, action) +
+        (decisionRemovesContent(target, action)
+          ? paragraphNeededAt(target.partName, range)
+          : ''),
     })
     part.dirty = true
   }
@@ -148,7 +213,7 @@ export function decideTrackedChanges(
   applyParagraphJoins(document, joins)
 
   const cleared = new Set<string>()
-  for (const target of uniqueChanges([...requested, ...absorbed])) {
+  for (const target of decided) {
     if (!target.moveMarkers?.length) continue
     const part = requireEditablePart(document, target.partName)
     for (const marker of target.moveMarkers) {
@@ -156,19 +221,17 @@ export function decideTrackedChanges(
       if (cleared.has(key)) continue
       cleared.add(key)
       if (
+        inRemovedRow(target.partName, marker) ||
         removals.some(
           (removal) =>
-            removal.partName === target.partName &&
-            marker.start >= removal.start &&
-            marker.end <= removal.end,
+            removal.partName === target.partName && within(marker, removal),
         ) ||
         pending.some((pendingTarget) => {
           const range = decisionRanges.get(pendingTarget)
           return (
             pendingTarget.partName === target.partName &&
             range !== undefined &&
-            marker.start >= range.start &&
-            marker.end <= range.end
+            within(marker, range)
           )
         })
       ) {
@@ -191,15 +254,26 @@ export function decideTrackedChanges(
     ),
   )
   return {
-    changeIds: uniqueChanges([...requested, ...absorbed]).map(
-      ({ wire }) => wire.id,
-    ),
+    changeIds: decided.map(({ wire }) => wire.id),
     joinedParagraphIds: [...document.paragraphAnchors.values()]
       .filter(({ partName, paragraphRange }) =>
         kept.has(`${partName}:${paragraphRange.start}`),
       )
       .map(({ wire }) => wire.id),
   }
+}
+
+function replacedNumbering(rejected: readonly TrackedChangeNode[]) {
+  return rejected.filter(
+    ({ partName, numberingRange }) =>
+      numberingRange &&
+      rejected.some(
+        (other) =>
+          other.wire.elementName === 'pPrChange' &&
+          other.partName === partName &&
+          withinAny(numberingRange, replacedRanges(other, 'reject')),
+      ),
+  )
 }
 
 export function undecidableReason(
@@ -210,6 +284,7 @@ export function undecidableReason(
       ? undefined
       : 'unsupported-move'
   }
+  if (hasUnsupportedPlace(change)) return 'missing-property-snapshot'
   // An empty record says there was no formatting. Anything else in place of
   // the earlier formatting can't be read, so it can't be put back.
   if (
@@ -230,7 +305,11 @@ export function markUndecidableChanges(changes: readonly TrackedChangeNode[]) {
   }
 }
 
-function resolveTargets(document: OoxmlDocument, changeIds: readonly string[]) {
+function resolveTargets(
+  document: OoxmlDocument,
+  changeIds: readonly string[],
+  action: DecisionAction,
+) {
   if (
     changeIds.length === 0 ||
     changeIds.length > TRACKED_DECISION_MAX_IDS ||
@@ -253,6 +332,12 @@ function resolveTargets(document: OoxmlDocument, changeIds: readonly string[]) {
       }
     }
   }
+  if (
+    [...targets.values()].some(
+      ({ absorbed }) => absorbed !== undefined && absorbed !== action,
+    )
+  )
+    throw invalidDecision()
   return [...targets.values()]
 }
 
@@ -315,7 +400,7 @@ function anchorFor(document: OoxmlDocument, paragraphId: string) {
 
 function wouldRemoveLastParagraph(
   document: OoxmlDocument,
-  action: DocumentTrackedChangeDecisionRequest['action'],
+  action: DecisionAction,
   removals: readonly { start: number; end: number }[],
   pending: readonly TrackedChangeNode[],
 ) {
@@ -369,7 +454,7 @@ function wouldRemoveLastParagraph(
 
 function validateTargets(
   targets: readonly TrackedChangeNode[],
-  action: DocumentTrackedChangeDecisionRequest['action'],
+  action: DecisionAction,
 ) {
   for (const target of targets) {
     if (target.relocated || undecidableReason(target)) throw invalidDecision()
@@ -401,77 +486,6 @@ function validateTargets(
   }
 }
 
-function decisionRemovesContent(
-  target: TrackedChangeNode,
-  action: DocumentTrackedChangeDecisionRequest['action'],
-) {
-  if (target.wire.kind === 'insert') return action === 'reject'
-  if (target.wire.kind === 'delete') return action === 'accept'
-  if (target.wire.kind === 'move') {
-    return target.wire.direction === 'from'
-      ? action === 'accept'
-      : action === 'reject'
-  }
-  return false
-}
-
-function decisionRange(
-  target: TrackedChangeNode,
-  action: DocumentTrackedChangeDecisionRequest['action'],
-) {
-  if (target.wire.kind === 'property' && action === 'reject') {
-    return target.lookRange ? target.range : target.propertiesRange
-  }
-  if (action === 'accept' && target.paragraphMarkRange) {
-    return target.paragraphMarkRange
-  }
-  return target.range
-}
-
-function decisionReplacement(
-  target: TrackedChangeNode,
-  action: DocumentTrackedChangeDecisionRequest['action'],
-) {
-  if (target.wire.kind === 'insert') {
-    return action === 'accept' ? target.innerFragment : ''
-  }
-  if (target.wire.kind === 'delete') {
-    return action === 'accept' ? '' : restoreDeletedText(target)
-  }
-  if (target.wire.kind === 'move') {
-    if (target.wire.direction === 'from') {
-      return action === 'accept' ? '' : restoreDeletedText(target)
-    }
-    return action === 'accept' ? target.innerFragment : ''
-  }
-  return action === 'accept' || target.lookRange
-    ? ''
-    : (target.previousPropertiesFragment ?? '')
-}
-
-/** The mark and section stay as they are, so only the look goes back. */
-function previousLook(target: TrackedChangeNode) {
-  const previous = target.previousPropertiesFragment ?? ''
-  if (target.wire.elementName === 'rPrChange')
-    return previous
-      .replace(/^<[^>]*>/u, '')
-      .replace(/<\/[^<]*$/u, '')
-      .replace(/<(?:[^\s:>/]+:)?(?:ins|del|moveFrom|moveTo)\s[^>]*\/>/gu, '')
-  const prefix = /^<(?:([^\s:>/]+):)?/u.exec(previous)?.[1] ?? 'w'
-  return paragraphLook(previous, prefix)
-}
-
-function restoreDeletedText(target: TrackedChangeNode) {
-  const restored = renameFragmentElements(
-    target.innerFragment,
-    target.range.startTagEnd,
-    target.deletedTextElements,
-    't',
-  )
-  if (restored === undefined) throw invalidDecision()
-  return restored
-}
-
 function collectParagraphMarkSiblings(
   document: OoxmlDocument,
   accepted: readonly TrackedChangeNode[],
@@ -494,12 +508,13 @@ function collectParagraphMarkSiblings(
   return absorbed
 }
 
-function commitParagraphMarkSiblings(
+function commitAbsorbed(
   document: OoxmlDocument,
   absorbed: readonly TrackedChangeNode[],
+  action: DecisionAction,
 ) {
   for (const change of absorbed) {
-    change.absorbed = true
+    change.absorbed ??= action
     const part = requireEditablePart(document, change.partName)
     part.overlay.replacements.delete(`tracked-change:${change.wire.id}`)
   }
