@@ -97,23 +97,58 @@ Rules:
 
 ### Tracked changes a host lists itself
 
-`model.changes` says what can be decided. Two optional lists beside it say more:
+`model.changes` lists the changes Scribo has ids for. Two optional lists beside
+it say more:
 
 - `changeSubjects` names the changes that are not to words or to a paragraph
   mark. A `table-row` entry is a whole row, with its words in `text`; accepting
-  a deleted row, or rejecting an added one, removes the row.
-- `undecidableChanges` lists what Scribo leaves exactly as it is, with a
-  `reason`: tracked cells, table and section formatting, custom XML, and marks
-  in equations or in places it can't apply them. Entries with a `changeId` are
-  also in `model.changes`, with `undecidable` set; the others are only here, so
-  a host that says every change was decided should check this list first.
+  a deleted row, or rejecting an added one, removes the row and everything in
+  it, including the text of a merged cell that starts there. `rowChangeIds`
+  lists the other changes in the row, which go with it.
+- `undecidableChanges` lists what Scribo can't decide, with a `reason`. An entry
+  without a `changeId` is not in `model.changes` at all: tracked cells, table
+  and section formatting, older numbering records and custom XML. An entry with
+  a `decision` refuses only that decision; the other one works.
+
+**Check both lists before saying that every change was decided.** A document can
+have no `changes` left and still have `undecidableChanges`. The reverse is true
+as well: a move with a missing side, or formatting whose earlier state can't be
+read, is in `changes` with `undecidable` set and is not repeated in
+`undecidableChanges`. The document still has changes if either has entries:
+
+```ts
+const left =
+  model.changes.length > 0 || (model.undecidableChanges ?? []).length > 0
+```
+
+When deciding on everything, leave out the ids whose entry refuses that
+decision. `decidableChanges(model, decision)` from `@scribo/core` does this, and
+`changesLeftForWord(model)` groups what has no id, to show to the reader.
 
 Entries in `model.changes` are unchanged. A reader built before these lists
 ignores them, and shows a row with no words as it did before.
 
 A decision that can't be applied whole throws `invalid-tracked-change-decision`
-and leaves the document as it was. A row holding one side of an undecided move
-is refused until the move is decided, or both are decided together.
+and leaves the document as it was. These are refused:
+
+- Accepting a deleted paragraph break when the paragraph still has text and no
+  paragraph directly after it to join (`no-next-paragraph`): before a table, at
+  the end of a cell, or at the end of the document. Rejecting an added break is
+  refused in the same places unless the paragraph is empty without it, when the
+  paragraph goes.
+- Either of those where the next paragraph is on the other side of a content
+  control's edge (`content-control-boundary`). Word joins these and keeps the
+  control round the second paragraph's words.
+- Either of those on a paragraph that itself ends a section (`section-break`).
+  A break before such a paragraph is joined, and the section break stays.
+- Taking out part of an equation (`equation`). Keeping it works.
+- A row holding one side of an undecided move, until the move is decided or both
+  are decided together. A move that can't be decided at all doesn't hold up a
+  row that would have removed that side of it anyway.
+
+At most 500 ids can be decided at once. `stageDecision` splits up longer lists.
+A host that splits them itself should not send a removed row's `rowChangeIds`
+separately, because they are gone once the row is.
 
 ## 4. Implementing `DocumentPersistenceAdapter`
 
