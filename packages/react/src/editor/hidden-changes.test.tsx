@@ -278,8 +278,8 @@ describe('deciding on changes', () => {
     await show(false, Promise.resolve({ bytes, model, draft }))
     click(find('[role="toolbar"] [aria-label^="Changes"]'))
     press('Accept', 1)
-    await settled(() => /still/u.test(notice() ?? ''))
-    expect(notice()).toBe('1 change still needs a decision.')
+    await settled(() => /more/u.test(notice() ?? ''))
+    expect(notice()).toBe('1 more change needs a decision.')
 
     press('Accept')
     await settled(() => /first/u.test(notice() ?? ''))

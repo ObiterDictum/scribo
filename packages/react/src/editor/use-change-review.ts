@@ -58,10 +58,10 @@ export const onlyInWord = ({ undecidable, refuses }: ReviewItem) =>
     ? 'This can only be decided in Word.'
     : `This can only be ${refuses}ed in Word.`
 
-const stillToDecide = (count: number) =>
+const moreToDecide = (count: number) =>
   count === 1
-    ? '1 change still needs a decision.'
-    : `${String(count)} changes still need a decision.`
+    ? '1 more change needs a decision.'
+    : `${String(count)} more changes need a decision.`
 
 function whyNotDecided(
   { changes }: DocumentModelWire,
@@ -177,7 +177,7 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
         const count = reviewItems(staged.model).filter((item) =>
           item.changeIds.some((id) => undecided.has(id)),
         ).length
-        if (count > 0) now.onNotice(stillToDecide(count))
+        if (count > 0) now.onNotice(moreToDecide(count))
       } catch {
         latest.current.onNotice(whyNotDecided(start.model, changeIds))
       } finally {
