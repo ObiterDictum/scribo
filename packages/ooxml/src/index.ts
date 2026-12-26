@@ -47,6 +47,7 @@ export {
   withoutTrackedRunProperties,
   xmlMarkupEnd,
 } from './tracked-history'
+export { bareParagraphIds } from './bare-paragraphs'
 export { tableParagraphIds } from './table-cell-paragraphs'
 export { acceptTablesAndFormatting } from './accept-for-reading'
 export { movedTogether, movesAsEdits } from './moves-as-edits'
