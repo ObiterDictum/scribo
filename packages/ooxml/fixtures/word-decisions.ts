@@ -285,3 +285,140 @@ export const WORD_DECISIONS: WordDecision[] = [
       SECTION,
   },
 ]
+
+type WordChoice = {
+  name: string
+  madeBy: WordDecision['madeBy']
+  original: string
+  decides: 'words' | 'break' | number[]
+  action: 'accept' | 'reject'
+  result: string
+}
+
+const PAGE = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>'
+const byAlice = (content: string) =>
+  `<w:del w:id="1" w:author="Alice"><w:r><w:delText>${content}</w:delText></w:r></w:del>`
+const byBob = '<w:del w:id="2" w:author="Bob"/>'
+const rest = p('Beta') + p('End')
+const alpha = '<w:r><w:t>Alpha</w:t></w:r>'
+const beta = '<w:r><w:t>Beta</w:t></w:r>'
+const alphaGone = marked(byBob, byAlice('Alpha')) + rest + PAGE
+const joinedOn = `<w:p>${byAlice('Alpha')}${beta}</w:p>${p('End')}`
+
+const signed = (kind: 'ins' | 'del', id: number, author: string, inner = '') =>
+  `<w:${kind} w:id="${String(id)}" w:author="${author}"${inner ? `>${inner}</w:${kind}>` : '/>'}`
+const ADDED = signed('ins', 1, 'Alice')
+const GONE_TOO = signed('del', 5, 'Bob')
+const NEXT_GONE = signed('del', 2, 'Bob')
+const bobsAlpha = signed(
+  'del',
+  3,
+  'Bob',
+  '<w:r><w:delText>Alpha</w:delText></w:r>',
+)
+const nested = marked(
+  signed('del', 2, 'Carol'),
+  signed('ins', 1, 'Alice', bobsAlpha),
+)
+const oneCell = (content: string) => table([4000], row(cell(4000, content)))
+const cellText = '<w:r><w:t>Cell</w:t></w:r>'
+
+export const WORD_CHOICES: WordChoice[] = [
+  {
+    name: 'an added break, with it and the next one deleted',
+    madeBy: 'hand, decided by Word',
+    original: marked(ADDED + GONE_TOO, alpha) + marked(NEXT_GONE, '') + rest,
+    decides: [1],
+    action: 'reject',
+    result: marked(NEXT_GONE, alpha) + rest,
+  },
+  {
+    name: 'an added break that was deleted',
+    madeBy: 'hand, decided by Word',
+    original: marked(ADDED + GONE_TOO, alpha) + '<w:p></w:p>' + rest,
+    decides: [1],
+    action: 'reject',
+    result: `<w:p>${alpha}</w:p>${rest}`,
+  },
+  {
+    name: 'an added break after a heading',
+    madeBy: 'hand, decided by Word',
+    original: `<w:p><w:pPr><w:pStyle w:val="Heading1"/><w:rPr>${ADDED}</w:rPr></w:pPr>${alpha}</w:p>${marked(NEXT_GONE, '')}${rest}`,
+    decides: [1],
+    action: 'reject',
+    result: marked(NEXT_GONE, alpha) + rest,
+  },
+  {
+    name: 'an addition and a break, with a deletion inside the addition',
+    madeBy: 'hand, decided by Word',
+    original: p('Start') + nested + rest,
+    decides: [1, 2],
+    action: 'accept',
+    result: `${p('Start')}<w:p>${bobsAlpha}${beta}</w:p>${p('End')}`,
+  },
+  {
+    name: 'an addition and a break before a table, with a deletion inside the addition',
+    madeBy: 'hand, decided by Word',
+    original: p('Start') + nested + oneCell(p('Cell')) + p('End'),
+    decides: [1, 2],
+    action: 'accept',
+    result:
+      p('Start') + oneCell(`<w:p>${bobsAlpha}${cellText}</w:p>`) + p('End'),
+  },
+  {
+    name: 'a deleted break on a paragraph whose look was changed',
+    madeBy: 'hand, decided by Word',
+    original: `<w:p><w:pPr><w:jc w:val="center"/><w:rPr>${NEXT_GONE}</w:rPr><w:pPrChange w:id="3" w:author="Alice"><w:pPr><w:jc w:val="left"/></w:pPr></w:pPrChange></w:pPr>${alpha}</w:p>${rest}`,
+    decides: [2],
+    action: 'accept',
+    result: `<w:p>${alpha}${beta}</w:p>${p('End')}`,
+  },
+  {
+    name: 'only the break of a deleted paragraph',
+    madeBy: 'Word',
+    original: goneParagraph(0, 'Alpha') + rest + SECTION,
+    decides: 'break',
+    action: 'accept',
+    result: `<w:p>${gone(1, 'Alpha')}${beta}</w:p>${p('End')}${SECTION}`,
+  },
+  {
+    name: 'Bob’s break after words Alice deleted',
+    madeBy: 'hand, decided by Word',
+    original: alphaGone,
+    decides: 'break',
+    action: 'accept',
+    result: joinedOn + PAGE,
+  },
+  {
+    name: 'words Alice deleted before Bob’s break',
+    madeBy: 'hand, decided by Word',
+    original: alphaGone,
+    decides: 'words',
+    action: 'accept',
+    result: marked(byBob, '') + rest + PAGE,
+  },
+  {
+    name: 'Bob’s break after words Alice deleted',
+    madeBy: 'hand, decided by Word',
+    original: alphaGone,
+    decides: 'break',
+    action: 'reject',
+    result: `<w:p>${byAlice('Alpha')}</w:p>${rest}${PAGE}`,
+  },
+  {
+    name: 'words Alice deleted before Bob’s break',
+    madeBy: 'hand, decided by Word',
+    original: alphaGone,
+    decides: 'words',
+    action: 'reject',
+    result: marked(byBob, alpha) + rest + PAGE,
+  },
+  {
+    name: 'Bob’s break after words nobody deleted',
+    madeBy: 'hand, decided by Word',
+    original: marked(byBob, alpha) + rest + PAGE,
+    decides: 'break',
+    action: 'accept',
+    result: `<w:p>${alpha}${beta}</w:p>${p('End')}${PAGE}`,
+  },
+]

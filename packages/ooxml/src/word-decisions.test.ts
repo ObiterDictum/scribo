@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import JSZip from 'jszip'
 
 import { buildOoxmlFixture } from '../fixtures/builder'
-import { WORD_DECISIONS } from '../fixtures/word-decisions'
+import { WORD_CHOICES, WORD_DECISIONS } from '../fixtures/word-decisions'
 import { parseDocx } from './parse'
 import { serialiseDocx } from './serialise'
 import { applyTrackedChangeDecisions } from './tracked-change-decisions'
@@ -86,5 +86,54 @@ describe('decisions as Word makes them', () => {
     const { model } = await open(original)
     expect(model.changeSubjects?.[0]?.text).toContain('Merge starts here')
     expect(model.undecidableChanges).toBeUndefined()
+  })
+})
+
+describe('some changes decided on their own, as Word does it', () => {
+  it.each(
+    WORD_CHOICES.map(
+      (choice) => [choice.action, choice.name, choice.madeBy, choice] as const,
+    ),
+  )('%s: %s (made by %s)', async (action, _name, _madeBy, choice) => {
+    const document = await open(choice.original)
+    const chosen = document.model.changes.filter(
+      ({ storyPartName, inlinePosition, ooxmlId }) =>
+        storyPartName === PART &&
+        (Array.isArray(choice.decides)
+          ? choice.decides.includes(Number(ooxmlId))
+          : (inlinePosition === null) === (choice.decides === 'break')),
+    )
+    expect(chosen).toHaveLength(
+      Array.isArray(choice.decides) ? choice.decides.length : 1,
+    )
+    applyTrackedChangeDecisions(
+      document,
+      chosen.map(({ id }) => id),
+      action,
+    )
+    expect(sameInWord(await bodyOf(document))).toBe(sameInWord(choice.result))
+  })
+})
+
+describe('an addition and the break after it, one at a time', () => {
+  const [, before] = WORD_CHOICES.filter(({ name }) =>
+    name.includes('inside the addition'),
+  )
+
+  it.each([
+    [1, 2],
+    [2, 1],
+  ])('comes to what Word has with %d before %d', async (...order) => {
+    let document = await open(before?.original ?? '')
+    for (const id of order) {
+      const chosen = document.model.changes.find(
+        ({ ooxmlId }) => ooxmlId === String(id),
+      )
+      applyTrackedChangeDecisions(document, [chosen?.id ?? ''], 'accept')
+      document = await parseDocx(await serialiseDocx(document))
+    }
+    expect(sameInWord(await bodyOf(document))).toBe(
+      sameInWord(before?.result ?? ''),
+    )
   })
 })

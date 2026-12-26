@@ -11,6 +11,7 @@ import {
   type FormatDrafts,
   type ReviewItem,
 } from '@scribo/core'
+import { OoxmlError } from '@scribo/ooxml'
 
 import { useLatestCallback } from '../use-latest-callback'
 import type { EditorWorkingCopy } from '../use-working-copy'
@@ -45,6 +46,7 @@ export type ChangeReview = {
   unavailable: string | undefined
   select: (item: ReviewItem) => void
   decide: (items: readonly ReviewItem[], decision: Decision) => void
+  decideAll: (decision: Decision) => void
   toolbar: DocumentReviewToolbar
   inline: InlineReview
 }
@@ -56,6 +58,41 @@ export const onlyInWord = ({ undecidable, refuses }: ReviewItem) =>
   undecidable || !refuses
     ? 'This can only be decided in Word.'
     : `This can only be ${refuses}ed in Word.`
+
+const moreToDecide = (count: number) =>
+  count === 1
+    ? '1 new change needs a decision.'
+    : `${String(count)} new changes need a decision.`
+
+const DECIDE_FIRST = {
+  'undecided-cell-break': 'Decide the paragraph break in the table cell first.',
+  'undecided-cell-move': 'Decide the move in the table after this first.',
+  'undecided-table-row': 'Decide the table row after this paragraph first.',
+}
+
+function whyNotDecided(
+  error: unknown,
+  { changes }: DocumentModelWire,
+  changeIds: readonly string[],
+) {
+  const first = error instanceof OoxmlError && error.reason
+  if (first && first in DECIDE_FIRST)
+    return DECIDE_FIRST[first as keyof typeof DECIDE_FIRST]
+  const chosen = changes.filter(({ id }) => changeIds.includes(id))
+  const waitsForOthers =
+    chosen.length > 0 &&
+    chosen.every(({ inlinePosition }) => !inlinePosition) &&
+    changes.some(
+      ({ id, paragraphId, undecidable }) =>
+        paragraphId !== undefined &&
+        paragraphId === chosen[0]?.paragraphId &&
+        !changeIds.includes(id) &&
+        undecidable !== 'missing-property-snapshot',
+    )
+  return waitsForOthers
+    ? 'Decide the other changes in this paragraph first.'
+    : 'That change couldn’t be decided. Nothing was changed.'
+}
 
 export function useChangeReview(context: ReviewContext): ChangeReview {
   const { model, readOnly, hidden, workingCopy } = context
@@ -102,7 +139,11 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
     )
 
   const decide = useLatestCallback(
-    async (chosen: readonly ReviewItem[], decision: Decision) => {
+    async (
+      chosen: readonly ReviewItem[],
+      decision: Decision,
+      everything: boolean,
+    ) => {
       const start = latest.current
       const changeIds = chosen
         .filter((item) => canDecide(item, decision))
@@ -126,7 +167,7 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
             format: start.formatDrafts,
           },
           start.caret,
-          { decision, changeIds },
+          { decision, changeIds, everything },
           start.workingCopy.stage,
           start.tracked === undefined
             ? undefined
@@ -143,10 +184,13 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
           return
         }
         now.onStaged(staged.model, staged.caret)
-      } catch {
-        latest.current.onNotice(
-          'That change couldn’t be decided. Nothing was changed.',
-        )
+        const undecided = new Set(staged.undecidedIds)
+        const count = reviewItems(staged.model).filter((item) =>
+          item.changeIds.some((id) => undecided.has(id)),
+        ).length
+        if (count > 0) now.onNotice(moreToDecide(count))
+      } catch (error) {
+        latest.current.onNotice(whyNotDecided(error, start.model, changeIds))
       } finally {
         setDeciding(false)
       }
@@ -183,7 +227,7 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
         ? UNDECIDABLE
         : undefined)
   const decideActive = (decision: Decision) => () => {
-    if (active) void decide([active], decision)
+    if (active) void decide([active], decision, false)
   }
   const bulkUnavailable =
     unavailable ?? (decidable.length === 0 ? LEFT_FOR_WORD : undefined)
@@ -194,7 +238,8 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
     active,
     unavailable: deciding ? 'Working…' : unavailable,
     select: (item) => goTo(items.indexOf(item)),
-    decide: (chosen, decision) => void decide(chosen, decision),
+    decide: (chosen, decision) => void decide(chosen, decision, false),
+    decideAll: (decision) => void decide(items, decision, true),
     toolbar: {
       ...(unavailable ? { unavailable } : {}),
       ...(bulkUnavailable ? { bulkUnavailable } : {}),
@@ -214,8 +259,8 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
       onNextChange: () => step(1),
       onAcceptChange: decideActive('accept'),
       onRejectChange: decideActive('reject'),
-      onAcceptAll: () => void decide(items, 'accept'),
-      onRejectAll: () => void decide(items, 'reject'),
+      onAcceptAll: () => void decide(items, 'accept', true),
+      onRejectAll: () => void decide(items, 'reject', true),
     },
     inline,
   }

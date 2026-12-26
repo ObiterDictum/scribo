@@ -9,6 +9,7 @@ import { fieldBoundarySplit } from './field-spans'
 import { OoxmlError, type OoxmlDocument, type TrackedChangeNode } from './model'
 import { requireEditablePart } from './model-edit-overlay'
 import {
+  applyCellJoins,
   applyParagraphJoins,
   changesDroppedByJoins,
   planParagraphJoins,
@@ -16,7 +17,7 @@ import {
 } from './paragraph-mark-joins'
 import { hasUnsupportedPlace } from './parts/change-subjects'
 import { parseXmlElements, setOverlayReplacement } from './parts/overlay'
-import { paragraphsLeftUnjoined } from './one-way-refusals'
+import { paragraphsLeftUnjoined, settleChosenBreaks } from './one-way-refusals'
 import {
   applyRowRemovals,
   changesInRemovedRows,
@@ -32,6 +33,7 @@ import {
   replacedRanges,
   type DecisionAction,
 } from './tracked-change-replacement'
+import { joinWhereWordsAreUndecided } from './undecided-words'
 
 export function applyTrackedChangeDecisions(
   document: OoxmlDocument,
@@ -61,13 +63,31 @@ function decide(
   action: DecisionAction,
   removeParagraphIds: readonly string[],
 ) {
-  const requested = resolveTargets(document, changeIds, action)
-  const rows = planRowRemovals(document, requested, action)
+  const chosen = resolveTargets(document, changeIds, action)
+  const rows = planRowRemovals(document, chosen, action)
   const inRemovedRow = (partName: string, range: Range) =>
     withinAny(range, rows.get(partName)?.removed ?? [])
-  const live = requested.filter(
+  const rowRanges = [...rows].flatMap(([partName, { removed }]) =>
+    removed.map(({ start, end }) => ({ partName, start, end })),
+  )
+  const outsideRows = chosen.filter(
     ({ partName, range }) => !inRemovedRow(partName, range),
   )
+  const waiting =
+    action === 'accept'
+      ? joinWhereWordsAreUndecided(
+          document,
+          outsideRows,
+          (accepted) =>
+            new Set(
+              settleChosenBreaks(document, accepted, action, rowRanges, [])
+                .flatMap(({ refused }) => refused)
+                .map(({ change }) => change),
+            ),
+        )
+      : new Set<TrackedChangeNode>()
+  const requested = chosen.filter((change) => !waiting.has(change))
+  const live = outsideRows.filter((change) => !waiting.has(change))
   const chosenRemovals =
     action === 'reject'
       ? resolveRemovalParagraphs(
@@ -76,9 +96,6 @@ function decide(
           removeParagraphIds,
         ).filter((removal) => !inRemovedRow(removal.partName, removal))
       : []
-  const rowRanges = [...rows].flatMap(([partName, { removed }]) =>
-    removed.map(({ start, end }) => ({ partName, start, end })),
-  )
   const removals = [
     ...chosenRemovals,
     ...paragraphsLeftUnjoined(
@@ -272,10 +289,12 @@ function decide(
   }
   for (const [partName, ranges] of removalsByPart)
     carryComments(document, partName, ranges)
+  applyCellJoins(document, joins)
 
   const kept = new Set(
     joins.map(
-      ({ partName, keeper }) => `${partName}:${keeper.paragraph.start}`,
+      ({ partName, keeper, named = keeper }) =>
+        `${partName}:${named.paragraph.start}`,
     ),
   )
   return {

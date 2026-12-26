@@ -4,6 +4,7 @@ import {
   type ParagraphAnchor,
   type TrackedChangeNode,
 } from './model'
+import { isBare } from './bare-paragraphs'
 import { requireEditablePart } from './model-edit-overlay'
 import {
   applyFragmentReplacements,
@@ -12,12 +13,7 @@ import {
   type OverlayReplacement,
   type XmlOverlay,
 } from './parts/overlay'
-import {
-  childrenByParent,
-  isWord,
-  nearestWordAncestor,
-  type XmlElement,
-} from './parts/xml-elements'
+import { childrenByParent, isWord, type XmlElement } from './parts/xml-elements'
 
 /** Markup that may sit between two paragraphs without separating them. */
 const RANGE_MARKERS = new Set([
@@ -46,10 +42,12 @@ export type ParagraphJoin = {
   partName: string
   /** Paragraphs whose deleted mark is accepted, in order. */
   joined: Array<Shell & { mark: TrackedChangeNode }>
-  /** The paragraph whose mark survives, and usually its properties. */
+  /** The paragraph whose mark and properties survive. */
   survivor: Shell
-  /** The paragraph whose properties and identity the joined one takes. */
+  /** The paragraph whose properties the joined one takes. */
   keeper: Shell
+  /** The paragraph whose identity it takes, if not the same. */
+  named?: Shell
 }
 
 /**
@@ -89,10 +87,7 @@ export function planParagraphJoins(
   )
 }
 
-/**
- * Plans the joins that take back added paragraph marks. A paragraph with
- * nothing left in it gives way to the one it is joined to.
- */
+/** Plans the joins that take back added paragraph marks. */
 export function planReturnedJoins(
   document: OoxmlDocument,
   rejected: readonly TrackedChangeNode[],
@@ -107,46 +102,31 @@ export function planReturnedJoins(
   }
   return [...marksByPart].flatMap(([partName, marks]) => {
     const { source } = requireEditablePart(document, partName).overlay
-    const elements = parseXmlElements(source)
-    const taken = rejected.filter(
-      (change) =>
-        change.partName === partName &&
-        (change.wire.elementName === 'ins' ||
-          change.wire.elementName === 'moveTo'),
-    )
-    const filled = new Set(
-      elements.flatMap((element) => {
-        const paragraph = nearestWordAncestor(element, 'p')
-        const content =
-          element.localName === 'oMath' ||
-          (element.parent &&
-            isWord(element.parent, 'r') &&
-            !isWord(element, 'rPr') &&
-            !isWord(element, 'commentReference'))
-        return content &&
-          paragraph &&
-          !taken.some(
-            ({ range }) =>
-              range.start <= element.start && range.end >= element.end,
-          )
-          ? [paragraph.start]
-          : []
-      }),
-    )
     const gone = new Set(
       removed
         .filter((item) => item.partName === partName)
         .map(({ start }) => start),
     )
-    for (const start of gone) marks.delete(start)
+    const elements = parseXmlElements(source)
+    const children = childrenByParent(elements)
+    const taken = new Set(
+      rejected
+        .filter(
+          (change) =>
+            change.partName === partName &&
+            (change.wire.elementName === 'ins' ||
+              change.wire.elementName === 'moveTo'),
+        )
+        .map(({ range }) => range.start),
+    )
+    const holdsNothing = ({ paragraph }: Shell) =>
+      isBare(children, paragraph, ({ start }) => taken.has(start))
     return planPart(partName, source, marks, gone, elements).map((join) => {
-      const { survivor, joined } = join
-      if (filled.has(survivor.paragraph.start) || survivor.endsSection)
-        return join
-      const keeper = [...joined]
+      if (!holdsNothing(join.survivor)) return join
+      const named = [...join.joined]
         .reverse()
-        .find(({ paragraph }) => filled.has(paragraph.start))
-      return { ...join, keeper: keeper ?? survivor }
+        .find((item) => !holdsNothing(item))
+      return named ? { ...join, named } : join
     })
   })
 }
@@ -266,6 +246,31 @@ export function nextParagraph(
   return next && isWord(next, 'p') ? next : undefined
 }
 
+const CELL_BLOCKS = ['tr', 'tc', 'p', 'tbl', 'sdt', 'customXml']
+
+/**
+ * The paragraph that starts the table directly after this one. When all of a
+ * cell's paragraphs go, its last one is where an empty one is put instead.
+ */
+export function firstCellParagraph(
+  children: ReturnType<typeof childrenByParent>,
+  paragraph: XmlElement,
+  removed: ReadonlySet<number>,
+) {
+  let place = nextBlock(children, paragraph, removed)
+  if (!place || !isWord(place, 'tbl')) return undefined
+  for (const name of ['tr', 'tc', 'p']) {
+    const blocks: XmlElement[] = (children.get(place) ?? []).filter((element) =>
+      CELL_BLOCKS.some((block) => isWord(element, block)),
+    )
+    place =
+      blocks.find(({ start }) => !removed.has(start)) ??
+      (name === 'p' ? blocks.at(-1) : undefined)
+    if (!place || !isWord(place, name)) return undefined
+  }
+  return place
+}
+
 function planPart(
   partName: string,
   source: string,
@@ -278,13 +283,15 @@ function planPart(
   const visited = new Set<number>()
   for (const element of elements) {
     if (!isWord(element, 'p') || visited.has(element.start)) continue
+    if (removed.has(element.start)) continue
     const joined: ParagraphJoin['joined'] = []
     let current = paragraphShell(children, element)
     for (;;) {
       const mark = marks.get(current.paragraph.start)
       const next =
         mark && !current.endsSection
-          ? nextParagraph(children, current.paragraph, removed)
+          ? (nextParagraph(children, current.paragraph, removed) ??
+            firstCellParagraph(children, current.paragraph, removed))
           : undefined
       if (!mark || !next) break
       visited.add(current.paragraph.start)
@@ -330,7 +337,8 @@ export function applyParagraphJoins(
   document: OoxmlDocument,
   joins: readonly (Omit<ParagraphJoin, 'joined'> & { joined: Shell[] })[],
 ) {
-  for (const { partName, joined, survivor, keeper } of joins) {
+  for (const { partName, joined: all, survivor, keeper, named } of joins) {
+    const joined = all.filter((item) => isBeside(item, survivor))
     const part = requireEditablePart(document, partName)
     const { overlay } = part
     const first = joined[0]
@@ -345,6 +353,9 @@ export function applyParagraphJoins(
       })),
     )
     if (value === undefined) throw invalidDecision()
+    const open = named
+      ? overlay.source.slice(named.paragraph.start, named.paragraph.startTagEnd)
+      : undefined
 
     const cut = (from: number, to: number, text = '') => {
       takeReplacements(overlay, from, to)
@@ -358,7 +369,11 @@ export function applyParagraphJoins(
     cut(
       first.paragraph.start,
       first.headEnd,
-      keeper.paragraph.selfClosing ? value.replace(/\/\s*>$/u, '>') : value,
+      open
+        ? open + value.slice(keeper.paragraph.startTagEnd - start)
+        : keeper.paragraph.selfClosing
+          ? value.replace(/\/\s*>$/u, '>')
+          : value,
     )
     joined.forEach((item, index) => {
       const next = joined[index + 1] ?? survivor
@@ -379,6 +394,86 @@ export function applyParagraphJoins(
   }
 }
 
+const DECIDED = ['tracked-change:', 'move-marker:', 'comment-carry:']
+
+const isBeside = (item: Shell, survivor: Shell) =>
+  item.paragraph.parent === survivor.paragraph.parent
+
+/**
+ * Moves what is left of the paragraphs before a table into its first cell.
+ * Runs last, so that everything decided in them moves too.
+ */
+export function applyCellJoins(
+  document: OoxmlDocument,
+  joins: readonly ParagraphJoin[],
+) {
+  for (const { partName, joined, survivor } of joins) {
+    const outside = joined.filter((item) => !isBeside(item, survivor))
+    if (outside.length === 0) continue
+    const part = requireEditablePart(document, partName)
+    const { overlay } = part
+    const settled = (start: number, end: number) => {
+      const value = applyFragmentReplacements(
+        overlay.source.slice(start, end),
+        takeReplacements(overlay, start, end).map((item) => ({
+          ...item,
+          start: item.start - start,
+          end: item.end - start,
+        })),
+      )
+      if (value === undefined) throw invalidDecision()
+      return value
+    }
+    const moved = outside.map(({ paragraph, headEnd }) => {
+      const content = settled(headEnd, paragraph.endTagStart)
+      takeReplacements(overlay, paragraph.start, paragraph.end)
+      setOverlayReplacement(
+        overlay,
+        `paragraph-join:${String(paragraph.start)}`,
+        { start: paragraph.start, end: paragraph.end, value: '' },
+      )
+      return content
+    })
+    const place = joined.find((item) => isBeside(item, survivor)) ?? survivor
+    const { start, end, selfClosing } = place.paragraph
+    part.dirty = true
+    for (const change of document.trackedChanges.values())
+      if (
+        change.partName === partName &&
+        [...outside, place].some(({ paragraph, headEnd }) =>
+          paragraph === place.paragraph
+            ? change.range.start >= start && change.range.end <= headEnd
+            : change.range.start >= paragraph.start &&
+              change.range.end <= paragraph.end,
+        )
+      )
+        change.relocated = true
+    const emptied = [...overlay.replacements].find(
+      ([, item]) => item.start === start && item.end === end,
+    )
+    if (emptied) {
+      const [key, item] = emptied
+      const name = item.value.match(/^<([^\s/>]+)\/>$/u)?.[1]
+      if (!name) throw invalidDecision()
+      setOverlayReplacement(overlay, key, {
+        ...item,
+        value: `<${name}>${moved.join('')}</${name}>`,
+      })
+      continue
+    }
+    const key = `paragraph-join:${String(start)}`
+    const head =
+      overlay.replacements.get(key)?.value ?? settled(start, place.headEnd)
+    setOverlayReplacement(overlay, key, {
+      start,
+      end: place.headEnd,
+      value: selfClosing
+        ? `${head.replace(/\/\s*>$/u, '>')}${moved.join('')}</${head.match(/^<([^\s/>]+)/u)?.[1] ?? 'w:p'}>`
+        : head + moved.join(''),
+    })
+  }
+}
+
 /**
  * Takes the pending decisions inside a range that is about to be replaced.
  * Any other pending edit there would be lost, so the decision is refused.
@@ -394,7 +489,7 @@ function takeReplacements(
       item.start === end && /^<(?:[^\s:>]+:)?pPr\b/u.test(item.value)
     if (!insertsProperties && (item.start >= end || item.end <= start)) continue
     if (
-      !key.startsWith('tracked-change:') ||
+      !DECIDED.some((prefix) => key.startsWith(prefix)) ||
       item.start < start ||
       item.end > end
     ) {

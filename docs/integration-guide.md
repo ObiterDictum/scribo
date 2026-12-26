@@ -132,6 +132,54 @@ what has no id, to show to the reader.
 Entries in `model.changes` are unchanged. A reader built before these lists
 ignores them, and shows a row with no words as it did before.
 
+Accepting only a deleted paragraph break joins the paragraph to the next one, as
+Word does. Changes to its words that weren't chosen stay, still undecided. A
+recorded change to the look of the first paragraph goes with its break.
+
+When the next thing is a table and all the paragraph holds is pending deletions,
+they move into the table's first cell, as in Word.
+
+If that cell's row is itself a pending addition or deletion, the break is refused
+until the row is decided: removing the row later would take the words with it,
+though nobody agreed to delete them. Deciding on both at once works. The error's
+`reason` is then `undecided-table-row`.
+
+The same goes for a pending mark on the break of the paragraph they would join,
+because that break may have nothing to join itself once words are in front of it.
+The `reason` is `undecided-cell-move` when the mark is part of a move, and
+`undecided-cell-break` when it is an addition or deletion.
+
+A first cell that was itself added, deleted or merged as a tracked change refuses
+the break too (`table-cell`). Scribo can't decide that change, so decide on the
+deletions in the paragraph instead.
+
+Word may treat all of these differently. `undecidableChanges` lists none of them
+beforehand.
+
+Rejecting only an added break joins the paragraph to the next one too, and the
+joined paragraph takes the look and the marks of the break that is left. An
+empty paragraph after a heading therefore leaves the heading's words in the empty
+paragraph's style, as in Word. A mark on the rejected break, such as someone
+else's deletion of it, goes with it, and so does a recorded change to the first
+paragraph's look. Their ids are in the engine's returned `changeIds`.
+
+A deletion inside someone else's addition is not in `model.changes` until the
+addition is accepted. Accepting some changes can therefore bring others to
+light. `stageDecision` returns those as `undecidedIds`: the changes in the new
+model that were neither there before nor left out of the decision, and any
+chosen break that had to wait. For an Accept All button, pass
+`everything: true`. It then decides on what it brings to light as well, as Word
+does, and still leaves alone any change that wasn't chosen. A host that uses
+`applyEditBatch` can get the same list from
+`leftUndecided(before, after, changeIds)` and decide on it again.
+
+A chosen break waits only when what is left of its paragraph is a deletion from
+inside an addition, or formatting whose earlier state can't be read, and there
+is nothing it can join: at the end of a cell or of the document, or before a table
+row that is still undecided, for example. Its id
+stays in `model.changes` and is not in the returned `changeIds`. With any other
+undecided change in the paragraph, the decision is refused.
+
 A decision that can't be applied whole throws `invalid-tracked-change-decision`
 and leaves the document as it was. These are refused:
 
@@ -139,7 +187,7 @@ and leaves the document as it was. These are refused:
   paragraph directly after it to join (`no-next-paragraph`): before a table, at
   the end of a cell, or at the end of the document. Rejecting an added break is
   refused in the same places unless the paragraph is empty without it, when the
-  paragraph goes.
+  paragraph goes. Pending deletions before a table move instead, as above.
 - Either of those where the next paragraph is on the other side of a content
   control's edge (`content-control-boundary`). Word joins these and keeps the
   control round the second paragraph's words.
@@ -150,18 +198,32 @@ and leaves the document as it was. These are refused:
   are decided together. A move that can't be decided at all doesn't hold up a
   row that would have removed that side of it anyway.
 
-Two known limits:
+Known limits:
 
 - Deciding only half of a row move that can't be decided as a move can leave
   empty `moveFromRangeStart` and `moveFromRangeEnd` markers in the file. They
   hold no words.
-- A deleted break before a table can sometimes be accepted only together with the
-  table's rows. Accepting it alone is refused, but `undecidableChanges` doesn't
-  say so beforehand.
+- A deleted break with nothing to join can sometimes be accepted only together
+  with something else: the rows of the table after it, or every deletion
+  in its own paragraph. Accepting it alone is refused, but `undecidableChanges`
+  doesn't say so beforehand.
+- A moved paragraph that is the last one in a cell, or right before a table, can't
+  be decided once words that are staying have been joined onto both its old and
+  its new place. With only one side joined, one of the two decisions still works.
+  Accept All or Reject All is refused whole when it includes a move like that.
+  Undo the join, or decide on the move before the break in front of it.
+- Added words and an added break by the same author are one item in the review
+  panel. If the break can't be rejected, because kept words are in front of it at
+  the end of a cell, the panel doesn't reject the words alone either.
+- The order of separate decisions can matter. `@scribo/core` takes out a paragraph
+  once a decision leaves nothing in it, so accepting changes one at a time can
+  join two paragraphs that another order keeps apart. No words are lost.
 
 At most 500 ids can be decided at once. `stageDecision` splits up longer lists.
 A host that splits them itself should not send a removed row's `rowChangeIds`
-separately, because they are gone once the row is.
+separately, because they are gone once the row is. It should also keep a
+paragraph's changes together, and paragraphs that a decision joins, or the
+result can differ from deciding on everything at once.
 
 ## 4. Implementing `DocumentPersistenceAdapter`
 

@@ -1,14 +1,20 @@
-import {
-  TRACKED_DECISION_MAX_IDS,
-  type ChangeDecision,
-  type DocumentChangeSubject,
-  type DocumentChangeWire,
-  type DocumentModelWire,
-  type DocumentParagraphWire,
-  type DocumentUndecidableChange,
+import type {
+  ChangeDecision,
+  DocumentChangeSubject,
+  DocumentChangeWire,
+  DocumentModelWire,
+  DocumentParagraphWire,
+  DocumentUndecidableChange,
 } from '@scribo/contracts'
 import { movedTogether, OoxmlError } from '@scribo/ooxml'
 
+import {
+  breaksThatMayWait,
+  nextPart,
+  refusals,
+  removedRows,
+  stageOrWait,
+} from './change-batches'
 import {
   keptParagraph,
   paragraphAfterStage,
@@ -49,13 +55,6 @@ export const canDecide = (
   item: ReviewItem,
   decision: ChangeDecision['decision'],
 ) => !item.undecidable && item.refuses !== decision
-
-const refusals = (model: DocumentModelWire) =>
-  new Map(
-    (model.undecidableChanges ?? []).flatMap(({ changeId, decision }) =>
-      changeId && decision ? [[changeId, decision] as const] : [],
-    ),
-  )
 
 export function decidableChanges(
   model: DocumentModelWire,
@@ -295,28 +294,88 @@ export function sameChanges(
   return places.flatMap(({ key, index }) => later.get(key)?.[index] ?? [])
 }
 
-function withoutRowContents(
-  { changes, changeSubjects }: DocumentModelWire,
+export function leftUndecided(
+  before: DocumentModelWire,
+  after: DocumentModelWire,
   changeIds: readonly string[],
-  decision: ChangeDecision['decision'],
-) {
-  if (!changeSubjects) return changeIds
-  const byId = new Map(changes.map((change) => [change.id, change]))
+): string[] {
   const chosen = new Set(changeIds)
-  const inside = new Set<string>()
-  for (const { changeId, rowChangeIds } of changeSubjects) {
-    const removes = decision === 'accept' ? 'delete' : 'insert'
-    if (
-      !rowChangeIds ||
-      !chosen.has(changeId) ||
-      inside.has(changeId) ||
-      byId.get(changeId)?.kind !== removes
-    )
-      continue
-    for (const id of rowChangeIds)
-      if (byId.get(id)?.kind !== 'move') inside.add(id)
+  const others = new Map<string, number>()
+  for (const change of before.changes) {
+    if (chosen.has(change.id)) continue
+    const key = describe(change)
+    others.set(key, (others.get(key) ?? 0) + 1)
   }
-  return changeIds.filter((id) => !inside.has(id))
+  return after.changes.flatMap((change) => {
+    const key = describe(change)
+    const count = others.get(key) ?? 0
+    if (count === 0) return [change.id]
+    others.set(key, count - 1)
+    return []
+  })
+}
+
+async function decideChosen(
+  start: DocumentModelWire,
+  { decision, changeIds }: ChangeDecision,
+  stage: StageEdits,
+) {
+  let model = start
+  // Later changes first, so that each part leaves the ones before it alone.
+  const { contents } = removedRows(start, new Set(changeIds), decision)
+  let left: readonly string[] = changeIds.filter((id) => !contents.has(id))
+  let mayWait = breaksThatMayWait(start, left, decision)
+  while (left.length > 0) {
+    const part = nextPart(model, new Set(left), new Set(mayWait), decision)
+    const decided = new Set(part.changeIds)
+    const { changes } = model
+    const parts = changes.filter(({ id }) => decided.has(id))
+    // The rest of a move is decided with the part of it that is here.
+    const rest = left.filter((id) => {
+      if (decided.has(id)) return false
+      const change = changes.find((item) => item.id === id)
+      return (
+        change?.kind !== 'move' ||
+        !parts.some((other) => movedTogether(change, other))
+      )
+    })
+    if (decided.size === 0)
+      throw new OoxmlError('invalid-tracked-change-decision')
+    const next = await stageOrWait(model, part, (changeIds) =>
+      stage(model, { decision, changeIds }),
+    )
+    const later = sameChanges(model, next, rest)
+    if (later.length !== rest.length)
+      throw new OoxmlError('invalid-tracked-change-decision')
+    const waiting = new Set(mayWait)
+    mayWait = sameChanges(
+      model,
+      next,
+      rest.filter((id) => waiting.has(id)),
+    )
+    model = next
+    left = later
+  }
+  return model
+}
+
+/** What an accepted addition showed is left as it is where it is refused. */
+async function decideRevealed(
+  model: DocumentModelWire,
+  chosen: ChangeDecision,
+  stage: StageEdits,
+) {
+  try {
+    return await decideChosen(model, chosen, stage)
+  } catch (error) {
+    if (error instanceof OoxmlError) return model
+    throw error
+  }
+}
+
+export type StagedDecision = ChangeDecision & {
+  /** Decide on what this brings to light too, as Word's Accept All does. */
+  everything?: boolean
 }
 
 /**
@@ -327,41 +386,37 @@ function withoutRowContents(
 export async function stageDecision(
   draft: InsertionDraft,
   caret: EditorCaret | null,
-  { decision, changeIds }: ChangeDecision,
+  { decision, changeIds, everything = false }: StagedDecision,
   stage: StageEdits,
   tracked?: { author: string; date: string },
-): Promise<{ model: DocumentModelWire; caret: EditorCaret | undefined }> {
+): Promise<{
+  model: DocumentModelWire
+  caret: EditorCaret | undefined
+  undecidedIds: string[]
+}> {
   const before = await stageTyped(draft, stage, tracked)
   let model = before
   const found = sameChanges(draft.model, before, changeIds)
   if (found.length !== new Set(changeIds).size)
     throw new OoxmlError('invalid-tracked-change-decision')
-  // Later changes first, so that each part leaves the ones before it alone.
-  for (
-    let left = withoutRowContents(before, found, decision);
-    left.length > 0;
-  ) {
-    const part = left.slice(-TRACKED_DECISION_MAX_IDS)
-    const decided = new Set(part)
-    const { changes } = model
-    const parts = changes.filter(({ id }) => decided.has(id))
-    // The rest of a move is decided with the part of it that is here.
-    const rest = left.slice(0, -TRACKED_DECISION_MAX_IDS).filter((id) => {
-      const change = changes.find((item) => item.id === id)
-      return (
-        change?.kind !== 'move' ||
-        !parts.some((other) => movedTogether(change, other))
-      )
-    })
-    const next = await stage(model, { decision, changeIds: part })
-    const later = sameChanges(model, next, rest)
-    if (later.length !== rest.length)
-      throw new OoxmlError('invalid-tracked-change-decision')
+  model = await decideChosen(before, { decision, changeIds: found }, stage)
+  let undecidedIds = leftUndecided(before, model, found)
+  while (everything && undecidedIds.length > 0) {
+    const decidable = new Set(decidableChanges(model, decision))
+    const revealed = undecidedIds.filter((id) => decidable.has(id))
+    if (revealed.length === 0) break
+    const next = await decideRevealed(
+      model,
+      { decision, changeIds: revealed },
+      stage,
+    )
+    if (next === model) break
     model = next
-    left = later
+    undecidedIds = leftUndecided(before, model, found)
   }
   if (!tracked) model = await stageCitations(model, stage)
-  if (!caret) return { model, caret: undefined }
+  undecidedIds = leftUndecided(before, model, found)
+  if (!caret) return { model, caret: undefined, undecidedIds }
   const paragraphId = keptParagraph(
     before,
     model,
@@ -374,5 +429,6 @@ export async function stageDecision(
   return {
     model,
     caret: { paragraphId, offset: Math.min(caret.offset, length) },
+    undecidedIds,
   }
 }
