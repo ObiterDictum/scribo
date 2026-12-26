@@ -48,7 +48,11 @@ export type {
   LaidOutTable,
 } from './document-page-blocks'
 
-export type DocumentLayoutFlow = { kind: 'web'; widthPx: number }
+export type DocumentLayoutFlow = {
+  kind: 'web'
+  widthPx: number
+  insetPx?: number
+}
 
 const WEB_FRAME_HEIGHT_PX = 10_000_000
 const MAX_FOOTNOTE_PASSES = 8
@@ -246,10 +250,11 @@ function layoutBody(
     firstPage = true,
   ) => {
     if (web) {
+      const inset = web.insetPx ?? 0
       const box: PageBox = {
-        widthPx: web.widthPx,
+        widthPx: web.widthPx + inset * 2,
         heightPx: WEB_FRAME_HEIGHT_PX,
-        margin: { top: 0, right: 0, bottom: 0, left: 0 },
+        margin: { top: inset, right: inset, bottom: inset, left: inset },
         headerPx: 0,
         footerPx: 0,
       }

@@ -104,6 +104,8 @@ Object.assign(globalThis, {
   document: win.document,
   navigator: win.navigator,
   Node: win.Node,
+  Text: win.Text,
+  Range: win.Range,
   Element: win.Element,
   HTMLElement: win.HTMLElement,
   HTMLButtonElement: win.HTMLButtonElement,
@@ -485,6 +487,58 @@ describe('host review controls', () => {
       <ScriboEditor model={model} title="Synthetic draft" initialView="web" />,
     )
     expect(find('.scribo-status-flag').textContent).toBe('Web layout')
+  })
+
+  it('insets the web layout page and places the caret inside it on click', async () => {
+    const seen: (import('./editor-selection').EditorSelection | null)[] = []
+    render(
+      <ScriboEditor
+        model={model}
+        title="Synthetic draft"
+        initialView="web"
+        onSelectionChange={(selection) => seen.push(selection)}
+      />,
+    )
+    const body = find('[aria-label="Document body"]')
+    expect(body.style.marginLeft).toBe('18px')
+    expect(body.style.marginTop).toBe('18px')
+    expect(body.style.width).toBe('312px')
+    const line = find('[data-paragraph-id="p1"] [data-line-from]')
+    const textNode = (parent: Node): Text | undefined => {
+      if (parent.nodeType === 3) return parent as Text
+      for (const child of parent.childNodes) {
+        const found = textNode(child)
+        if (found) return found
+      }
+      return undefined
+    }
+    const node = textNode(line)
+    if (!node) throw new Error('Missing painted text')
+    const doc = document as Document & {
+      caretRangeFromPoint?: ((x: number, y: number) => Range | null) | undefined
+    }
+    const original = doc.caretRangeFromPoint
+    doc.caretRangeFromPoint = () =>
+      ({ startContainer: node, startOffset: 3 }) as unknown as Range
+    try {
+      act(() => {
+        find('[data-paragraph-id="p1"]').dispatchEvent(
+          new win.MouseEvent('click', {
+            bubbles: true,
+            cancelable: true,
+            clientX: 60,
+            clientY: 80,
+          }),
+        )
+      })
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(seen.at(-1)?.caret).toEqual({ paragraphId: 'p1', offset: 3 })
+    } finally {
+      if (original) doc.caretRangeFromPoint = original
+      else Reflect.deleteProperty(document, 'caretRangeFromPoint')
+    }
   })
 
   it('keeps rulers off until View turns them on', () => {

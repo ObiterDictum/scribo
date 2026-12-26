@@ -217,8 +217,10 @@ const CANNOT_PASTE_LINES =
 const EMPTY_IMAGE_URLS: Record<string, string> = {}
 // Horizontal desk padding per side. Fit-to-width gives this up, down to the
 // minimum, before it reduces the zoom.
-const DESK_PADDING_X = 12
-const DESK_MIN_PADDING_X = 4
+const DESK_PADDING_X = 24
+const DESK_MIN_PADDING_X = 24
+const WEB_DESK_MIN_PADDING_X = 4
+const WEB_PAGE_INSET_PX = 18
 // The 20px vertical ruler and the 8px gap beside it. The horizontal ruler
 // uses a matching 28px inset.
 const RULER_CHROME_WIDTH = 28
@@ -1149,11 +1151,15 @@ export function ScriboEditor({
   const viewPainted = clean?.model ?? painted
   const viewState = clean ? EMPTY_EDITOR_STATE : editorState
 
-  const webWidthPx = Math.max(320, Math.floor((deskWidth ?? 720) - 96))
+  const webWidthPx = Math.max(312, Math.floor((deskWidth ?? 720) - 96))
   const flow = useMemo(
     () =>
       view === 'web'
-        ? { kind: 'web' as const, widthPx: webWidthPx }
+        ? {
+            kind: 'web' as const,
+            widthPx: webWidthPx,
+            insetPx: WEB_PAGE_INSET_PX,
+          }
         : undefined,
     [view, webWidthPx],
   )
@@ -1214,11 +1220,18 @@ export function ScriboEditor({
       requestedZoom,
       fixedChromeWidth: fitRulerWidth,
       paddingX: DESK_PADDING_X,
-      minPaddingX: DESK_MIN_PADDING_X,
+      minPaddingX: view === 'web' ? WEB_DESK_MIN_PADDING_X : DESK_MIN_PADDING_X,
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,
     })
-  }, [activeZoomMode, deskWidth, fitRulerWidth, requestedZoom, widestPageWidth])
+  }, [
+    activeZoomMode,
+    deskWidth,
+    fitRulerWidth,
+    requestedZoom,
+    view,
+    widestPageWidth,
+  ])
   const currentZoom = fitLayout?.zoom ?? requestedZoom
   const deskPaddingX = fitLayout?.paddingX ?? DESK_PADDING_X
 
@@ -2217,7 +2230,9 @@ export function ScriboEditor({
                       width={laid.box.widthPx}
                       height={
                         view === 'web'
-                          ? (laid.contentPx ?? laid.frame.heightPx)
+                          ? (laid.contentPx ?? laid.frame.heightPx) +
+                            laid.frame.top +
+                            laid.frame.bottom
                           : laid.box.heightPx
                       }
                       fontFamily={fontFamily}
