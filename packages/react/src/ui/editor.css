@@ -3168,7 +3168,7 @@
     width: auto;
   }
 
-  .scribo-ribbon-actions .scribo-ctrl-k-icon {
+  .scribo-ctrl-k-icon {
     display: none;
   }
 
@@ -3240,11 +3240,11 @@
       display: none;
     }
 
-    .scribo-ribbon-actions .scribo-ctrl-k {
+    .scribo-ctrl-k {
       display: none;
     }
 
-    .scribo-ribbon-actions .scribo-ctrl-k-icon {
+    .scribo-ctrl-k-icon {
       display: inline-flex;
     }
 
