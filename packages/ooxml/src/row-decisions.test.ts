@@ -488,6 +488,12 @@ describe('changes that could be cleared without being applied', () => {
     expect(result.body).toBe(table(row(cell('<w:p/>'))) + p(''))
   })
 
+  it('lets the only paragraph beside a table go', async () => {
+    const gone = p(deletedText('x', 1), `<w:rPr><w:del ${by(2)}/></w:rPr>`)
+    const result = await decide(gone + table(keptRow('Kept')), 'accept')
+    expect(result.body).toBe(table(keptRow('Kept')))
+  })
+
   it.each([
     [
       'an equation’s character',

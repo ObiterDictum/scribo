@@ -11,7 +11,10 @@ import {
   type XmlElement,
 } from './parts/xml-elements'
 
-const NEEDS_PARAGRAPH = ['body', 'hdr', 'ftr', 'footnote', 'endnote', 'comment']
+const STORIES = ['body', 'hdr', 'ftr', 'footnote', 'endnote', 'comment']
+
+const isBlock = (element: XmlElement) =>
+  ['p', 'tbl', 'sdt', 'customXml'].some((name) => isWord(element, name))
 
 function structuralFaults(source: string) {
   const elements = parseXmlElements(source)
@@ -42,8 +45,8 @@ function structuralFaults(source: string) {
           .some((last) => isWord(last, 'tbl'))
       )
     return (
-      NEEDS_PARAGRAPH.some((name) => isWord(element, name)) &&
-      !holds.has(element)
+      STORIES.some((name) => isWord(element, name)) &&
+      !(children.get(element) ?? []).some((child) => isBlock(child))
     )
   }).length
 }
