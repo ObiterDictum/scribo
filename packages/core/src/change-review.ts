@@ -4,6 +4,8 @@ import {
   type DocumentChangeSubject,
   type DocumentChangeWire,
   type DocumentModelWire,
+  type DocumentParagraphWire,
+  type DocumentUndecidableChange,
 } from '@scribo/contracts'
 import { movedTogether, OoxmlError } from '@scribo/ooxml'
 
@@ -32,8 +34,51 @@ export type ReviewItem = {
   readonly paragraphId?: string
   /** It can't be decided from what the file records. */
   readonly undecidable: boolean
+  readonly refuses?: ChangeDecision['decision']
   readonly subject?: DocumentChangeSubject['subject']
   readonly subjectText?: string
+}
+
+export type ChangesLeft = {
+  readonly reason: DocumentUndecidableChange['reason']
+  readonly author?: string
+  readonly count: number
+}
+
+export const canDecide = (
+  item: ReviewItem,
+  decision: ChangeDecision['decision'],
+) => !item.undecidable && item.refuses !== decision
+
+const refusals = (model: DocumentModelWire) =>
+  new Map(
+    (model.undecidableChanges ?? []).flatMap(({ changeId, decision }) =>
+      changeId && decision ? [[changeId, decision] as const] : [],
+    ),
+  )
+
+export function decidableChanges(
+  model: DocumentModelWire,
+  decision: ChangeDecision['decision'],
+) {
+  const refused = refusals(model)
+  return model.changes.flatMap(({ id }) =>
+    refused.get(id) === decision ? [] : [id],
+  )
+}
+
+export function changesLeftForWord(model: DocumentModelWire): ChangesLeft[] {
+  const groups = new Map<string, ChangesLeft>()
+  for (const { changeId, reason, author } of model.undecidableChanges ?? []) {
+    if (changeId !== undefined) continue
+    const key = JSON.stringify([reason, author])
+    groups.set(key, {
+      reason,
+      ...(author ? { author } : {}),
+      count: (groups.get(key)?.count ?? 0) + 1,
+    })
+  }
+  return [...groups.values()]
 }
 
 type Side = 'added' | 'deleted' | undefined
@@ -67,10 +112,10 @@ function together(left: DocumentChangeWire, right: DocumentChangeWire) {
   return left.inlinePosition.beforeRunId === right.inlinePosition.beforeRunId
 }
 
-function formattedWords(change: DocumentChangeWire, model: DocumentModelWire) {
-  const paragraph = model.stories
-    .find((story) => story.partName === change.storyPartName)
-    ?.paragraphs.find((item) => item.id === change.paragraphId)
+function formattedWords(
+  change: DocumentChangeWire,
+  paragraph: DocumentParagraphWire | undefined,
+) {
   if (!paragraph) return ''
   const run = paragraph.runs.find((item) => item.id === change.runId)
   return run?.text ?? paragraphPlainText(paragraph)
@@ -78,8 +123,9 @@ function formattedWords(change: DocumentChangeWire, model: DocumentModelWire) {
 
 function reviewItem(
   changes: readonly DocumentChangeWire[],
-  model: DocumentModelWire,
+  paragraph: DocumentParagraphWire | undefined,
   subject: DocumentChangeSubject | undefined,
+  refused: ReadonlyMap<string, ChangeDecision['decision']>,
 ): ReviewItem[] {
   const [first] = changes
   if (!first) return []
@@ -111,6 +157,9 @@ function reviewItem(
             : changes.some((change) => change.kind === 'insert')
               ? 'added'
               : 'deleted'
+  const [refuses, ...others] = new Set(
+    changes.flatMap(({ id }) => refused.get(id) ?? []),
+  )
   return [
     {
       id: first.id,
@@ -127,15 +176,18 @@ function reviewItem(
             .map((change) => change.text)
             .join(' ')
         : first.kind === 'property'
-          ? formattedWords(first, model)
+          ? formattedWords(first, paragraph)
           : added || deleted,
       ...(kind === 'replaced' ? { replaced: deleted } : {}),
       ...(first.author ? { author: first.author } : {}),
       ...(first.date ? { date: first.date } : {}),
       ...(first.paragraphId ? { paragraphId: first.paragraphId } : {}),
-      undecidable: changes.some(
-        (change) => change.undecidable === 'missing-property-snapshot',
-      ),
+      undecidable:
+        others.length > 0 ||
+        changes.some(
+          (change) => change.undecidable === 'missing-property-snapshot',
+        ),
+      ...(refuses ? { refuses } : {}),
       ...(subject ? { subject: subject.subject } : {}),
       ...(subject?.text ? { subjectText: subject.text } : {}),
     },
@@ -196,8 +248,14 @@ export function reviewItems(model: DocumentModelWire): ReviewItem[] {
       if (key !== undefined) moves.set(key, group)
     }
   }
+  const refused = refusals(model)
   return groups.flatMap((group) =>
-    reviewItem(group, model, subjects.get(group[0]?.id ?? '')),
+    reviewItem(
+      group,
+      group[0] && place(group[0])?.paragraph,
+      subjects.get(group[0]?.id ?? ''),
+      refused,
+    ),
   )
 }
 
@@ -235,6 +293,30 @@ export function sameChanges(
   return places.flatMap(({ key, index }) => later.get(key)?.[index] ?? [])
 }
 
+function withoutRowContents(
+  { changes, changeSubjects }: DocumentModelWire,
+  changeIds: readonly string[],
+  decision: ChangeDecision['decision'],
+) {
+  if (!changeSubjects) return changeIds
+  const byId = new Map(changes.map((change) => [change.id, change]))
+  const chosen = new Set(changeIds)
+  const inside = new Set<string>()
+  for (const { changeId, rowChangeIds } of changeSubjects) {
+    const removes = decision === 'accept' ? 'delete' : 'insert'
+    if (
+      !rowChangeIds ||
+      !chosen.has(changeId) ||
+      inside.has(changeId) ||
+      byId.get(changeId)?.kind !== removes
+    )
+      continue
+    for (const id of rowChangeIds)
+      if (byId.get(id)?.kind !== 'move') inside.add(id)
+  }
+  return changeIds.filter((id) => !inside.has(id))
+}
+
 /**
  * Works out what the document is once some changes are accepted or rejected,
  * keeping what has been typed since. `tracked` says who typed it, when that is
@@ -253,7 +335,10 @@ export async function stageDecision(
   if (found.length !== new Set(changeIds).size)
     throw new OoxmlError('invalid-tracked-change-decision')
   // Later changes first, so that each part leaves the ones before it alone.
-  for (let left = found; left.length > 0;) {
+  for (
+    let left = withoutRowContents(before, found, decision);
+    left.length > 0;
+  ) {
     const part = left.slice(-TRACKED_DECISION_MAX_IDS)
     const decided = new Set(part)
     const { changes } = model

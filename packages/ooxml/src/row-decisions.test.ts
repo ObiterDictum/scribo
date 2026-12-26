@@ -3,7 +3,6 @@ import { documentModelWireSchema } from '@scribo/contracts'
 import JSZip from 'jszip'
 
 import { buildOoxmlFixture } from '../fixtures/builder'
-import { acceptTablesAndFormatting } from './accept-for-reading'
 import { applyDocumentEdits } from './model-edits'
 import { parseModelJson, serialiseModelJson } from './model-json'
 import { parseDocx } from './parse'
@@ -260,6 +259,22 @@ describe.each(['accept', 'reject'] as const)(
       expect((await decide(make(start, end, ''), action)).body).toBe(
         expected(start, end, ''),
       )
+      const followed = (first: string, second: string, last: string) =>
+        table(
+          row(cell(p(first + words('A')))),
+          row(cell(p(whole + second + words('B'))), mark(action)),
+          row(cell(p(words('Next')))),
+        ) + p(words('C') + last)
+      expect((await decide(followed('', start, end), action)).body).toBe(
+        table(row(cell(p(words('A')))), row(cell(start + p(words('Next'))))) +
+          p(words('C') + end),
+      )
+      expect((await decide(followed(start, end, ''), action)).body).toBe(
+        table(
+          row(cell(p(start + words('A')))) + end,
+          row(cell(p(words('Next')))),
+        ) + p(words('C')),
+      )
     })
 
     it('hands a vertical merge on to the next row that is left', async () => {
@@ -348,6 +363,24 @@ describe.each(['accept', 'reject'] as const)(
         action,
         901,
       )
+    })
+
+    it('takes a row holding part of a move that can’t be decided anyway', async () => {
+      const move = (kind: 'From' | 'To') =>
+        `<w:move${kind} ${by(10)}>${words('Moved')}</w:move${kind}>`
+      const half = action === 'accept' ? 'From' : 'To'
+      const rest = action === 'accept' ? 'To' : 'From'
+      const make = (inRow: 'From' | 'To') =>
+        table(keptRow('Kept'), row(cell(p(move(inRow))), mark(action))) +
+        p(move('From') + move('To'))
+      const document = await parseDocx(await pack(make(half)))
+      expect(
+        mainChanges(document).filter(({ undecidable }) => undecidable),
+      ).toHaveLength(3)
+      expect((await decide(make(half), action, 901)).body).toBe(
+        table(keptRow('Kept')) + p(move('From') + move('To')),
+      )
+      await expectRefused(make(rest), action, 901)
     })
 
     it('does the same one decision at a time without saving in between', async () => {
@@ -494,30 +527,47 @@ describe('changes that could be cleared without being applied', () => {
     expect(result.body).toBe(table(keptRow('Kept')))
   })
 
-  it.each([
-    [
-      'an equation’s character',
-      `<m:oMath><m:f><m:fPr><m:ctrlPr><w:del ${by(1)}><w:rPr/></w:del></m:ctrlPr></m:fPr></m:f></m:oMath>`,
-      'equation',
-    ],
-    [
-      'the text of an equation',
-      `<m:oMath><m:r><w:ins ${by(1)}><w:rPr/></w:ins><m:t>x</m:t></m:r></m:oMath>`,
-      'equation',
-    ],
-    [
-      'properties with no meaning for it',
-      `<w:r><w:rPr><w:del ${by(1)}/></w:rPr><w:t>x</w:t></w:r>`,
-      'unsupported-place',
-    ],
-  ])('refuses a mark on %s and says why', async (_name, inner, reason) => {
-    const document = await parseDocx(await pack(p(inner)))
+  it('refuses a mark on properties with no meaning for it and says why', async () => {
+    const inner = p(`<w:r><w:rPr><w:del ${by(1)}/></w:rPr><w:t>x</w:t></w:r>`)
+    const document = await parseDocx(await pack(inner))
     expect(mainChanges(document)[0]?.undecidable).toBeDefined()
     expect(document.model.undecidableChanges).toEqual([
-      expect.objectContaining({ reason, author: 'Alice' }),
+      expect.objectContaining({ reason: 'unsupported-place', author: 'Alice' }),
     ])
-    await expectRefused(p(inner), 'accept', 1)
-    await expectRefused(p(inner), 'reject', 1)
+    await expectRefused(inner, 'accept', 1)
+    await expectRefused(inner, 'reject', 1)
+  })
+
+  describe.each([
+    [
+      'the text of an equation',
+      (inner: string) => `<m:r>${inner}<m:t>x</m:t></m:r>`,
+    ],
+    [
+      'an equation’s character',
+      (inner: string) =>
+        `<m:f><m:fPr><m:ctrlPr>${inner}</m:ctrlPr></m:fPr></m:f>`,
+    ],
+  ])('a mark on %s', (_name, make) => {
+    const equation = (inner: string) => p(`<m:oMath>${make(inner)}</m:oMath>`)
+    const look = '<w:rPr><w:i/></w:rPr>'
+
+    it.each([
+      ['ins', 'accept', 'reject'],
+      ['del', 'reject', 'accept'],
+    ] as const)(
+      'can keep what %s marks but not take it out',
+      async (name, keeps, removes) => {
+        const body = equation(`<w:${name} ${by(1)}>${look}</w:${name}>`)
+        const document = await parseDocx(await pack(body))
+        expect(mainChanges(document)[0]?.undecidable).toBeUndefined()
+        expect(document.model.undecidableChanges).toEqual([
+          expect.objectContaining({ reason: 'equation', decision: removes }),
+        ])
+        expect((await decide(body, keeps)).body).toBe(equation(look))
+        await expectRefused(body, removes, 1)
+      },
+    )
   })
 
   it('lists what it leaves alone in tables and sections', async () => {
@@ -569,7 +619,12 @@ describe('how a row is described', () => {
     )
     const [change] = mainChanges(document)
     expect(document.model.changeSubjects).toEqual([
-      { changeId: change?.id ?? '', subject: 'table-row', text: 'Row gone' },
+      {
+        changeId: change?.id ?? '',
+        subject: 'table-row',
+        rowChangeIds: [],
+        text: 'Row gone',
+      },
     ])
     expect(Object.keys(change ?? {}).sort()).toEqual([
       'author',
@@ -592,17 +647,44 @@ describe('how a row is described', () => {
   })
 })
 
-describe('the copy to read', () => {
-  it('removes rows the same way', async () => {
-    const body =
-      table(
-        row(cell(p(words('1')), '<w:vMerge w:val="restart"/>'), mark('accept')),
-        row(cell(p(words('2')), '<w:vMerge/>')),
-      ) + table(goneRow('accept'))
-    const document = await parseDocx(await pack(body))
-    acceptTablesAndFormatting(document)
-    expect(await savedBody(document)).toBe(
-      `${table(row(cell(p(words('2')), '<w:vMerge w:val="restart"/>')))}<w:p/>`,
+describe('what a row takes with it', () => {
+  it('lists the other changes in the row', async () => {
+    const document = await parseDocx(
+      await pack(
+        table(
+          keptRow('Kept'),
+          row(
+            cell(p(deletedText('x', 3))),
+            `<w:ins ${by(1)}/><w:del ${by(2)}/>`,
+          ),
+        ) + p(deletedText('y', 4)),
+      ),
     )
+    const id = (ooxmlId: string) =>
+      mainChanges(document).find((change) => change.ooxmlId === ooxmlId)?.id ??
+      ''
+    expect(
+      document.model.changeSubjects?.map(({ rowChangeIds }) => rowChangeIds),
+    ).toEqual([
+      [id('2'), id('3')],
+      [id('1'), id('3')],
+    ])
+  })
+
+  it('takes its paragraphs off the list', async () => {
+    const document = await parseDocx(
+      await pack(table(keptRow('Kept'), goneRow('accept')) + p(words('After'))),
+    )
+    const listed = () =>
+      document.model.stories
+        .find(({ partName }) => partName === PART)
+        ?.paragraphs.map(({ runs }) => runs.map(({ text }) => text).join(''))
+    expect(listed()).toEqual(['Kept', 'Row gone', 'After'])
+    applyTrackedChangeDecisions(
+      document,
+      mainChanges(document).map(({ id }) => id),
+      'accept',
+    )
+    expect(listed()).toEqual(['Kept', 'After'])
   })
 })

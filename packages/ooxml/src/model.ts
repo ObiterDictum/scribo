@@ -6,6 +6,7 @@ import {
   type DocumentModelWire,
   type DocumentParagraphWire,
   type DocumentTextRunWire,
+  type DocumentUndecidableChange,
 } from '@scribo/contracts'
 
 import type { XmlOverlay } from './parts/overlay'
@@ -40,6 +41,7 @@ export type TrackedChangeNode = {
   rowRange?: XmlElementRange
   rowText?: string
   rowRemoved?: boolean
+  refused?: Required<Pick<DocumentUndecidableChange, 'decision' | 'reason'>>
   numberingRange?: XmlElementRange
   /** The paragraph a deleted mark ends, when nothing in it survives. */
   paragraphMarkRange?: XmlElementRange

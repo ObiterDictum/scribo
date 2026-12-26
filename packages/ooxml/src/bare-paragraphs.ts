@@ -19,6 +19,21 @@ const WRAPPERS = new Set([
   'moveTo',
 ])
 
+export function isBare(
+  children: ReturnType<typeof childrenByParent>,
+  parent: XmlElement,
+  isTaken: (element: XmlElement) => boolean = () => false,
+): boolean {
+  return (children.get(parent) ?? []).every(
+    (element) =>
+      isTaken(element) ||
+      (isWord(element, element.localName) &&
+        (HOLDS_NOTHING.has(element.localName) ||
+          (WRAPPERS.has(element.localName) &&
+            isBare(children, element, isTaken)))),
+  )
+}
+
 export function bareParagraphIds(document: OoxmlDocument): Set<string> {
   const bare = new Set<string>()
   for (const { partName } of document.model.stories) {
@@ -26,16 +41,9 @@ export function bareParagraphIds(document: OoxmlDocument): Set<string> {
       requireEditablePart(document, partName).overlay.source,
     )
     const children = childrenByParent(elements)
-    const isBare = (parent: XmlElement): boolean =>
-      (children.get(parent) ?? []).every(
-        (element) =>
-          isWord(element, element.localName) &&
-          (HOLDS_NOTHING.has(element.localName) ||
-            (WRAPPERS.has(element.localName) && isBare(element))),
-      )
     const starts = new Set(
       elements
-        .filter((element) => isWord(element, 'p') && isBare(element))
+        .filter((element) => isWord(element, 'p') && isBare(children, element))
         .map(({ start }) => start),
     )
     for (const [id, anchor] of document.paragraphAnchors)

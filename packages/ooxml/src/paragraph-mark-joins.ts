@@ -54,15 +54,20 @@ export type ParagraphJoin = {
 
 /**
  * Plans the joins for accepted deletions of paragraph marks whose paragraph
- * still has content. A mark with no paragraph directly after it, or one that
- * also ends a section, is left out: accepting it only drops the revision.
+ * still has content.
  */
 export function planParagraphJoins(
   document: OoxmlDocument,
   accepted: readonly TrackedChangeNode[],
+  removals: readonly { partName: string; start: number }[],
 ): ParagraphJoin[] {
   const marksByPart = new Map<string, Map<number, TrackedChangeNode>>()
   const removedByPart = new Map<string, Set<number>>()
+  for (const { partName, start } of removals) {
+    const removed = removedByPart.get(partName) ?? new Set()
+    removed.add(start)
+    removedByPart.set(partName, removed)
+  }
   for (const change of accepted) {
     if (change.joinParagraphRange) {
       const marks = marksByPart.get(change.partName) ?? new Map()
@@ -217,24 +222,48 @@ export function precedingParagraph(
     )
 }
 
+const positions = new WeakMap<
+  readonly XmlElement[],
+  ReadonlyMap<XmlElement, number>
+>()
+
+function positionIn(siblings: readonly XmlElement[], element: XmlElement) {
+  let known = positions.get(siblings)
+  if (!known) {
+    known = new Map(siblings.map((sibling, index) => [sibling, index]))
+    positions.set(siblings, known)
+  }
+  return known.get(element) ?? -1
+}
+
+export function nextBlock(
+  children: ReturnType<typeof childrenByParent>,
+  element: XmlElement,
+  removed: ReadonlySet<number>,
+) {
+  const siblings = (element.parent && children.get(element.parent)) ?? []
+  for (
+    let index = positionIn(siblings, element) + 1;
+    index < siblings.length;
+    index += 1
+  ) {
+    const next = siblings[index]
+    if (!next || removed.has(next.start)) continue
+    if (isWord(next, next.localName) && RANGE_MARKERS.has(next.localName))
+      continue
+    return next
+  }
+  return undefined
+}
+
 /** The paragraph that another runs into when its mark is deleted. */
 export function nextParagraph(
   children: ReturnType<typeof childrenByParent>,
   paragraph: XmlElement,
   removed: ReadonlySet<number>,
 ) {
-  const siblings = (paragraph.parent && children.get(paragraph.parent)) ?? []
-  for (const next of siblings.slice(siblings.indexOf(paragraph) + 1)) {
-    if (isWord(next, 'p')) {
-      if (!removed.has(next.start)) return next
-    } else if (
-      !RANGE_MARKERS.has(next.localName) ||
-      !isWord(next, next.localName)
-    ) {
-      return undefined
-    }
-  }
-  return undefined
+  const next = nextBlock(children, paragraph, removed)
+  return next && isWord(next, 'p') ? next : undefined
 }
 
 function planPart(

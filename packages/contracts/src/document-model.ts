@@ -225,6 +225,7 @@ export const documentChangeSubjectSchema = z.object({
     'equation',
     'properties',
   ]),
+  rowChangeIds: z.array(z.string().min(1)).optional(),
   text: z.string().optional(),
 })
 export type DocumentChangeSubject = z.infer<typeof documentChangeSubjectSchema>
@@ -241,7 +242,11 @@ export const documentUndecidableChangeSchema = z.object({
     'custom-xml',
     'equation',
     'unsupported-place',
+    'content-control-boundary',
+    'no-next-paragraph',
+    'section-break',
   ]),
+  decision: z.enum(['accept', 'reject']).optional(),
   ooxmlId: z.string().optional(),
   author: z.string().optional(),
   date: z.string().optional(),

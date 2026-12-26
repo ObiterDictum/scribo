@@ -56,9 +56,11 @@ function breaksStructure(
   before: XmlOverlay['replacements'],
 ) {
   try {
+    const faults = structuralFaults(serialiseOverlay(overlay))
     return (
-      structuralFaults(serialiseOverlay(overlay)) >
-      structuralFaults(serialiseOverlay({ ...overlay, replacements: before }))
+      faults > 0 &&
+      faults >
+        structuralFaults(serialiseOverlay({ ...overlay, replacements: before }))
     )
   } catch {
     return true

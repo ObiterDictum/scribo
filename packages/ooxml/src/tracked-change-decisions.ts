@@ -16,11 +16,11 @@ import {
 } from './paragraph-mark-joins'
 import { hasUnsupportedPlace } from './parts/change-subjects'
 import { parseXmlElements, setOverlayReplacement } from './parts/overlay'
+import { paragraphsLeftUnjoined } from './one-way-refusals'
 import {
   applyRowRemovals,
   changesInRemovedRows,
   planRowRemovals,
-  removesRow,
 } from './row-decisions'
 import { within, withinAny, type Range } from './table-removal'
 import {
@@ -28,6 +28,7 @@ import {
   decisionRemovesContent,
   decisionReplacement,
   previousLook,
+  removesRow,
   replacedRanges,
   type DecisionAction,
 } from './tracked-change-replacement'
@@ -67,7 +68,7 @@ function decide(
   const live = requested.filter(
     ({ partName, range }) => !inRemovedRow(partName, range),
   )
-  const removals =
+  const chosenRemovals =
     action === 'reject'
       ? resolveRemovalParagraphs(
           document,
@@ -75,10 +76,29 @@ function decide(
           removeParagraphIds,
         ).filter((removal) => !inRemovedRow(removal.partName, removal))
       : []
+  const rowRanges = [...rows].flatMap(([partName, { removed }]) =>
+    removed.map(({ start, end }) => ({ partName, start, end })),
+  )
+  const removals = [
+    ...chosenRemovals,
+    ...paragraphsLeftUnjoined(
+      document,
+      live,
+      action,
+      rowRanges,
+      chosenRemovals,
+    ).map((range) => {
+      const anchor = [...document.paragraphAnchors.values()].find(
+        ({ partName, paragraphRange }) =>
+          partName === range.partName && paragraphRange.start === range.start,
+      )
+      return { ...range, anchor }
+    }),
+  ]
   const joins =
     action === 'accept'
-      ? planParagraphJoins(document, live)
-      : planReturnedJoins(document, live, removals)
+      ? planParagraphJoins(document, live, [...removals, ...rowRanges])
+      : planReturnedJoins(document, live, [...removals, ...rowRanges])
   const joinedMarks = new Set(
     joins.flatMap(({ joined, keeper }) =>
       joined
@@ -92,6 +112,7 @@ function decide(
       ? collectParagraphMarkSiblings(document, live)
       : replacedNumbering(live)),
     ...changesDroppedByJoins(document, joins),
+    ...changesInside(document, removals),
   ])
   const absorbedIds = new Set(absorbed.map((change) => change.wire.id))
   const pending = uniqueChanges([...live, ...absorbed]).filter(
@@ -127,14 +148,23 @@ function decide(
     }
   }
   const decided = uniqueChanges([...requested, ...absorbed])
+  const parsed = new Map(
+    [...new Set([...removalsByPart.keys(), ...rows.keys()])].map((partName) => [
+      partName,
+      rows.get(partName)?.elements ??
+        parseXmlElements(
+          requireEditablePart(document, partName).overlay.source,
+        ),
+    ]),
+  )
   const paragraphs = new Map<string, ReadonlyMap<number, string>>()
-  for (const partName of new Set([...removalsByPart.keys(), ...rows.keys()])) {
+  for (const [partName, elements] of parsed) {
     paragraphs.set(
       partName,
       applyRowRemovals(
         document,
         partName,
-        rows.get(partName),
+        rows.get(partName) ?? { elements, gone: new Set(), removed: [] },
         removalsByPart.get(partName) ?? [],
         decided,
       ),
@@ -142,17 +172,12 @@ function decide(
   }
   for (const [partName, { removed }] of rows)
     for (const range of removed) addRemoval(partName, range)
-  for (const [partName, ranges] of removalsByPart) {
-    const part = requireEditablePart(document, partName)
+  for (const [partName, elements] of parsed) {
+    const { source } = requireEditablePart(document, partName).overlay
     if (
-      fieldBoundarySplit(
-        parseXmlElements(part.overlay.source),
-        part.overlay.source,
-        ranges,
-      )
-    ) {
+      fieldBoundarySplit(elements, source, removalsByPart.get(partName) ?? [])
+    )
       throw invalidDecision()
-    }
   }
   const paragraphNeededAt = (partName: string, { start }: Range) =>
     paragraphs.get(partName)?.get(start) ?? ''
@@ -167,7 +192,7 @@ function decide(
     const part = requireEditablePart(document, removal.partName)
     setOverlayReplacement(
       part.overlay,
-      `${removal.anchor.wire.id}:decision-remove`,
+      `${removal.anchor?.wire.id ?? String(removal.start)}:decision-remove`,
       {
         start: removal.start,
         end: removal.end,
@@ -175,11 +200,11 @@ function decide(
       },
     )
     part.dirty = true
-    const story = document.model.stories.find((item) =>
-      item.paragraphs.includes(removal.anchor.wire),
-    )
-    if (story) {
-      story.paragraphs.splice(story.paragraphs.indexOf(removal.anchor.wire), 1)
+    for (const story of document.model.stories) {
+      const at = story.paragraphs.findIndex(
+        (paragraph) => paragraph === removal.anchor?.wire,
+      )
+      if (at >= 0) story.paragraphs.splice(at, 1)
     }
   }
 
@@ -261,6 +286,21 @@ function decide(
       )
       .map(({ wire }) => wire.id),
   }
+}
+
+function changesInside(
+  document: OoxmlDocument,
+  removals: readonly (Range & { partName: string })[],
+) {
+  if (removals.length === 0) return []
+  return [...document.trackedChanges.values()].filter(
+    (change) =>
+      !change.absorbed &&
+      removals.some(
+        ({ partName, ...range }) =>
+          partName === change.partName && within(change.range, range),
+      ),
+  )
 }
 
 function replacedNumbering(rejected: readonly TrackedChangeNode[]) {
@@ -458,6 +498,11 @@ function validateTargets(
 ) {
   for (const target of targets) {
     if (target.relocated || undecidableReason(target)) throw invalidDecision()
+    if (target.subject === 'equation' && target.refused?.decision === action)
+      throw new OoxmlError(
+        'invalid-tracked-change-decision',
+        'Part of an equation can’t be taken out on its own.',
+      )
   }
 
   const ordered = [...targets].sort((left, right) => {

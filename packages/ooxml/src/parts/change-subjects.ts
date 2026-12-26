@@ -44,7 +44,10 @@ export function isOnParagraphMark(element: XmlElement) {
 
 export function changePlace(
   element: XmlElement,
-): Pick<TrackedChangeNode, 'subject' | 'rowRange' | 'numberingRange'> {
+): Pick<
+  TrackedChangeNode,
+  'subject' | 'rowRange' | 'numberingRange' | 'refused'
+> {
   const { parent } = element
   const added = isWord(element, 'ins')
   const deleted = isWord(element, 'del')
@@ -80,12 +83,22 @@ export function changePlace(
     parent.namespaceUri === MATH_NAMESPACE &&
     (parent.localName === 'r' || parent.localName === 'ctrlPr')
   )
-    return { subject: 'equation' }
+    return {
+      subject: 'equation',
+      ...(added || deleted
+        ? {
+            refused: {
+              decision: added ? 'reject' : 'accept',
+              reason: 'equation',
+            },
+          }
+        : {}),
+    }
   return parent.localName.endsWith('Pr') ? { subject: 'properties' } : {}
 }
 
 export function hasUnsupportedPlace(change: TrackedChangeNode) {
-  return change.subject === 'equation' || change.subject === 'properties'
+  return change.subject === 'properties'
 }
 
 export function unlistedChange(
@@ -118,25 +131,58 @@ function details({ storyPartName, ooxmlId, author, date }: DocumentChangeWire) {
   }
 }
 
+function rowContents(changes: readonly TrackedChangeNode[]) {
+  const byPart = new Map<string, TrackedChangeNode[]>()
+  for (const change of changes) {
+    const own = byPart.get(change.partName)
+    if (own) own.push(change)
+    else byPart.set(change.partName, [change])
+  }
+  for (const own of byPart.values())
+    own.sort((left, right) => left.range.start - right.range.start)
+  return (mark: TrackedChangeNode) => {
+    const own = byPart.get(mark.partName) ?? []
+    const { rowRange } = mark
+    if (!rowRange) return []
+    const ids: string[] = []
+    let low = 0
+    let high = own.length
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if ((own[middle]?.range.start ?? Infinity) < rowRange.start)
+        low = middle + 1
+      else high = middle
+    }
+    for (let at = low; at < own.length; at += 1) {
+      const change = own[at]
+      if (!change || change.range.start >= rowRange.end) break
+      if (change !== mark) ids.push(change.wire.id)
+    }
+    return ids
+  }
+}
+
 export function changeNotes(
   changes: readonly TrackedChangeNode[],
   unlisted: readonly DocumentUndecidableChange[],
 ) {
+  const changesInRow = rowContents(changes)
   const changeSubjects: DocumentChangeSubject[] = []
   const undecidableChanges: DocumentUndecidableChange[] = [...unlisted]
   for (const change of changes) {
-    const { wire, subject, rowText } = change
-    if (!subject) continue
-    changeSubjects.push({
-      changeId: wire.id,
-      subject,
-      ...(rowText ? { text: rowText } : {}),
-    })
-    if (hasUnsupportedPlace(change))
+    const { wire, subject, rowText, rowRange, refused } = change
+    if (subject)
+      changeSubjects.push({
+        changeId: wire.id,
+        subject,
+        ...(rowRange ? { rowChangeIds: changesInRow(change) } : {}),
+        ...(rowText ? { text: rowText } : {}),
+      })
+    if (refused || hasUnsupportedPlace(change))
       undecidableChanges.push({
         changeId: wire.id,
         elementName: wire.elementName,
-        reason: subject === 'equation' ? 'equation' : 'unsupported-place',
+        ...(refused ?? { reason: 'unsupported-place' as const }),
         ...details(wire),
       })
   }

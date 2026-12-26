@@ -4,12 +4,17 @@ import { parseXmlElements, setOverlayReplacement } from './parts/overlay'
 import type { XmlElement } from './parts/xml-elements'
 import {
   planTableRemoval,
+  rangeFinder,
   removedTableRanges,
   within,
   withinAny,
   type Range,
 } from './table-removal'
-import type { DecisionAction } from './tracked-change-replacement'
+import {
+  decisionRemovesContent,
+  removesRow,
+  type DecisionAction,
+} from './tracked-change-replacement'
 
 type RowPlan = {
   elements: readonly XmlElement[]
@@ -20,13 +25,6 @@ type RowRemovals = ReadonlyMap<string, RowPlan>
 
 const DECISION_EDIT =
   /^(?:tracked-change:|move-marker:|paragraph-join:|table-removal:)|:decision-remove$/u
-
-export function removesRow(change: TrackedChangeNode, action: DecisionAction) {
-  return (
-    change.rowRange !== undefined &&
-    change.wire.kind === (action === 'accept' ? 'delete' : 'insert')
-  )
-}
 
 export function planRowRemovals(
   document: OoxmlDocument,
@@ -57,7 +55,7 @@ export function planRowRemovals(
       return [partName, { elements, gone, removed }] as const
     }),
   )
-  refuseSplitMoves(document, plans, requested)
+  refuseSplitMoves(document, plans, requested, action)
   return plans
 }
 
@@ -65,19 +63,39 @@ function refuseSplitMoves(
   document: OoxmlDocument,
   rows: RowRemovals,
   requested: readonly TrackedChangeNode[],
+  action: DecisionAction,
 ) {
   const decided = new Set(requested)
-  const sides = new Map<string, Set<boolean>>()
+  const finders = new Map(
+    [...rows].map(([partName, { removed }]) => [
+      partName,
+      rangeFinder(removed),
+    ]),
+  )
+  const moves = new Map<string, { gone: boolean; allowed: boolean }[]>()
   for (const change of document.trackedChanges.values()) {
     const move = change.wire.moveId ?? change.moveGroup
     if (move === undefined || decided.has(change) || change.absorbed) continue
-    const gone = withinAny(
-      change.range,
-      rows.get(change.partName)?.removed ?? [],
-    )
-    sides.set(move, (sides.get(move) ?? new Set()).add(gone))
+    const gone = !!finders.get(change.partName)?.(change.range)
+    const members = moves.get(move) ?? []
+    members.push({
+      gone,
+      allowed:
+        change.wire.undecidable !== undefined &&
+        (!gone || decisionRemovesContent(change, action)),
+    })
+    moves.set(move, members)
   }
-  if ([...sides.values()].some(({ size }) => size > 1)) throw invalidDecision()
+  for (const members of moves.values())
+    if (
+      members.some(({ gone }) => gone) &&
+      members.some(({ gone }) => !gone) &&
+      members.some(({ allowed }) => !allowed)
+    )
+      throw new OoxmlError(
+        'invalid-tracked-change-decision',
+        'This row holds one side of a move that has not been decided.',
+      )
 }
 
 export function changesInRemovedRows(
@@ -94,17 +112,12 @@ export function changesInRemovedRows(
 export function applyRowRemovals(
   document: OoxmlDocument,
   partName: string,
-  plan: RowPlan | undefined,
+  rows: RowPlan,
   otherRemovals: readonly Range[],
   decided: readonly TrackedChangeNode[],
 ) {
   const part = requireEditablePart(document, partName)
   const { overlay } = part
-  const rows = plan ?? {
-    elements: parseXmlElements(overlay.source),
-    gone: new Set<XmlElement>(),
-    removed: [],
-  }
   const { edits, paragraphs } = planTableRemoval(
     overlay.source,
     rows.elements,
@@ -134,7 +147,11 @@ export function applyRowRemovals(
     overlay.replacements.delete(key)
   }
   for (const edit of edits)
-    setOverlayReplacement(overlay, `table-removal:${String(edit.start)}`, edit)
+    setOverlayReplacement(
+      overlay,
+      `table-removal:${String(edit.start)}:${String(edit.end)}`,
+      edit,
+    )
   part.dirty = true
   for (const story of document.model.stories) {
     if (story.partName !== partName) continue

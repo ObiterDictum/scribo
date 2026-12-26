@@ -23,6 +23,7 @@ import type {
   TextRunAnchor,
   TrackedChangeNode,
 } from '../model'
+import { markOneWayRefusals } from '../one-way-refusals'
 import { withoutTrackedParagraphProperties } from '../tracked-history'
 import { decodeXmlReferences } from '../xml-lexemes'
 import { unlistedChange } from './change-subjects'
@@ -109,6 +110,8 @@ export function parseStory(
         (paragraph) => index.isDeletedParagraph(paragraph),
       ),
     )
+
+  markOneWayRefusals(elements, trackedChanges)
 
   const { fields, unanchoredFieldParagraphIds } = storyFields(
     source,

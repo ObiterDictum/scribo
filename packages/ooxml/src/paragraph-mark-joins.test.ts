@@ -55,6 +55,37 @@ async function decide(
   return parseDocx(await serialiseDocx(document))
 }
 
+async function expectRefused(
+  document: Parsed,
+  reason: string,
+  action: 'accept' | 'reject' = 'accept',
+) {
+  const xml = await body(document)
+  expect(document.model.undecidableChanges).toEqual([
+    expect.objectContaining({ decision: action, reason }),
+  ])
+  expect(() =>
+    applyTrackedChangeDecisions(
+      document,
+      document.model.changes.map(({ id }) => id),
+      action,
+    ),
+  ).toThrowError(
+    expect.objectContaining({ code: 'invalid-tracked-change-decision' }),
+  )
+  expect(await body(document)).toBe(xml)
+  const other = await decide(
+    document,
+    action === 'accept' ? 'reject' : 'accept',
+  )
+  expect(other.model.changes).toEqual([])
+}
+
+async function body(document: Parsed) {
+  const zip = await JSZip.loadAsync(await serialiseDocx(document))
+  return zip.file('word/document.xml')?.async('string')
+}
+
 const joined = () =>
   parseBody(
     para(props('Heading1', 1), run('First.')),
@@ -148,21 +179,16 @@ describe('deleted paragraph marks on paragraphs that keep text', () => {
       '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
     ],
     ['the end of the document', ''],
-  ])('keeps the paragraph when %s follows it', async (_name, after) => {
+  ])('refuses to clear the mark when %s follows it', async (_name, after) => {
     const document = await parseBody(
       para(run('Before.')),
       para(props('Heading1', 1), run('One.')),
       after,
     )
-    const result = await decide(document, 'accept')
-    expect(outline(result)?.slice(0, 2)).toEqual([
-      [undefined, 'Before.'],
-      ['Heading1', 'One.'],
-    ])
-    expect(result.model.changes).toEqual([])
+    await expectRefused(document, 'no-next-paragraph')
   })
 
-  it('keeps a section break whose paragraph mark is deleted', async () => {
+  it('refuses to clear the mark of a paragraph that ends a section', async () => {
     const document = await parseBody(
       para(
         `<w:pPr><w:rPr><w:del w:id="1" ${WHO}/></w:rPr><w:sectPr/></w:pPr>`,
@@ -170,8 +196,76 @@ describe('deleted paragraph marks on paragraphs that keep text', () => {
       ),
       para(run('Two.')),
     )
-    const result = await decide(document, 'accept')
-    expect(outline(result)?.map(([, text]) => text)).toEqual(['One.', 'Two.'])
+    await expectRefused(document, 'section-break')
+  })
+
+  it('refuses to clear an added mark there too, and takes an empty paragraph out', async () => {
+    const added = `<w:pPr><w:rPr><w:ins w:id="1" ${WHO}/></w:rPr></w:pPr>`
+    const table =
+      '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+    await expectRefused(
+      await parseBody(para(added, run('One.')), table),
+      'no-next-paragraph',
+      'reject',
+    )
+    const result = await decide(
+      await parseBody(
+        para(run('Before.')),
+        para(added, `<w:ins w:id="2" ${WHO}>${run('New.')}</w:ins>`),
+        table,
+      ),
+      'reject',
+    )
+    expect(outline(result)?.map(([, text]) => text)).toEqual([
+      'Before.',
+      'Cell',
+    ])
+  })
+
+  it('takes out an empty paragraph that was added and then deleted', async () => {
+    const result = await decide(
+      await parseBody(
+        para(run('Before.')),
+        para(
+          `<w:pPr><w:rPr><w:ins w:id="1" ${WHO}/><w:del w:id="2" ${WHO}/></w:rPr></w:pPr>`,
+        ),
+        '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>',
+      ),
+      'reject',
+    )
+    expect(outline(result)?.map(([, text]) => text)).toEqual([
+      'Before.',
+      'Cell',
+    ])
+    expect(result.model.changes).toEqual([])
+  })
+
+  it('leaves one empty paragraph when it is all a cell has', async () => {
+    const result = await decide(
+      await parseBody(
+        `<w:tbl><w:tr><w:tc>${para(
+          `<w:pPr><w:rPr><w:ins w:id="1" ${WHO}/></w:rPr></w:pPr>`,
+          `<w:ins w:id="2" ${WHO}>${run('New.')}</w:ins>`,
+        )}</w:tc></w:tr></w:tbl>`,
+        para(run('After.')),
+      ),
+      'reject',
+    )
+    expect(outline(result)?.map(([, text]) => text)).toEqual(['', 'After.'])
+    expect(result.model.changes).toEqual([])
+  })
+
+  it('joins across a table that is removed with it', async () => {
+    const result = await decide(
+      await parseBody(
+        para(props('Heading1', 1), run('One.')),
+        `<w:tbl><w:tr><w:trPr><w:del w:id="2" ${WHO}/></w:trPr><w:tc><w:p/></w:tc></w:tr></w:tbl>`,
+        para(props('Quote'), run('Two.')),
+      ),
+      'accept',
+    )
+    expect(outline(result)).toEqual([['Quote', 'One.Two.']])
+    expect(result.model.changes).toEqual([])
   })
 
   it('refuses rather than dropping an unsaved edit in moved properties', async () => {

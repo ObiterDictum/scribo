@@ -29,6 +29,26 @@ export const within = (inner: Range, outer: Range) =>
 export const withinAny = (inner: Range, ranges: readonly Range[]) =>
   ranges.some((outer) => within(inner, outer))
 
+export function rangeFinder<Item extends Range>(ranges: readonly Item[]) {
+  const ordered = [...ranges].sort((left, right) => left.start - right.start)
+  const reaching: Item[] = []
+  for (const range of ordered) {
+    const furthest = reaching.at(-1)
+    reaching.push(furthest && furthest.end >= range.end ? furthest : range)
+  }
+  return (inner: Range) => {
+    let low = 0
+    let high = ordered.length
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if ((ordered[middle]?.start ?? Infinity) <= inner.start) low = middle + 1
+      else high = middle
+    }
+    const outer = reaching[low - 1]
+    return outer && inner.end <= outer.end ? outer : undefined
+  }
+}
+
 function hasGoneAncestor(element: XmlElement, gone: ReadonlySet<XmlElement>) {
   let { parent } = element
   while (parent && !gone.has(parent)) parent = parent.parent
@@ -80,28 +100,67 @@ function markerKey(element: XmlElement) {
   return { own: `${kind}:${side}:${id}`, kind, side, id }
 }
 
+function nextCells(
+  elements: readonly XmlElement[],
+  children: Children,
+  gone: (element: Range) => boolean,
+) {
+  const next = new Map<XmlElement, XmlElement | undefined>()
+  const below = new Map<XmlElement, XmlElement>()
+  for (const row of elements.filter((item) => isWord(item, 'tr')).reverse()) {
+    const table = nearestWordAncestor(row, 'tbl')
+    if (!table) continue
+    next.set(row, below.get(table))
+    if (!gone(row)) below.set(table, row)
+  }
+  const cells = new Map<XmlElement, XmlElement>()
+  for (const cell of elements) {
+    const row = isWord(cell, 'tc') && nearestWordAncestor(cell, 'tr')
+    if (row && !gone(cell) && !cells.has(row)) cells.set(row, cell)
+  }
+  return (marker: XmlElement) => {
+    let row = nearestWordAncestor(marker, 'tr')
+    for (let outer = row; outer; outer = nearestWordAncestor(outer, 'tr'))
+      if (gone(outer)) row = outer
+    const following = row && next.get(row)
+    const cell = following && cells.get(following)
+    return (
+      cell &&
+      (children.get(cell) ?? []).find((element) => !isWord(element, 'tcPr'))
+        ?.start
+    )
+  }
+}
+
 function strandedMarkers(
   elements: readonly XmlElement[],
+  children: Children,
   removed: readonly Range[],
   gone: (element: Range) => boolean,
 ) {
+  const holderOf = rangeFinder(removed)
   const markers = new Map<string, XmlElement[]>()
   for (const element of elements) {
     const key = markerKey(element)
     if (key) markers.set(key.own, [...(markers.get(key.own) ?? []), element])
   }
   const kept = new Map<Range, XmlElement[]>()
+  const moved = new Map<number, XmlElement[]>()
+  const nextCell = nextCells(elements, children, gone)
   for (const same of markers.values())
     same.forEach((marker, index) => {
-      const holder = removed.find((range) => within(marker, range))
+      const holder = holderOf(marker)
       const key = markerKey(marker)
       if (!holder || !key) return
       const mateSide = key.side === 'Start' ? 'End' : 'Start'
       const mate = markers.get(`${key.kind}:${mateSide}:${key.id}`)?.[index]
       if (!mate || gone(mate)) return
-      kept.set(holder, [...(kept.get(holder) ?? []), marker])
+      const at = key.side === 'Start' ? nextCell(marker) : undefined
+      if (at !== undefined && at <= mate.start)
+        moved.set(at, [...(moved.get(at) ?? []), marker])
+      else kept.set(holder, [...(kept.get(holder) ?? []), marker])
     })
-  return kept
+  return { kept, moved }
 }
 
 function blocksIn(children: Children, parent: XmlElement) {
@@ -180,6 +239,7 @@ function movedMergeStarts(
   children: Children,
   gone: ReadonlySet<XmlElement>,
 ): OverlayReplacement[] {
+  if (![...gone].some((element) => isWord(element, 'tr'))) return []
   const rows = new Map<XmlElement, XmlElement[]>()
   const cells = new Map<XmlElement, XmlElement[]>()
   const group = (
@@ -258,20 +318,28 @@ export function planTableRemoval(
   alsoGone: readonly Range[] = [],
 ) {
   const children = childrenByParent(elements)
-  const everyRange = [...removed, ...alsoGone]
-  const gone = (element: Range) => withinAny(element, everyRange)
-  const markers = strandedMarkers(elements, removed, gone)
+  const holderOf = rangeFinder<Range>([...removed, ...alsoGone])
+  const gone = (element: Range) => holderOf(element) !== undefined
+  const markers = strandedMarkers(elements, children, removed, gone)
   const paragraphs = neededParagraphs(elements, children, gone)
+  const written = (items: readonly XmlElement[] = []) =>
+    [...items]
+      .sort((left, right) => left.start - right.start)
+      .map(({ start, end }) => source.slice(start, end))
+      .join('')
   return {
     edits: [
       ...removed.map((element) => ({
         start: element.start,
         end: element.end,
         value:
-          (markers.get(element) ?? [])
-            .sort((left, right) => left.start - right.start)
-            .map(({ start, end }) => source.slice(start, end))
-            .join('') + (paragraphs.get(element.start) ?? ''),
+          written(markers.kept.get(element)) +
+          (paragraphs.get(element.start) ?? ''),
+      })),
+      ...[...markers.moved].map(([at, items]) => ({
+        start: at,
+        end: at,
+        value: written(items),
       })),
       ...movedMergeStarts(elements, children, goneElements),
     ],

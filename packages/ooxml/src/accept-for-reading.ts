@@ -18,15 +18,13 @@ const EARLIER_FORMATTING = new Set([
 ])
 
 /**
- * Accepts the changes in tables and formatting, for a copy only to be read.
- * Deciding on the changes in a document leaves deleted cells in it, and any
- * formatting it can't put back. Says how many cells were recorded as
- * deleted, and how many as merged, since neither is in the model's changes.
+ * Accepts deleted cells and formatting, for a copy only to be read. Deciding
+ * on the changes in a document leaves deleted cells in it, and any formatting
+ * it can't put back. Says how many cells were recorded as deleted.
  */
-export function acceptTablesAndFormatting(document: OoxmlDocument) {
+export function acceptCellsAndFormatting(document: OoxmlDocument) {
   let changed = false
   let deletedCells = 0
-  let mergedCells = 0
   for (const [partName, part] of document.sourceParts) {
     if (part.kind !== 'xml' || !part.overlay) continue
     const elements = parseXmlElements(part.overlay.source)
@@ -36,12 +34,11 @@ export function acceptTablesAndFormatting(document: OoxmlDocument) {
         .filter((child) => isWord(child, properties))
         .flatMap((child) => children.get(child) ?? [])
         .some((child) => isWord(child, name))
-    const cells = elements.filter((element) => isWord(element, 'tc'))
-    const rows = elements.filter((element) => isWord(element, 'tr'))
-    const cellsGone = cells.filter((cell) => records(cell, 'tcPr', 'cellDel'))
+    const cellsGone = elements.filter(
+      (element) => isWord(element, 'tc') && records(element, 'tcPr', 'cellDel'),
+    )
     const gone = new Set([
       ...cellsGone,
-      ...rows.filter((row) => records(row, 'trPr', 'del')),
       ...elements.filter(
         (element) =>
           EARLIER_FORMATTING.has(element.localName) &&
@@ -50,15 +47,6 @@ export function acceptTablesAndFormatting(document: OoxmlDocument) {
     ])
     const removed = removedTableRanges(elements, gone)
     deletedCells += cellsGone.length
-    const inside = (element: XmlElement) => {
-      let { parent } = element
-      while (parent && !gone.has(parent)) parent = parent.parent
-      return parent !== undefined
-    }
-    mergedCells += cells.filter(
-      (cell) =>
-        records(cell, 'tcPr', 'cellMerge') && !gone.has(cell) && !inside(cell),
-    ).length
     if (removed.length === 0) continue
     for (const edit of planTableRemoval(
       part.overlay.source,
@@ -68,12 +56,12 @@ export function acceptTablesAndFormatting(document: OoxmlDocument) {
     ).edits)
       setOverlayReplacement(
         part.overlay,
-        `accepted:${String(edit.start)}`,
+        `accepted:${String(edit.start)}:${String(edit.end)}`,
         edit,
       )
     part.dirty = true
     changed = true
     carryComments(document, partName, removed)
   }
-  return { changed, deletedCells, mergedCells }
+  return { changed, deletedCells }
 }

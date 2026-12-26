@@ -91,3 +91,10 @@ function restoreDeletedText(target: TrackedChangeNode) {
     throw new OoxmlError('invalid-tracked-change-decision')
   return restored
 }
+
+export function removesRow(change: TrackedChangeNode, action: DecisionAction) {
+  return (
+    change.rowRange !== undefined &&
+    change.wire.kind === (action === 'accept' ? 'delete' : 'insert')
+  )
+}
