@@ -391,18 +391,26 @@ describe('accepting everything that can be decided', () => {
     expect(await bodyOf(document)).toBe(LAST + table(LAST) + LAST)
   })
 
-  it('leaves the break with words whose move can’t be decided', async () => {
-    const stray = `<w:moveFrom ${who(3)}>${run('Gamma')}</w:moveFrom>`
-    const document = await open(
-      LAST + broken(2, words + stray) + table(LAST) + LAST,
-    )
+  it('leaves the break at a section’s end with an empty run it can’t read', async () => {
+    const mark = `<w:rPr>${deleted(2)}</w:rPr><w:sectPr/>`
+    const document = await open(LAST + p(words + emptyRun, mark) + LAST)
     expect(decide(document, 'accept', 1, 2)).toEqual([idOf(document, 1)])
-    expect(await bodyOf(document)).toBe(
-      LAST + broken(2, stray) + table(LAST) + LAST,
-    )
+    expect(await bodyOf(document)).toBe(LAST + p(emptyRun, mark) + LAST)
     const again = await parseDocx(await serialiseDocx(document))
     expect(() => decide(again, 'accept', 2)).toThrowError(
       expect.objectContaining({ code: 'invalid-tracked-change-decision' }),
     )
+  })
+
+  it('refuses the break when a move that wasn’t chosen is in its paragraph', async () => {
+    const stray = `<w:moveFrom ${who(3)}>${run('Gamma')}</w:moveFrom>`
+    const document = await open(
+      LAST + broken(2, words + stray) + table(p(gone(4, 'Delta'))) + LAST,
+    )
+    const before = await bodyOf(document)
+    expect(() => decide(document, 'accept', 1, 2, 4)).toThrowError(
+      expect.objectContaining({ code: 'invalid-tracked-change-decision' }),
+    )
+    expect(await bodyOf(document)).toBe(before)
   })
 })

@@ -61,9 +61,11 @@ export function joinWhereWordsAreUndecided(
       (change) =>
         inPart(change) && !chosen.has(change) && !isTakenOut(document, change),
     )
-    const undecided = left.filter(({ wire }) => !wire.undecidable)
+    const isUnreadable = ({ wire }: TrackedChangeNode) =>
+      wire.undecidable === 'missing-property-snapshot'
+    const undecided = left.filter((change) => !isUnreadable(change))
     const hidden = [
-      ...left.filter(({ wire }) => wire.undecidable).map(({ range }) => range),
+      ...left.filter(isUnreadable).map(({ range }) => range),
       ...changesInsideKept(elements, accepted.filter(inPart)),
     ]
     if (left.length === 0 && hidden.length === 0) continue
