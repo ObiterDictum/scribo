@@ -475,6 +475,25 @@ describe('host review controls', () => {
     expect(panel.textContent).toBe('Show changesAdd comment')
   })
 
+  it('uses a neutral command-list icon rather than a Mac command glyph off a Mac', () => {
+    render(
+      <ScriboEditor
+        model={model}
+        title="Synthetic draft"
+        versionLabel="v1"
+        onSave={() => undefined}
+      />,
+    )
+    const button = document.querySelector<HTMLElement>(
+      '.scribo-ribbon-actions [aria-label="All commands"]',
+    )
+    const icon = button?.querySelector<SVGElement>('.scribo-ctrl-k-icon')
+    if (icon === null || icon === undefined)
+      throw new Error('Missing command icon')
+    expect(icon.innerHTML).toContain('M4 6h2M9 6h11')
+    expect(icon.innerHTML).not.toContain('M9 9h6v6H9z')
+  })
+
   it('marks the host changes as active and reports a chosen inline change to the host', () => {
     const chosen: string[] = []
     render(

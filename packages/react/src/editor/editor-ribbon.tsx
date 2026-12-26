@@ -26,6 +26,7 @@ import {
   Command,
   DotsThree,
   FloppyDisk,
+  ListDashes,
   SidebarSimple,
 } from '../ui/icons'
 import { formatShortcut, isMacPlatform, shortcutAttribute } from '@scribo/core'
@@ -613,7 +614,11 @@ function AllCommands({ onOpenPalette }: { onOpenPalette: () => void }) {
               isMac ? 'inline-flex' : 'scribo-ctrl-k-icon items-center'
             }
           >
-            <Command size={16} aria-hidden />
+            {isMac ? (
+              <Command size={16} aria-hidden />
+            ) : (
+              <ListDashes size={16} aria-hidden />
+            )}
           </span>
           {isMac ? null : (
             <KeyboardHint className="scribo-ctrl-k" aria-hidden>
