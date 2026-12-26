@@ -315,31 +315,16 @@ export function leftUndecided(
   })
 }
 
-/**
- * Works out what the document is once some changes are accepted or rejected,
- * keeping what has been typed since. `tracked` says who typed it, when that is
- * to be recorded as tracked changes too.
- */
-export async function stageDecision(
-  draft: InsertionDraft,
-  caret: EditorCaret | null,
+async function decideChosen(
+  start: DocumentModelWire,
   { decision, changeIds }: ChangeDecision,
   stage: StageEdits,
-  tracked?: { author: string; date: string },
-): Promise<{
-  model: DocumentModelWire
-  caret: EditorCaret | undefined
-  undecidedIds: string[]
-}> {
-  const before = await stageTyped(draft, stage, tracked)
-  let model = before
-  const found = sameChanges(draft.model, before, changeIds)
-  if (found.length !== new Set(changeIds).size)
-    throw new OoxmlError('invalid-tracked-change-decision')
+) {
+  let model = start
   // Later changes first, so that each part leaves the ones before it alone.
-  const { contents } = removedRows(before, new Set(found), decision)
-  let left: readonly string[] = found.filter((id) => !contents.has(id))
-  let mayWait = breaksThatMayWait(before, left, decision)
+  const { contents } = removedRows(start, new Set(changeIds), decision)
+  let left: readonly string[] = changeIds.filter((id) => !contents.has(id))
+  let mayWait = breaksThatMayWait(start, left, decision)
   while (left.length > 0) {
     const part = nextPart(model, new Set(left), new Set(mayWait), decision)
     const decided = new Set(part.changeIds)
@@ -371,8 +356,66 @@ export async function stageDecision(
     model = next
     left = later
   }
+  return model
+}
+
+/** What an accepted addition showed is left as it is where it is refused. */
+async function decideRevealed(
+  model: DocumentModelWire,
+  chosen: ChangeDecision,
+  stage: StageEdits,
+) {
+  try {
+    return await decideChosen(model, chosen, stage)
+  } catch (error) {
+    if (error instanceof OoxmlError) return model
+    throw error
+  }
+}
+
+export type StagedDecision = ChangeDecision & {
+  /** Decide on what this brings to light too, as Word's Accept All does. */
+  everything?: boolean
+}
+
+/**
+ * Works out what the document is once some changes are accepted or rejected,
+ * keeping what has been typed since. `tracked` says who typed it, when that is
+ * to be recorded as tracked changes too.
+ */
+export async function stageDecision(
+  draft: InsertionDraft,
+  caret: EditorCaret | null,
+  { decision, changeIds, everything = false }: StagedDecision,
+  stage: StageEdits,
+  tracked?: { author: string; date: string },
+): Promise<{
+  model: DocumentModelWire
+  caret: EditorCaret | undefined
+  undecidedIds: string[]
+}> {
+  const before = await stageTyped(draft, stage, tracked)
+  let model = before
+  const found = sameChanges(draft.model, before, changeIds)
+  if (found.length !== new Set(changeIds).size)
+    throw new OoxmlError('invalid-tracked-change-decision')
+  model = await decideChosen(before, { decision, changeIds: found }, stage)
+  let undecidedIds = leftUndecided(before, model, found)
+  while (everything && undecidedIds.length > 0) {
+    const decidable = new Set(decidableChanges(model, decision))
+    const revealed = undecidedIds.filter((id) => decidable.has(id))
+    if (revealed.length === 0) break
+    const next = await decideRevealed(
+      model,
+      { decision, changeIds: revealed },
+      stage,
+    )
+    if (next === model) break
+    model = next
+    undecidedIds = leftUndecided(before, model, found)
+  }
   if (!tracked) model = await stageCitations(model, stage)
-  const undecidedIds = leftUndecided(before, model, found)
+  undecidedIds = leftUndecided(before, model, found)
   if (!caret) return { model, caret: undefined, undecidedIds }
   const paragraphId = keptParagraph(
     before,

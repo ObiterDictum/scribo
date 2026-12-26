@@ -49,14 +49,7 @@ const takesBreak = (
   isBreak(change) &&
   change.kind === (decision === 'accept' ? 'delete' : 'insert')
 
-const MARK_ORDER = [
-  'ins',
-  'del',
-  'moveFrom',
-  'moveTo',
-  'rPrChange',
-  'pPrChange',
-]
+const MARK_ORDER = ['ins', 'del', 'moveFrom', 'moveTo']
 const markOrder = ({ elementName }: DocumentChangeWire) =>
   MARK_ORDER.indexOf(elementName)
 
@@ -72,7 +65,12 @@ function byParagraph(changes: readonly DocumentChangeWire[]) {
       continue
     }
     const last = unlisted.at(-1)
-    if (last && markOrder(last) < markOrder(change)) unlisted.push(change)
+    if (
+      last &&
+      (change.kind === 'property' ||
+        (last.kind !== 'property' && markOrder(last) < markOrder(change)))
+    )
+      unlisted.push(change)
     else {
       unlisted = [change]
       paragraphs.set(change.id, unlisted)

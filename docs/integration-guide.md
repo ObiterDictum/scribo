@@ -136,26 +136,31 @@ Accepting only a deleted paragraph break joins the paragraph to the next one, as
 Word does. Changes to its words that weren't chosen stay, still undecided. A
 recorded change to the look of the first paragraph goes with its break.
 
-Rejecting only an added break joins the paragraph to the next one too. When the
-next paragraph is empty, the first one keeps its own look and takes over the
-marks on the empty one's break. A mark on the rejected break, such as someone
-else's deletion of it, goes with it. So do the empty paragraph's own recorded
-look and numbering change. Their ids are in the engine's returned `changeIds`.
+When the next thing is a table and all the paragraph holds is pending deletions,
+they move into the table's first cell, as in Word.
+
+Rejecting only an added break joins the paragraph to the next one too, and the
+joined paragraph takes the look and the marks of the break that is left. An
+empty paragraph after a heading therefore leaves the heading's words in the empty
+paragraph's style, as in Word. A mark on the rejected break, such as someone
+else's deletion of it, goes with it, and so does a recorded change to the first
+paragraph's look. Their ids are in the engine's returned `changeIds`.
 
 A deletion inside someone else's addition is not in `model.changes` until the
-addition is accepted. Accepting everything can therefore leave changes to decide,
-so read `model.changes` again afterwards. If the deletion is all that is left of
-a paragraph whose deleted break has nothing to join, the break's id stays in
-`model.changes` as well and is not in the returned `changeIds`. Accepting both
-then takes the paragraph out.
-
-`stageDecision` returns those as `undecidedIds`: the changes in the new model
-that were neither there before nor left out of the decision, and any chosen break
-that had to wait. It is empty when nothing is left over. A host that uses
+addition is accepted. Accepting some changes can therefore bring others to
+light. `stageDecision` returns those as `undecidedIds`: the changes in the new
+model that were neither there before nor left out of the decision, and any
+chosen break that had to wait. For an Accept All button, pass
+`everything: true`. It then decides on what it brings to light as well, as Word
+does, and still leaves alone any change that wasn't chosen. A host that uses
 `applyEditBatch` can get the same list from
-`leftUndecided(before, after, changeIds)`. Only two things make a chosen break
-wait: a deletion inside an addition, and formatting whose earlier state can't be
-read. With any other undecided change in the paragraph, the decision is refused.
+`leftUndecided(before, after, changeIds)` and decide on it again.
+
+A chosen break waits only when what is left of its paragraph is a deletion from
+inside an addition, or formatting whose earlier state can't be read, and there
+is nothing to join: at the end of a cell or of the document, for example. Its id
+stays in `model.changes` and is not in the returned `changeIds`. With any other
+undecided change in the paragraph, the decision is refused.
 
 A decision that can't be applied whole throws `invalid-tracked-change-decision`
 and leaves the document as it was. These are refused:
@@ -164,7 +169,7 @@ and leaves the document as it was. These are refused:
   paragraph directly after it to join (`no-next-paragraph`): before a table, at
   the end of a cell, or at the end of the document. Rejecting an added break is
   refused in the same places unless the paragraph is empty without it, when the
-  paragraph goes.
+  paragraph goes. Pending deletions before a table move instead, as above.
 - Either of those where the next paragraph is on the other side of a content
   control's edge (`content-control-boundary`). Word joins these and keeps the
   control round the second paragraph's words.
@@ -180,8 +185,8 @@ Known limits:
 - Deciding only half of a row move that can't be decided as a move can leave
   empty `moveFromRangeStart` and `moveFromRangeEnd` markers in the file. They
   hold no words.
-- A deleted break with no paragraph to join can sometimes be accepted only
-  together with something else: the rows of the table after it, or every deletion
+- A deleted break with nothing to join can sometimes be accepted only together
+  with something else: the rows of the table after it, or every deletion
   in its own paragraph. Accepting it alone is refused, but `undecidableChanges`
   doesn't say so beforehand.
 - The order of separate decisions can matter. `@scribo/core` takes out a paragraph

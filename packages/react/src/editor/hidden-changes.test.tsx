@@ -250,29 +250,25 @@ describe('hiding changes', () => {
 describe('deciding on changes', () => {
   const notice = () =>
     document.querySelector('.scribo-status-flag[role="status"]')?.textContent
-  const press = (label: string) => {
+  const press = (label: string, place = 0) => {
     const button = [
       ...document.querySelectorAll('.scribo-changes-panel button'),
-    ].find(({ textContent }) => textContent === label)
+    ].filter(({ textContent }) => textContent === label)[place]
     if (!button) throw new Error(`missing ${label}`)
     click(button)
   }
 
-  it('says what accepting everything leaves, and why a break has to wait', async () => {
+  it('says what an accepted addition leaves, and why a break has to wait', async () => {
     const by = (author: string) =>
       `w:author="${author}" w:date="2026-01-01T00:00:00Z"`
     const zip = await JSZip.loadAsync(
-      await createSyntheticDocx([
-        'Waits.',
-        { table: { rows: 1, columns: 1 } },
-        'Last.',
-      ]),
+      await createSyntheticDocx(['Waits.', 'First.']),
     )
     const xml = (await zip.file('word/document.xml')?.async('string')) ?? ''
     zip.file(
       'word/document.xml',
       xml.replace(
-        /<w:p>.*?<\/w:p>/u,
+        /<w:p>(?!.*<w:p>).*?<\/w:p>/u,
         `<w:p><w:pPr><w:rPr><w:del w:id="1" ${by('Cal')}/></w:rPr></w:pPr><w:ins w:id="2" ${by('Ann')}><w:del w:id="3" ${by('Bob')}><w:r><w:delText>Rent</w:delText></w:r></w:del></w:ins></w:p>`,
       ),
     )
@@ -281,9 +277,9 @@ describe('deciding on changes', () => {
     const draft = { editor: emptyEditorState(), format: emptyFormatDrafts }
     await show(false, Promise.resolve({ bytes, model, draft }))
     click(find('[role="toolbar"] [aria-label^="Changes"]'))
-    press('Accept all')
+    press('Accept', 1)
     await settled(() => /still/u.test(notice() ?? ''))
-    expect(notice()).toBe('2 changes still need a decision.')
+    expect(notice()).toBe('1 change still needs a decision.')
 
     press('Accept')
     await settled(() => /first/u.test(notice() ?? ''))

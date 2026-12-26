@@ -45,6 +45,7 @@ export type ChangeReview = {
   unavailable: string | undefined
   select: (item: ReviewItem) => void
   decide: (items: readonly ReviewItem[], decision: Decision) => void
+  decideAll: (decision: Decision) => void
   toolbar: DocumentReviewToolbar
   inline: InlineReview
 }
@@ -127,7 +128,11 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
     )
 
   const decide = useLatestCallback(
-    async (chosen: readonly ReviewItem[], decision: Decision) => {
+    async (
+      chosen: readonly ReviewItem[],
+      decision: Decision,
+      everything: boolean,
+    ) => {
       const start = latest.current
       const changeIds = chosen
         .filter((item) => canDecide(item, decision))
@@ -151,7 +156,7 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
             format: start.formatDrafts,
           },
           start.caret,
-          { decision, changeIds },
+          { decision, changeIds, everything },
           start.workingCopy.stage,
           start.tracked === undefined
             ? undefined
@@ -211,7 +216,7 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
         ? UNDECIDABLE
         : undefined)
   const decideActive = (decision: Decision) => () => {
-    if (active) void decide([active], decision)
+    if (active) void decide([active], decision, false)
   }
   const bulkUnavailable =
     unavailable ?? (decidable.length === 0 ? LEFT_FOR_WORD : undefined)
@@ -222,7 +227,8 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
     active,
     unavailable: deciding ? 'Working…' : unavailable,
     select: (item) => goTo(items.indexOf(item)),
-    decide: (chosen, decision) => void decide(chosen, decision),
+    decide: (chosen, decision) => void decide(chosen, decision, false),
+    decideAll: (decision) => void decide(items, decision, true),
     toolbar: {
       ...(unavailable ? { unavailable } : {}),
       ...(bulkUnavailable ? { bulkUnavailable } : {}),
@@ -242,8 +248,8 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
       onNextChange: () => step(1),
       onAcceptChange: decideActive('accept'),
       onRejectChange: decideActive('reject'),
-      onAcceptAll: () => void decide(items, 'accept'),
-      onRejectAll: () => void decide(items, 'reject'),
+      onAcceptAll: () => void decide(items, 'accept', true),
+      onRejectAll: () => void decide(items, 'reject', true),
     },
     inline,
   }

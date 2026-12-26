@@ -449,6 +449,11 @@ describe('changes that can’t all be decided', () => {
       broken(1, words('Live') + nested(2, 'One'), 'ins') +
       broken(4, nested(5, 'Two') + nested(7, 'Three'), 'ins') +
       paragraph(words('Next')),
+    'a deleted break with only formatting before it':
+      broken(1, words('Live'), 'ins') +
+      `<w:p><w:pPr><w:rPr>${ins(2)}${del(3)}</w:rPr></w:pPr>${[4, 5].map((id) => `<w:r><w:rPr><w:rPrChange w:id="${id}" ${by}><w:rPr/></w:rPrChange></w:rPr></w:r>`).join('')}</w:p>` +
+      broken(6, nested(7, 'One')) +
+      paragraph(words('Next')),
     'a row that goes':
       broken(1, words('Live') + nested(2, 'One')) +
       `<w:tbl><w:tr><w:trPr>${ins(4)}${del(5)}</w:trPr>${cell('Cell')}</w:tr></w:tbl>` +
@@ -507,9 +512,7 @@ describe('changes that can’t all be decided', () => {
 
   it('lists what a decision leaves that was not chosen or known before', async () => {
     const copy = await open(
-      broken(1, nested(2, 'One')) +
-        table(row(cell('Cell'))) +
-        paragraph(ins(4, words('Other'))),
+      paragraph(ins(4, words('Other'))) + broken(1, nested(2, 'One')),
     )
     const { stage } = stager(copy)
     const chosen = copy.model.changes.filter(({ ooxmlId }) => ooxmlId !== '4')
@@ -526,6 +529,67 @@ describe('changes that can’t all be decided', () => {
     const left = model.changes.filter(({ id }) => undecidedIds.includes(id))
     expect(left.map(({ ooxmlId }) => ooxmlId).sort()).toEqual(['1', '3'])
     expect(model.changes).toHaveLength(3)
+  })
+
+  it.each([
+    ['a paragraph', paragraph(words('Beta')), ['Start', 'Beta', 'End']],
+    ['a table', table(row(cell('Cell'))), ['Start', 'Cell', 'End']],
+  ])(
+    'takes a deletion inside an addition too, as Word’s Accept All does, before %s',
+    async (_name, after, expected) => {
+      const copy = await open(
+        paragraph(words('Start')) +
+          broken(1, nested(2, 'One')) +
+          after +
+          paragraph(words('End')),
+      )
+      const accept = (everything: boolean) =>
+        stageDecision(
+          {
+            model: copy.model,
+            state: emptyEditorState(),
+            format: emptyFormatDrafts,
+          },
+          null,
+          {
+            decision: 'accept',
+            changeIds: copy.model.changes.map(({ id }) => id),
+            everything,
+          },
+          stager(copy).stage,
+        )
+      const all = await accept(true)
+      expect(texts(all.model)).toEqual(expected)
+      expect(all.model.changes).toEqual([])
+      expect(all.undecidedIds).toEqual([])
+      const chosen = await accept(false)
+      expect(chosen.model.changes.map(({ ooxmlId }) => ooxmlId)).toEqual(['3'])
+      expect(chosen.undecidedIds).toHaveLength(1)
+    },
+  )
+
+  it('leaves what wasn’t chosen when it accepts everything it was given', async () => {
+    const copy = await open(
+      paragraph(nested(2, 'One') + ins(4, words('Other'))),
+    )
+    const { model, undecidedIds } = await stageDecision(
+      {
+        model: copy.model,
+        state: emptyEditorState(),
+        format: emptyFormatDrafts,
+      },
+      null,
+      {
+        decision: 'accept',
+        changeIds: copy.model.changes
+          .filter(({ ooxmlId }) => ooxmlId === '2')
+          .map(({ id }) => id),
+        everything: true,
+      },
+      stager(copy).stage,
+    )
+    expect(model.changes.map(({ ooxmlId }) => ooxmlId)).toEqual(['4'])
+    expect(undecidedIds).toEqual([])
   })
 
   it('can accept more than one batch when it starts between a break and its words', async () => {

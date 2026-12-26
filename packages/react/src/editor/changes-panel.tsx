@@ -63,17 +63,13 @@ export function ChangesPanel({ review }: { review: ChangeReview }) {
   }, [activeId])
   const some = (decision: 'accept' | 'reject') =>
     items.some((item) => canDecide(item, decision))
-  const button = (
-    label: string,
-    chosen: readonly ReviewItem[],
-    decision: 'accept' | 'reject',
-  ) => (
+  const button = (label: string, decide: () => void) => (
     <button
       type="button"
       className="scribo-link-button"
       disabled={unavailable !== undefined}
       title={unavailable}
-      onClick={() => review.decide(chosen, decision)}
+      onClick={decide}
     >
       {label}
     </button>
@@ -83,8 +79,12 @@ export function ChangesPanel({ review }: { review: ChangeReview }) {
     <section className="scribo-changes-panel" aria-label="Tracked changes">
       <div className="scribo-changes-head">
         <h2 className="text-item text-ink">Tracked changes</h2>
-        {some('accept') ? button('Accept all', items, 'accept') : null}
-        {some('reject') ? button('Reject all', items, 'reject') : null}
+        {some('accept')
+          ? button('Accept all', () => review.decideAll('accept'))
+          : null}
+        {some('reject')
+          ? button('Reject all', () => review.decideAll('reject'))
+          : null}
       </div>
       {items.length === 0 && left.length === 0 ? (
         <p className="px-4 py-3 text-caption text-muted">
@@ -114,10 +114,10 @@ export function ChangesPanel({ review }: { review: ChangeReview }) {
               </button>
               <div className="scribo-change-actions">
                 {canDecide(item, 'accept')
-                  ? button('Accept', [item], 'accept')
+                  ? button('Accept', () => review.decide([item], 'accept'))
                   : null}
                 {canDecide(item, 'reject')
-                  ? button('Reject', [item], 'reject')
+                  ? button('Reject', () => review.decide([item], 'reject'))
                   : null}
                 {item.undecidable || item.refuses ? (
                   <span className="text-caption text-muted">
