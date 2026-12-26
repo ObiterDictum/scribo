@@ -488,6 +488,28 @@
     white-space: nowrap;
   }
 
+  .scribo-status-button {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--scribo-radius-sm);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .scribo-status-button:hover {
+    color: var(--scribo-ink);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .scribo-status-button:focus-visible {
+    outline: 2px solid var(--scribo-ring);
+    outline-offset: 2px;
+  }
+
   .scribo-status-bar > .scribo-status-text,
   [data-document-status-bar] > .scribo-status-text {
     flex: 1 1 auto;

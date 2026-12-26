@@ -199,13 +199,68 @@ export function EditorRibbon({
     </div>
   )
 
+  const quickAccess = (
+    <>
+      <EditorIconButton
+        label="Save"
+        hint={`Save (${formatShortcut(['primary', 'S'])})`}
+        disabled={!props.canSave}
+        disabledReason={props.saveReason}
+        onClick={props.onSave}
+        icon={<FloppyDisk size={16} aria-hidden />}
+      />
+      <EditorIconButton
+        label="Undo"
+        hint={`Undo (${formatShortcut(['primary', 'Z'])})`}
+        disabled={!props.canEdit || !props.canUndo}
+        disabledReason={
+          !props.canEdit
+            ? EDITING_HINT
+            : props.canUndo
+              ? undefined
+              : 'Nothing to undo'
+        }
+        onClick={props.onUndo}
+        icon={<ArrowCounterClockwise size={16} aria-hidden />}
+      />
+      <EditorIconButton
+        label="Redo"
+        hint={`Redo (${formatShortcut(['primary', 'shift', 'Z'])})`}
+        disabled={!props.canEdit || !props.canRedo}
+        disabledReason={
+          !props.canEdit
+            ? EDITING_HINT
+            : props.canRedo
+              ? undefined
+              : 'Nothing to redo'
+        }
+        onClick={props.onRedo}
+        icon={<ArrowClockwise size={16} aria-hidden />}
+      />
+    </>
+  )
+
   const panelItems: readonly ReactNode[] = !active
     ? []
     : active.id === 'format' && formattingStrip
       ? formattingStrip
-      : active.groups
-          .filter(ribbonGroupHasContent)
-          .map((group) => <RibbonGroup key={group.label} group={group} />)
+      : [
+          ...(narrow && active.id === 'file'
+            ? [
+                <div
+                  key="quick-access"
+                  role="group"
+                  aria-label="Save and history"
+                  className="scribo-ribbon-group flex shrink-0 items-center gap-1 border-e border-line px-1.5"
+                >
+                  {quickAccess}
+                </div>,
+              ]
+            : []),
+          ...active.groups
+            .filter(ribbonGroupHasContent)
+            .map((group) => <RibbonGroup key={group.label} group={group} />),
+        ]
   const hostReview = active?.id === 'review' ? reviewTools : undefined
   const reviewPanel = hostReview ? (
     <div
@@ -288,42 +343,7 @@ export function EditorRibbon({
         versionLabel={versionLabel}
       />
       <ToolbarDivider />
-      <EditorIconButton
-        label="Save"
-        hint={`Save (${formatShortcut(['primary', 'S'])})`}
-        disabled={!props.canSave}
-        disabledReason={props.saveReason}
-        onClick={props.onSave}
-        icon={<FloppyDisk size={16} aria-hidden />}
-      />
-      <EditorIconButton
-        label="Undo"
-        hint={`Undo (${formatShortcut(['primary', 'Z'])})`}
-        disabled={!props.canEdit || !props.canUndo}
-        disabledReason={
-          !props.canEdit
-            ? EDITING_HINT
-            : props.canUndo
-              ? undefined
-              : 'Nothing to undo'
-        }
-        onClick={props.onUndo}
-        icon={<ArrowCounterClockwise size={16} aria-hidden />}
-      />
-      <EditorIconButton
-        label="Redo"
-        hint={`Redo (${formatShortcut(['primary', 'shift', 'Z'])})`}
-        disabled={!props.canEdit || !props.canRedo}
-        disabledReason={
-          !props.canEdit
-            ? EDITING_HINT
-            : props.canRedo
-              ? undefined
-              : 'Nothing to redo'
-        }
-        onClick={props.onRedo}
-        icon={<ArrowClockwise size={16} aria-hidden />}
-      />
+      {quickAccess}
       {showSidePanelToggle ? (
         <EditorIconButton
           label={props.navOpen ? 'Hide panel' : 'Show panel'}

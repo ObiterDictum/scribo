@@ -432,6 +432,7 @@ export interface ScriboEditorProps {
   activeCommentId?: string
   /** Status-bar review counts when the host keeps or groups the review itself. */
   reviewCounts?: { readonly changes: number; readonly comments: number }
+  onOpenReview?: (kind: 'change' | 'comment') => void
   /** Called when the caret or selection moves, with null once nothing in the document is chosen. */
   onSelectionChange?: (selection: EditorSelection | null) => void
   /** Lets the host call `reveal` to show a paragraph or a passage in it. */
@@ -487,6 +488,7 @@ export function ScriboEditor({
   externalComments,
   activeCommentId,
   reviewCounts,
+  onOpenReview,
   onSelectionChange,
   ref,
 }: ScriboEditorProps) {
@@ -2333,12 +2335,18 @@ export function ScriboEditor({
         <span className="scribo-status-item scribo-status-item--words">
           {counts.words} {counts.words === 1 ? 'word' : 'words'}
         </span>
-        <span className="scribo-status-item scribo-status-item--changes">
+        <StatusCount
+          className="scribo-status-item--changes"
+          onOpen={onOpenReview && (() => onOpenReview('change'))}
+        >
           {changeCount} {changeCount === 1 ? 'change' : 'changes'}
-        </span>
-        <span className="scribo-status-item scribo-status-item--comments">
+        </StatusCount>
+        <StatusCount
+          className="scribo-status-item--comments"
+          onOpen={onOpenReview && (() => onOpenReview('comment'))}
+        >
           {commentCount} {commentCount === 1 ? 'comment' : 'comments'}
-        </span>
+        </StatusCount>
         <span className="scribo-status-item scribo-status-item--footnotes">
           {counts.footnotes} {counts.footnotes === 1 ? 'footnote' : 'footnotes'}
         </span>
@@ -2648,4 +2656,26 @@ function paragraphStyleLabel(name: string, styleId: string) {
       /^\s+$/u.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1),
     )
     .join('')
+}
+
+function StatusCount({
+  className,
+  onOpen,
+  children,
+}: {
+  className: string
+  onOpen?: () => void
+  children: ReactNode
+}) {
+  if (!onOpen)
+    return <span className={`scribo-status-item ${className}`}>{children}</span>
+  return (
+    <button
+      type="button"
+      className={`scribo-status-item scribo-status-button ${className}`}
+      onClick={onOpen}
+    >
+      {children}
+    </button>
+  )
 }

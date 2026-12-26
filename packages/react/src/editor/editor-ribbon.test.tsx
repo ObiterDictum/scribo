@@ -216,6 +216,42 @@ describe('ribbon tabs and actions', () => {
     expect(actions.querySelector('[aria-label="All commands"]')).toBeNull()
   })
 
+  it('puts save, undo and redo first in File on a phone', () => {
+    let saves = 0
+    const editor = (canSave: boolean) => (
+      <ScriboEditor
+        model={model}
+        canSave={canSave}
+        onSave={() => {
+          saves += 1
+        }}
+      />
+    )
+    renderAtWidth(390, editor(false))
+    click(find('[role=tab]'))
+    const labels = () =>
+      [
+        ...find('[role=tabpanel]').querySelectorAll<HTMLButtonElement>(
+          'button',
+        ),
+      ].map((button) => button.getAttribute('aria-label'))
+    const inPanel = (label: string) =>
+      find<HTMLButtonElement>(`[role=tabpanel] [aria-label="${label}"]`)
+    expect(labels().slice(0, 3)).toEqual(['Save', 'Undo', 'Redo'])
+    for (const label of ['Save', 'Undo', 'Redo']) {
+      const desktop = find<HTMLButtonElement>(
+        `.scribo-ribbon-actions [aria-label="${label}"]`,
+      )
+      expect(inPanel(label).outerHTML).toBe(desktop.outerHTML)
+      expect(inPanel(label).disabled).toBe(true)
+    }
+    render(editor(true))
+    click(inPanel('Save'))
+    expect(saves).toBe(1)
+    setRibbonWidth(1440)
+    expect(labels()).not.toContain('Save')
+  })
+
   it('hits Format rather than Save when the Format tab is used', () => {
     let saves = 0
     render(
@@ -658,6 +694,33 @@ describe('host review controls', () => {
     )
     expect(find('.scribo-status-item--changes').textContent).toBe('3 changes')
     expect(find('.scribo-status-item--comments').textContent).toBe('2 comments')
+  })
+
+  it('opens the host review from the status-bar counts', () => {
+    const opened: string[] = []
+    render(
+      <ScriboEditor
+        model={changedModel}
+        reviewCounts={{ changes: 6, comments: 2 }}
+        onOpenReview={(kind) => opened.push(kind)}
+      />,
+    )
+    const counts = [
+      ...find('.scribo-status-bar').querySelectorAll<HTMLButtonElement>(
+        'button',
+      ),
+    ]
+    expect(counts.map((count) => count.textContent)).toEqual([
+      '6 changes',
+      '2 comments',
+    ])
+    counts.forEach(click)
+    expect(opened).toEqual(['change', 'comment'])
+  })
+
+  it('keeps the status-bar counts as text without a host review', () => {
+    render(<ScriboEditor model={changedModel} />)
+    expect(find('.scribo-status-bar').querySelector('button')).toBeNull()
   })
 
   it('reveals a selection that spans paragraphs', () => {
