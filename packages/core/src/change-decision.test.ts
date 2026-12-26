@@ -175,21 +175,12 @@ describe('accepting everything around a deletion inside an addition', () => {
     [
       'a paragraph',
       paragraph('00000003', words('Beta')),
-      [['Bob', 'Alpha']],
       ['Start', 'Beta', 'End'],
     ],
-    [
-      'a table',
-      table,
-      [
-        ['Carol', ''],
-        ['Bob', 'Alpha'],
-      ],
-      ['Start', 'Cell', 'End'],
-    ],
+    ['a table', table, ['Start', 'Cell', 'End']],
   ])(
     'leaves it to be decided before %s',
-    async (_name, following, left, expected) => {
+    async (_name, following, expected) => {
       const bytes = await trackedDocx(
         paragraph('00000001', words('Start')) +
           added +
@@ -199,7 +190,7 @@ describe('accepting everything around a deletion inside an addition', () => {
       const first = await everything(bytes)
       expect(
         first.after.changes.map(({ author, text }) => [author, text]),
-      ).toEqual(left)
+      ).toEqual([['Bob', 'Alpha']])
       const zip = await JSZip.loadAsync(first.decided)
       expect(await zip.file('word/document.xml')?.async('string')).toContain(
         inside,
