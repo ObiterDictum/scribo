@@ -11,6 +11,7 @@ import {
   type FormatDrafts,
   type ReviewItem,
 } from '@scribo/core'
+import { OoxmlError } from '@scribo/ooxml'
 
 import { useLatestCallback } from '../use-latest-callback'
 import type { EditorWorkingCopy } from '../use-working-copy'
@@ -60,13 +61,16 @@ export const onlyInWord = ({ undecidable, refuses }: ReviewItem) =>
 
 const moreToDecide = (count: number) =>
   count === 1
-    ? '1 more change needs a decision.'
-    : `${String(count)} more changes need a decision.`
+    ? '1 new change needs a decision.'
+    : `${String(count)} new changes need a decision.`
 
 function whyNotDecided(
+  error: unknown,
   { changes }: DocumentModelWire,
   changeIds: readonly string[],
 ) {
+  if (error instanceof OoxmlError && error.reason === 'undecided-table-row')
+    return 'Decide the table row after this paragraph first.'
   const chosen = changes.filter(({ id }) => changeIds.includes(id))
   const waitsForOthers =
     chosen.length > 0 &&
@@ -178,8 +182,8 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
           item.changeIds.some((id) => undecided.has(id)),
         ).length
         if (count > 0) now.onNotice(moreToDecide(count))
-      } catch {
-        latest.current.onNotice(whyNotDecided(start.model, changeIds))
+      } catch (error) {
+        latest.current.onNotice(whyNotDecided(error, start.model, changeIds))
       } finally {
         setDeciding(false)
       }

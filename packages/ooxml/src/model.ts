@@ -164,11 +164,14 @@ export type OoxmlErrorCode =
 
 export class OoxmlError extends Error {
   readonly code: OoxmlErrorCode
+  /** Why a paragraph break could not be decided, when that is the cause. */
+  readonly reason?: string
 
-  constructor(code: OoxmlErrorCode, detail?: string) {
+  constructor(code: OoxmlErrorCode, detail?: string, reason?: string) {
     super(detail ?? errorMessage(code))
     this.name = 'OoxmlError'
     this.code = code
+    if (reason) this.reason = reason
   }
 }
 

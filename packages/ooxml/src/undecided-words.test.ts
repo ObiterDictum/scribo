@@ -512,3 +512,115 @@ describe('deletions left in front of a table when their break goes', () => {
     expect(await bodyOf(document)).toBe(before)
   })
 })
+
+describe('deletions in front of a table that is itself tracked', () => {
+  const row = (mark: string, ...cells: string[]) =>
+    `<w:tr>${mark && `<w:trPr>${mark}</w:trPr>`}${cells.map((cell) => `<w:tc>${cell}</w:tc>`).join('')}</w:tr>`
+  const rows = (...inner: string[]) => `<w:tbl>${inner.join('')}</w:tbl>${LAST}`
+  const cell = p(run('Cell'))
+  const added = `<w:ins ${who(5, 'Dan')}/>`
+  const taken = `<w:del ${who(5, 'Dan')}/>`
+  const refusal = (reason: string) =>
+    expect.objectContaining({ code: 'invalid-tracked-change-decision', reason })
+
+  it.each([
+    ['an added row', rows(row(added, cell), row('', cell))],
+    ['a deleted row', rows(row(taken, cell), row('', cell))],
+    ['the only row, so a whole added table', rows(row(added, cell))],
+    ['the only row, so a whole deleted table', rows(row(taken, cell))],
+    [
+      'a row with merged first cells',
+      rows(
+        row(
+          added,
+          `<w:tcPr><w:gridSpan w:val="2"/><w:vMerge w:val="restart"/></w:tcPr>${cell}`,
+        ),
+        row('', `<w:tcPr><w:vMerge/></w:tcPr>${cell}`),
+      ),
+    ],
+  ])('wait for %s to be decided', async (_name, place) => {
+    for (const wrap of [
+      (inner: string) => inner,
+      (inner: string) => rows(row('', inner)),
+    ]) {
+      const body = wrap(broken(2, words) + place)
+      const document = await open(body)
+      expect(document.model.undecidableChanges).toBeUndefined()
+      const before = await bodyOf(document)
+      expect(() => decide(document, 'accept', 2)).toThrowError(
+        refusal('undecided-table-row'),
+      )
+      expect(await bodyOf(document)).toBe(before)
+      for (const action of ['accept', 'reject'] as const)
+        for (const reread of [true, false]) {
+          const goes = (action === 'accept') === body.includes(taken)
+          if (goes && !reread) continue
+          let decided = await open(body)
+          decide(decided, action, 5)
+          if (reread) decided = await parseDocx(await serialiseDocx(decided))
+          decide(decided, 'accept', 2)
+          const after = await parseDocx(await serialiseDocx(decided))
+          decide(after, 'reject', 1)
+          expect(await bodyOf(after)).toContain('Alpha')
+        }
+    }
+  })
+
+  it('move with the row when both are accepted together', async () => {
+    const document = await open(
+      broken(2, words) + rows(row(added, cell), row('', cell)),
+    )
+    decide(document, 'accept', 2, 5)
+    expect((await bodyOf(document)).replace('<w:trPr></w:trPr>', '')).toBe(
+      rows(row('', p(words + run('Cell'))), row('', cell)),
+    )
+  })
+
+  it('wait for every mark on the row', async () => {
+    const document = await open(
+      broken(2, words) + rows(row(added + `<w:del ${who(6)}/>`, cell)),
+    )
+    expect(() => decide(document, 'accept', 2, 5)).toThrowError(
+      refusal('undecided-table-row'),
+    )
+  })
+
+  it('look past a row that goes to the one that takes its place', async () => {
+    const document = await open(
+      broken(2, words) +
+        rows(row(`<w:del ${who(6)}/>`, cell), row(added, cell), row('', cell)),
+    )
+    expect(() => decide(document, 'accept', 2, 6)).toThrowError(
+      refusal('undecided-table-row'),
+    )
+  })
+
+  it.each(['cellIns', 'cellDel', 'cellMerge'])(
+    'stay out of a cell with %s, which can’t be decided here',
+    async (mark) => {
+      const document = await open(
+        broken(2, words) +
+          rows(row('', `<w:tcPr><w:${mark} ${who(5)}/></w:tcPr>${cell}`, cell)),
+      )
+      const before = await bodyOf(document)
+      expect(() => decide(document, 'accept', 2)).toThrowError(
+        refusal('table-cell'),
+      )
+      expect(await bodyOf(document)).toBe(before)
+      decide(document, 'accept', 1, 2)
+      expect(await bodyOf(document)).not.toContain('Alpha')
+    },
+  )
+
+  it('leave a break that only an addition kept from going waiting', async () => {
+    const document = await open(
+      broken(2, `<w:ins ${who(3)}>${words}</w:ins>`) +
+        rows(row(added, cell), row('', cell)),
+    )
+    expect(decide(document, 'accept', 2, 3)).toEqual([idOf(document, 3)])
+    expect(await bodyOf(document)).toContain('Alpha')
+    const again = await parseDocx(await serialiseDocx(document))
+    decide(again, 'accept', 2, 5)
+    expect(await bodyOf(again)).toContain('Alpha')
+  })
+})

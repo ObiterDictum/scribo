@@ -9,7 +9,12 @@ import {
   paragraphShell,
 } from './paragraph-mark-joins'
 import { parseXmlElements } from './parts/overlay'
-import { childrenByParent, isWord, type XmlElement } from './parts/xml-elements'
+import {
+  childrenByParent,
+  isWord,
+  nearestWordAncestor,
+  type XmlElement,
+} from './parts/xml-elements'
 import { rangeFinder, removedTableRanges, type Range } from './table-removal'
 import {
   decisionRemovesContent,
@@ -20,7 +25,11 @@ import {
 type Children = ReturnType<typeof childrenByParent>
 type PartRange = Range & { partName: string }
 type Refusal =
-  'content-control-boundary' | 'no-next-paragraph' | 'section-break'
+  | 'content-control-boundary'
+  | 'no-next-paragraph'
+  | 'section-break'
+  | 'table-cell'
+  | 'undecided-table-row'
 
 const MESSAGES: Record<Refusal, string> = {
   'content-control-boundary':
@@ -28,6 +37,9 @@ const MESSAGES: Record<Refusal, string> = {
   'no-next-paragraph':
     'There is no paragraph after this one for its text to join.',
   'section-break': 'This paragraph ends a section, so it can’t be joined on.',
+  'table-cell':
+    'The table cell after this paragraph was itself added, deleted or merged.',
+  'undecided-table-row': 'Decide on the table row after this paragraph first.',
 }
 
 const isWrapper = (element: XmlElement) =>
@@ -72,13 +84,32 @@ const holdsOnlyDeletions = (children: Children, paragraph: XmlElement) =>
     isWord(element, 'moveFrom'),
   )
 
+const CELL_MARKS = ['cellIns', 'cellDel', 'cellMerge']
+
+function whyNotIntoCell(
+  children: Children,
+  place: XmlElement,
+  undecidedRows: ReadonlySet<number>,
+): Refusal | undefined {
+  const cell = nearestWordAncestor(place, 'tc')
+  const row = nearestWordAncestor(place, 'tr')
+  if (row && undecidedRows.has(row.start)) return 'undecided-table-row'
+  const properties =
+    cell && children.get(cell)?.find((element) => isWord(element, 'tcPr'))
+  return properties &&
+    (children.get(properties) ?? []).some((element) =>
+      CELL_MARKS.some((name) => isWord(element, name)),
+    )
+    ? 'table-cell'
+    : undefined
+}
+
 function movesIntoCell(
   children: Children,
   paragraph: XmlElement,
   breaks: ReadonlySet<number>,
   removed: ReadonlySet<number>,
 ) {
-  if (!firstCellParagraph(children, paragraph, removed)) return false
   if (!holdsOnlyDeletions(children, paragraph)) return false
   const siblings = (paragraph.parent && children.get(paragraph.parent)) ?? []
   for (const before of siblings
@@ -99,6 +130,7 @@ function settleBreaks(
   gone: ReadonlySet<number>,
   isTaken: (element: XmlElement) => boolean,
   action: DecisionAction,
+  undecidedRows: ReadonlySet<number>,
   chosen: ReadonlySet<number> = new Set(),
 ) {
   const removed = new Set(gone)
@@ -117,11 +149,13 @@ function settleBreaks(
     const beside = nextBlock(children, paragraph, new Set())
     if (beside && chosen.has(beside.start)) continue
     if (!isBare(children, paragraph, isTaken)) {
-      if (
-        action === 'accept' &&
-        movesIntoCell(children, paragraph, breaks, removed)
-      )
+      const place =
+        action === 'accept' && firstCellParagraph(children, paragraph, removed)
+      if (place && movesIntoCell(children, paragraph, breaks, removed)) {
+        const reason = whyNotIntoCell(children, place, undecidedRows)
+        if (reason) refused.set(paragraph.start, reason)
         continue
+      }
       refused.set(
         paragraph.start,
         meetsContentControl(children, paragraph, removed)
@@ -154,6 +188,25 @@ const goneParagraph = (change: TrackedChangeNode, action: DecisionAction) =>
   action === 'accept' && change.paragraphMarkRange
     ? [change.paragraphMarkRange.start]
     : []
+
+function rowsLeftUndecided(
+  document: OoxmlDocument,
+  partName: string,
+  decided: ReadonlySet<TrackedChangeNode>,
+) {
+  const { replacements } = requireEditablePart(document, partName).overlay
+  return new Set(
+    [...document.trackedChanges.values()].flatMap((change) =>
+      change.rowRange &&
+      change.partName === partName &&
+      !change.absorbed &&
+      !decided.has(change) &&
+      !replacements.has(`tracked-change:${change.wire.id}`)
+        ? [change.rowRange.start]
+        : [],
+    ),
+  )
+}
 
 export function settleChosenBreaks(
   document: OoxmlDocument,
@@ -189,6 +242,7 @@ export function settleChosenBreaks(
         ]),
         (element) => contentGone(element) !== undefined,
         action,
+        rowsLeftUndecided(document, partName, new Set(own)),
         new Set(
           chosen.flatMap((range) =>
             range.partName === partName ? [range.start] : [],
@@ -217,6 +271,7 @@ export function paragraphsLeftUnjoined(
     throw new OoxmlError(
       'invalid-tracked-change-decision',
       MESSAGES[refusal.reason],
+      refusal.reason,
     )
   return settled.flatMap(({ taken }) => taken)
 }
@@ -262,10 +317,11 @@ export function markOneWayRefusals(
       ]),
       (element) => TAKEN[action].some((name) => isWord(element, name)),
       action,
+      new Set(),
     )
     for (const [start, reason] of refused) {
       const change = breaks.get(start)
-      if (change)
+      if (change && reason !== 'undecided-table-row')
         change.refused = {
           decision: action,
           reason: reason satisfies DocumentUndecidableChange['reason'],

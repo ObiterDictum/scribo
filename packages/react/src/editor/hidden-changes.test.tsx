@@ -258,6 +258,29 @@ describe('deciding on changes', () => {
     click(button)
   }
 
+  it('says to decide an added row before the break in front of it', async () => {
+    const by = 'w:author="Ann" w:date="2026-01-01T00:00:00Z"'
+    const zip = await JSZip.loadAsync(
+      await createSyntheticDocx(['Goes.', 'Last.']),
+    )
+    const xml = (await zip.file('word/document.xml')?.async('string')) ?? ''
+    zip.file(
+      'word/document.xml',
+      xml.replace(
+        /<w:p>.*?<\/w:p>/u,
+        `<w:p><w:pPr><w:rPr><w:del w:id="1" ${by}/></w:rPr></w:pPr><w:del w:id="2" ${by.replace('Ann', 'Bob')}><w:r><w:delText>Rent</w:delText></w:r></w:del></w:p><w:tbl><w:tr><w:trPr><w:ins w:id="3" ${by.replace('Ann', 'Dan')}/></w:trPr><w:tc><w:p/></w:tc></w:tr></w:tbl>`,
+      ),
+    )
+    const bytes = await zip.generateAsync({ type: 'uint8array' })
+    const { model } = await parseDocx(bytes)
+    const draft = { editor: emptyEditorState(), format: emptyFormatDrafts }
+    await show(false, Promise.resolve({ bytes, model, draft }))
+    click(find('[role="toolbar"] [aria-label^="Changes"]'))
+    press('Accept')
+    await settled(() => /first/u.test(notice() ?? ''))
+    expect(notice()).toBe('Decide the table row after this paragraph first.')
+  })
+
   it('says what an accepted addition leaves, and why a break has to wait', async () => {
     const by = (author: string) =>
       `w:author="${author}" w:date="2026-01-01T00:00:00Z"`
@@ -278,8 +301,8 @@ describe('deciding on changes', () => {
     await show(false, Promise.resolve({ bytes, model, draft }))
     click(find('[role="toolbar"] [aria-label^="Changes"]'))
     press('Accept', 1)
-    await settled(() => /more/u.test(notice() ?? ''))
-    expect(notice()).toBe('1 more change needs a decision.')
+    await settled(() => /new/u.test(notice() ?? ''))
+    expect(notice()).toBe('1 new change needs a decision.')
 
     press('Accept')
     await settled(() => /first/u.test(notice() ?? ''))

@@ -139,6 +139,14 @@ recorded change to the look of the first paragraph goes with its break.
 When the next thing is a table and all the paragraph holds is pending deletions,
 they move into the table's first cell, as in Word.
 
+If that cell's row is itself a pending addition or deletion, the break is refused
+until the row is decided: removing the row later would take the words with it,
+though nobody agreed to delete them. Deciding on both at once works. The error's
+`reason` is then `undecided-table-row`. A first cell that was itself added,
+deleted or merged as a tracked change refuses the break too (`table-cell`). Scribo
+can't decide that change, so decide on the deletions in the paragraph instead.
+Word may treat both differently. `undecidableChanges` lists neither beforehand.
+
 Rejecting only an added break joins the paragraph to the next one too, and the
 joined paragraph takes the look and the marks of the break that is left. An
 empty paragraph after a heading therefore leaves the heading's words in the empty
@@ -158,7 +166,8 @@ does, and still leaves alone any change that wasn't chosen. A host that uses
 
 A chosen break waits only when what is left of its paragraph is a deletion from
 inside an addition, or formatting whose earlier state can't be read, and there
-is nothing to join: at the end of a cell or of the document, for example. Its id
+is nothing it can join: at the end of a cell or of the document, or before a table
+row that is still undecided, for example. Its id
 stays in `model.changes` and is not in the returned `changeIds`. With any other
 undecided change in the paragraph, the decision is refused.
 

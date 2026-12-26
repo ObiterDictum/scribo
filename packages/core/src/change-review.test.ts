@@ -454,6 +454,14 @@ describe('changes that can’t all be decided', () => {
       `<w:p><w:pPr><w:rPr>${ins(2)}${del(3)}</w:rPr></w:pPr>${[4, 5].map((id) => `<w:r><w:rPr><w:rPrChange w:id="${id}" ${by}><w:rPr/></w:rPrChange></w:rPr></w:r>`).join('')}</w:p>` +
       broken(6, nested(7, 'One')) +
       paragraph(words('Next')),
+    'an added row':
+      broken(1, nested(2, 'One')) +
+      broken(4, nested(5, 'Two')) +
+      table(row(cell('Added'), ins(7)), row(cell('Cell'))),
+    'a deleted row':
+      broken(1, nested(2, 'One')) +
+      broken(4, nested(5, 'Two')) +
+      table(row(cell('Gone'), del(7)), row(cell('Cell'))),
     'a row that goes':
       broken(1, words('Live') + nested(2, 'One')) +
       `<w:tbl><w:tr><w:trPr>${ins(4)}${del(5)}</w:trPr>${cell('Cell')}</w:tr></w:tbl>` +
@@ -509,6 +517,107 @@ describe('changes that can’t all be decided', () => {
     },
     60_000,
   )
+
+  describe('a deletion before a break and a tracked row', () => {
+    const deleted = `<w:del w:id="2" ${by}><w:r><w:delText>Original</w:delText></w:r></w:del>`
+    const openWith = (mark: string) =>
+      open(
+        paragraph(words('Start')) +
+          broken(1, deleted) +
+          table(row(cell('Row'), mark), row(cell('Cell'))) +
+          paragraph(words('End')),
+      )
+    const choose = async (
+      copy: WorkingCopy,
+      decision: 'accept' | 'reject',
+      everything = false,
+      ...sourceIds: string[]
+    ) => {
+      const staged = stager(copy)
+      const { undecidedIds } = await stageDecision(
+        {
+          model: copy.model,
+          state: emptyEditorState(),
+          format: emptyFormatDrafts,
+        },
+        null,
+        {
+          decision,
+          changeIds: copy.model.changes
+            .filter(
+              ({ ooxmlId }) =>
+                sourceIds.length === 0 || sourceIds.includes(ooxmlId ?? ''),
+            )
+            .map(({ id }) => id),
+          everything,
+        },
+        staged.stage,
+      )
+      return { copy: staged.last(), undecidedIds }
+    }
+
+    it.each([
+      ['added', ins(3)],
+      ['deleted', del(3)],
+    ])(
+      'keeps the words when the break is tried before the %s row',
+      async (_name, mark) => {
+        const copy = await openWith(mark)
+        for (const everything of [true, false]) {
+          await expect(
+            choose(copy, 'accept', everything, '1'),
+          ).rejects.toMatchObject({
+            code: 'invalid-tracked-change-decision',
+            reason: 'undecided-table-row',
+          })
+          const rejected = await choose(copy, 'reject', everything)
+          expect(texts(rejected.copy.model)).toContain('Original')
+          expect(rejected.copy.model.changes).toEqual([])
+          const accepted = await choose(copy, 'accept', everything)
+          expect(texts(accepted.copy.model)).toEqual(
+            mark === ins(3)
+              ? ['Start', 'Row', 'Cell', 'End']
+              : ['Start', 'Cell', 'End'],
+          )
+          expect(accepted.copy.model.changes).toEqual([])
+          expect(accepted.undecidedIds).toEqual([])
+        }
+        for (const row of ['accept', 'reject'] as const) {
+          const decided = await choose(copy, row, false, '3')
+          const joined = await choose(decided.copy, 'accept', false, '1')
+          expect(
+            joined.copy.model.changes.map(({ ooxmlId }) => ooxmlId),
+          ).toEqual(['2'])
+          const after = await choose(joined.copy, 'reject', true)
+          expect(texts(after.copy.model)?.join('|')).toContain('Original')
+        }
+      },
+    )
+
+    it('lists the break when it has to wait for the row', async () => {
+      const copy = await open(
+        broken(1, nested(2, 'One')) +
+          table(row(cell('Row'), ins(4)), row(cell('Cell'))) +
+          paragraph(words('End')),
+      )
+      for (const everything of [true, false]) {
+        const { copy: after, undecidedIds } = await choose(
+          copy,
+          'accept',
+          everything,
+          '1',
+          '2',
+        )
+        const left = after.model.changes.filter(({ id }) =>
+          undecidedIds.includes(id),
+        )
+        expect(left.map(({ ooxmlId }) => ooxmlId).sort()).toEqual(
+          everything ? [] : ['1', '3'],
+        )
+        expect(after.model.changes.map(({ ooxmlId }) => ooxmlId)).toContain('4')
+      }
+    })
+  })
 
   it('lists what a decision leaves that was not chosen or known before', async () => {
     const copy = await open(
