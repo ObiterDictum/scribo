@@ -9,6 +9,7 @@ import { fieldBoundarySplit } from './field-spans'
 import { OoxmlError, type OoxmlDocument, type TrackedChangeNode } from './model'
 import { requireEditablePart } from './model-edit-overlay'
 import {
+  applyCellJoins,
   applyParagraphJoins,
   changesDroppedByJoins,
   planParagraphJoins,
@@ -288,10 +289,12 @@ function decide(
   }
   for (const [partName, ranges] of removalsByPart)
     carryComments(document, partName, ranges)
+  applyCellJoins(document, joins)
 
   const kept = new Set(
     joins.map(
-      ({ partName, keeper }) => `${partName}:${keeper.paragraph.start}`,
+      ({ partName, keeper, named = keeper }) =>
+        `${partName}:${named.paragraph.start}`,
     ),
   )
   return {

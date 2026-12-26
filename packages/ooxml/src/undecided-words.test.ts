@@ -130,7 +130,6 @@ describe('a deleted break accepted before the words in front of it', () => {
   it.each([
     ['the last in a cell', table(p(run('In')) + broken(2, words)) + LAST],
     ['the only one in a cell', table(broken(2, words)) + LAST],
-    ['before a table', broken(2, words) + table(LAST) + LAST],
     ['the last in the document', LAST + broken(2, words)],
     [
       'the end of a section',
@@ -200,12 +199,12 @@ describe('an added break rejected before the words in front of it', () => {
       )
       expect(decide(document, 'reject', 1)).toEqual(chosen.map(({ id }) => id))
       expect(await bodyOf(document)).toBe(
-        p(run('Title'), heading + mark(2, kind, author)) + next,
+        p(run('Title'), mark(2, kind, author)) + next,
       )
       const again = await parseDocx(await serialiseDocx(document))
       decide(again, 'reject', 2)
       expect(await bodyOf(again)).toBe(
-        kind === 'del' ? p(run('Title'), heading) + next : joined(run('Title')),
+        kind === 'del' ? p(run('Title')) + next : joined(run('Title')),
       )
     },
   )
@@ -225,8 +224,7 @@ describe('the marks on a break once an added one is rejected', () => {
     run('Title'),
     `${heading}<w:rPr>${added(1)}${deleted(5)}</w:rPr>`,
   )
-  const title = (mark = '') =>
-    p(run('Title'), heading + (mark && `<w:rPr>${mark}</w:rPr>`))
+  const title = (mark = '') => p(run('Title'), mark && `<w:rPr>${mark}</w:rPr>`)
 
   it.each([
     ['deleted too', breakOf('', deleted(2)), title(deleted(2))],
@@ -257,15 +255,14 @@ describe('the marks on a break once an added one is rejected', () => {
     expect(await bodyOf(before)).toBe(title() + next)
   })
 
-  it('leave out what was recorded of the empty paragraph’s look', async () => {
+  it('come with the empty paragraph’s own look and what was recorded of it', async () => {
     const look = `<w:b/><w:rPrChange ${who(3)}><w:rPr/></w:rPrChange>`
     const numbering = `<w:numPr><w:numId w:val="1"/><w:ins ${who(4)}/></w:numPr>`
-    const document = await open(
-      twice + p('', `${numbering}<w:rPr>${deleted(2)}${look}</w:rPr>`) + next,
-    )
-    const reported = [1, 3, 4, 5].map((id) => idOf(document, id)).sort()
+    const properties = `${numbering}<w:rPr>${deleted(2)}${look}</w:rPr>`
+    const document = await open(twice + p('', properties) + next)
+    const reported = [1, 5].map((id) => idOf(document, id)).sort()
     expect(decide(document, 'reject', 1).sort()).toEqual(reported)
-    expect(await bodyOf(document)).toBe(title(deleted(2)) + next)
+    expect(await bodyOf(document)).toBe(p(run('Title'), properties) + next)
   })
 
   it('can’t be decided again until the file is read again', async () => {
@@ -299,7 +296,6 @@ describe('a deletion inside an addition that is accepted with the break', () => 
   })
 
   it.each([
-    ['before a table', (it: string) => it + table(LAST) + LAST],
     ['at the end of a cell', (it: string) => table(p(run('In')) + it) + LAST],
     ['at the end of the document', (it: string) => LAST + it],
     [
@@ -319,18 +315,14 @@ describe('a deletion inside an addition that is accepted with the break', () => 
   it('lets the break before it go when its own has to wait', async () => {
     const document = await open(
       broken(4, `<w:ins ${who(5)}>${gone(6, 'Gamma')}</w:ins>`) +
-        broken(2, outer) +
-        table(LAST) +
-        LAST,
+        broken(2, outer),
     )
     decide(document, 'accept', 1, 2, 4, 5)
-    expect(await bodyOf(document)).toBe(
-      broken(2, gone(6, 'Gamma') + inside) + table(LAST) + LAST,
-    )
+    expect(await bodyOf(document)).toBe(broken(2, gone(6, 'Gamma') + inside))
   })
 
   it('still refuses the break alone', async () => {
-    const document = await open(broken(2, outer) + table(LAST) + LAST)
+    const document = await open(LAST + broken(2, outer))
     expect(() => decide(document, 'accept', 2)).toThrowError(
       expect.objectContaining({ code: 'invalid-tracked-change-decision' }),
     )
@@ -359,8 +351,7 @@ describe('a deleted break with nothing to join', () => {
     const body =
       broken(2, `<w:bookmarkStart w:id="9" w:name="clause"/>${words}`) +
       next +
-      broken(4, gone(3, 'Gamma')) +
-      after
+      broken(4, gone(3, 'Gamma'))
     const document = await open(body)
     expect(() => decide(document, 'accept', 2, 4)).toThrow()
     decide(document, 'accept', 1, 2)
@@ -409,6 +400,113 @@ describe('accepting everything that can be decided', () => {
     )
     const before = await bodyOf(document)
     expect(() => decide(document, 'accept', 1, 2, 4)).toThrowError(
+      expect.objectContaining({ code: 'invalid-tracked-change-decision' }),
+    )
+    expect(await bodyOf(document)).toBe(before)
+  })
+})
+
+describe('deletions left in front of a table when their break goes', () => {
+  const inCell = (inner: string) => table(p(inner + run('Cell'))) + LAST
+  const cells = table(p(run('Cell'))) + LAST
+
+  it.each([
+    ['one', broken(2, words), [2], words],
+    [
+      'all of several paragraphs',
+      broken(2, words) + broken(4, gone(3, 'Gamma')),
+      [2, 4],
+      words + gone(3, 'Gamma'),
+    ],
+    [
+      'what is left beside one that is accepted',
+      broken(2, words + gone(3, 'Gamma')),
+      [1, 2],
+      gone(3, 'Gamma'),
+    ],
+    [
+      'a bookmark round one',
+      broken(
+        2,
+        `<w:bookmarkStart w:id="9" w:name="clause"/>${words}<w:bookmarkEnd w:id="9"/>`,
+      ),
+      [2],
+      `<w:bookmarkStart w:id="9" w:name="clause"/>${words}<w:bookmarkEnd w:id="9"/>`,
+    ],
+  ])('moves %s into its first cell', async (_name, body, chosen, moved) => {
+    const document = await open(LAST + body + cells)
+    decide(document, 'accept', ...chosen)
+    expect(await bodyOf(document)).toBe(LAST + inCell(moved))
+    const again = await parseDocx(await serialiseDocx(document))
+    decide(
+      again,
+      'reject',
+      ...again.model.changes.map((c) => Number(c.ooxmlId)),
+    )
+    expect(await bodyOf(again)).toContain(
+      moved.includes('Alpha') ? 'Alpha' : 'Gamma',
+    )
+  })
+
+  it.each([
+    ['is empty', table('<w:p/>'), table(p(words))],
+    [
+      'joins its next one too',
+      table(broken(4, run('In')) + p(run('Cell'))),
+      table(p(words + run('In') + run('Cell'))),
+    ],
+  ])('does so when the paragraph there %s', async (name, place, expected) => {
+    const document = await open(broken(2, words) + place + LAST)
+    decide(document, 'accept', ...(name === 'is empty' ? [2] : [2, 4]))
+    expect(await bodyOf(document)).toBe(expected + LAST)
+  })
+
+  it('fills the paragraph a cell keeps when all it holds goes too', async () => {
+    const document = await open(
+      broken(2, words) + table(broken(4, gone(5, 'Old'))) + LAST,
+    )
+    decide(document, 'accept', 2, 4, 5)
+    expect(await bodyOf(document)).toBe(table(p(words)) + LAST)
+  })
+
+  it('passes over a row that is removed with them', async () => {
+    const row = (mark: string, text: string) =>
+      `<w:tr>${mark}<w:tc>${p(run(text))}</w:tc></w:tr>`
+    const removed = row(`<w:trPr>${deleted(5)}</w:trPr>`, 'Old')
+    const document = await open(
+      `${broken(2, words)}<w:tbl>${removed}${row('', 'Cell')}</w:tbl>${LAST}`,
+    )
+    decide(document, 'accept', 2, 5)
+    expect(await bodyOf(document)).toBe(inCell(words))
+  })
+
+  it('can’t be decided again until the file is read again', async () => {
+    const document = await open(broken(2, words) + cells)
+    decide(document, 'accept', 2)
+    expect(() => decide(document, 'accept', 1)).toThrowError(
+      expect.objectContaining({ code: 'invalid-tracked-change-decision' }),
+    )
+    expect(await bodyOf(document)).toBe(inCell(words))
+  })
+
+  it.each([
+    ['words nobody deleted', broken(4, run('Live')) + broken(2, words) + cells],
+    [
+      'a side of a move',
+      broken(2, `${words}<w:moveFrom ${who(4)}>${run('Gone')}</w:moveFrom>`) +
+        cells,
+    ],
+    [
+      'a content control in the cell',
+      broken(2, words) +
+        table(`<w:sdt><w:sdtContent>${LAST}</w:sdtContent></w:sdt>`) +
+        LAST,
+    ],
+  ])('is still refused with %s', async (_name, body) => {
+    const document = await open(body)
+    const before = await bodyOf(document)
+    const chosen = body.includes('Live') ? [2, 4] : [2]
+    expect(() => decide(document, 'accept', ...chosen)).toThrowError(
       expect.objectContaining({ code: 'invalid-tracked-change-decision' }),
     )
     expect(await bodyOf(document)).toBe(before)

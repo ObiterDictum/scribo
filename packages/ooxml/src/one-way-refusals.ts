@@ -3,7 +3,11 @@ import type { DocumentUndecidableChange } from '@scribo/contracts'
 import { isBare } from './bare-paragraphs'
 import { OoxmlError, type OoxmlDocument, type TrackedChangeNode } from './model'
 import { requireEditablePart } from './model-edit-overlay'
-import { nextBlock, paragraphShell } from './paragraph-mark-joins'
+import {
+  firstCellParagraph,
+  nextBlock,
+  paragraphShell,
+} from './paragraph-mark-joins'
 import { parseXmlElements } from './parts/overlay'
 import { childrenByParent, isWord, type XmlElement } from './parts/xml-elements'
 import { rangeFinder, removedTableRanges, type Range } from './table-removal'
@@ -52,12 +56,49 @@ function meetsContentControl(
   return false
 }
 
+const CARRIED = [
+  'del',
+  'bookmarkStart',
+  'bookmarkEnd',
+  'commentRangeStart',
+  'commentRangeEnd',
+  'commentReference',
+]
+const holdsOnlyDeletions = (children: Children, paragraph: XmlElement) =>
+  isBare(children, paragraph, (element) =>
+    CARRIED.some((name) => isWord(element, name)),
+  ) &&
+  !(children.get(paragraph) ?? []).some((element) =>
+    isWord(element, 'moveFrom'),
+  )
+
+function movesIntoCell(
+  children: Children,
+  paragraph: XmlElement,
+  breaks: ReadonlySet<number>,
+  removed: ReadonlySet<number>,
+) {
+  if (!firstCellParagraph(children, paragraph, removed)) return false
+  if (!holdsOnlyDeletions(children, paragraph)) return false
+  const siblings = (paragraph.parent && children.get(paragraph.parent)) ?? []
+  for (const before of siblings
+    .slice(0, siblings.indexOf(paragraph))
+    .reverse()) {
+    if (removed.has(before.start) || !isBlock(before)) continue
+    if (!isWord(before, 'p') || !breaks.has(before.start)) return true
+    if (paragraphShell(children, before).endsSection) return true
+    if (!holdsOnlyDeletions(children, before)) return false
+  }
+  return true
+}
+
 function settleBreaks(
   elements: readonly XmlElement[],
   children: Children,
   breaks: ReadonlySet<number>,
   gone: ReadonlySet<number>,
   isTaken: (element: XmlElement) => boolean,
+  action: DecisionAction,
   chosen: ReadonlySet<number> = new Set(),
 ) {
   const removed = new Set(gone)
@@ -76,6 +117,11 @@ function settleBreaks(
     const beside = nextBlock(children, paragraph, new Set())
     if (beside && chosen.has(beside.start)) continue
     if (!isBare(children, paragraph, isTaken)) {
+      if (
+        action === 'accept' &&
+        movesIntoCell(children, paragraph, breaks, removed)
+      )
+        continue
       refused.set(
         paragraph.start,
         meetsContentControl(children, paragraph, removed)
@@ -142,6 +188,7 @@ export function settleChosenBreaks(
           ...own.flatMap((change) => goneParagraph(change, action)),
         ]),
         (element) => contentGone(element) !== undefined,
+        action,
         new Set(
           chosen.flatMap((range) =>
             range.partName === partName ? [range.start] : [],
@@ -214,6 +261,7 @@ export function markOneWayRefusals(
             ).map(({ start }) => start)),
       ]),
       (element) => TAKEN[action].some((name) => isWord(element, name)),
+      action,
     )
     for (const [start, reason] of refused) {
       const change = breaks.get(start)
