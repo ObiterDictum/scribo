@@ -122,8 +122,12 @@ const left =
 ```
 
 When deciding on everything, leave out the ids whose entry refuses that
-decision. `decidableChanges(model, decision)` from `@scribo/core` does this, and
-`changesLeftForWord(model)` groups what has no id, to show to the reader.
+decision, and those in `changes` whose `undecidable` is
+`missing-property-snapshot`: one of either refuses the whole batch.
+`decidableChanges(model, decision)` from `@scribo/core` does this. It keeps
+`unsupported-move` ids, because `applyEditBatch` and `applyChangeDecision` decide
+those as an ordinary deletion and addition. `changesLeftForWord(model)` groups
+what has no id, to show to the reader.
 
 Entries in `model.changes` are unchanged. A reader built before these lists
 ignores them, and shows a row with no words as it did before.
@@ -145,6 +149,15 @@ and leaves the document as it was. These are refused:
 - A row holding one side of an undecided move, until the move is decided or both
   are decided together. A move that can't be decided at all doesn't hold up a
   row that would have removed that side of it anyway.
+
+Two known limits:
+
+- Deciding only half of a row move that can't be decided as a move can leave
+  empty `moveFromRangeStart` and `moveFromRangeEnd` markers in the file. They
+  hold no words.
+- A deleted break before a table can sometimes be accepted only together with the
+  table's rows. Accepting it alone is refused, but `undecidableChanges` doesn't
+  say so beforehand.
 
 At most 500 ids can be decided at once. `stageDecision` splits up longer lists.
 A host that splits them itself should not send a removed row's `rowChangeIds`

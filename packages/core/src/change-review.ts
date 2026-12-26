@@ -62,8 +62,10 @@ export function decidableChanges(
   decision: ChangeDecision['decision'],
 ) {
   const refused = refusals(model)
-  return model.changes.flatMap(({ id }) =>
-    refused.get(id) === decision ? [] : [id],
+  return model.changes.flatMap(({ id, undecidable }) =>
+    undecidable === 'missing-property-snapshot' || refused.get(id) === decision
+      ? []
+      : [id],
   )
 }
 

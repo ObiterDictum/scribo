@@ -8,6 +8,7 @@ import { createSyntheticDocx, parseDocx, serialiseDocx } from '@scribo/ooxml'
 import {
   canDecide,
   changesLeftForWord,
+  decidableChanges,
   reviewItems,
   stageDecision,
   type ReviewItem,
@@ -388,6 +389,38 @@ describe('changes that can’t all be decided', () => {
     expect(item && canDecide(item, 'accept')).toBe(false)
     expect(item && canDecide(item, 'reject')).toBe(true)
   })
+
+  it.each([
+    ['accept', ['Kept new', 'Bold', 'Moved']],
+    ['reject', ['Kept ', 'Bold']],
+  ] as const)(
+    'can %s everything beside formatting whose earlier state is missing',
+    async (decision, expected) => {
+      const bytes = await trackedDocx(
+        paragraph(words('Kept ') + ins(1, words('new'))) +
+          paragraph(
+            `<w:r><w:rPr><w:b/><w:rPrChange w:id="2" ${by}><w:pPr/></w:rPrChange></w:rPr><w:t>Bold</w:t></w:r>`,
+          ) +
+          paragraph(`<w:moveTo w:id="3" ${by}>${words('Moved')}</w:moveTo>`) +
+          paragraph(words('End')),
+      )
+      const { model } = await openWorkingCopy(bytes)
+      expect(model.changes.map(({ undecidable }) => undecidable)).toEqual([
+        undefined,
+        'missing-property-snapshot',
+        'unsupported-move',
+      ])
+      const decided = await applyEditBatch(bytes, {
+        decision,
+        changeIds: decidableChanges(model, decision),
+      })
+      const after = (await openWorkingCopy(decided)).model
+      expect(texts(after)).toEqual([...expected, 'End'])
+      expect(after.changes.map(({ undecidable }) => undecidable)).toEqual([
+        'missing-property-snapshot',
+      ])
+    },
+  )
 
   it.each(['accept', 'reject'] as const)(
     'can %s more than one batch when it starts between a row’s two marks',
