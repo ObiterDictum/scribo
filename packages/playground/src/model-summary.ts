@@ -150,9 +150,10 @@ export function summariseDocument(document: OoxmlDocument): DocumentSummary {
     : null
 
   if (!documentStory) warnings.push('No main document story was found.')
-  const undecidable = document.model.changes.filter(
-    (change) => change.undecidable !== undefined,
-  ).length
+  const { changes, undecidableChanges = [] } = document.model
+  const undecidable =
+    changes.filter((change) => change.undecidable !== undefined).length +
+    undecidableChanges.filter(({ changeId }) => changeId === undefined).length
   if (undecidable > 0) {
     warnings.push(
       `${String(undecidable)} tracked change(s) are marked undecidable and were preserved unchanged.`,

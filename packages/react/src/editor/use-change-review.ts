@@ -1,8 +1,11 @@
 import { useMemo, useRef, useState } from 'react'
 import type { ChangeDecision, DocumentModelWire } from '@scribo/contracts'
 import {
+  canDecide,
+  changesLeftForWord,
   reviewItems,
   stageDecision,
+  type ChangesLeft,
   type EditorCaret,
   type EditorState,
   type FormatDrafts,
@@ -36,6 +39,7 @@ type Decision = ChangeDecision['decision']
 
 export type ChangeReview = {
   items: readonly ReviewItem[]
+  left: readonly ChangesLeft[]
   active: ReviewItem | undefined
   /** Why nothing can be decided now. */
   unavailable: string | undefined
@@ -46,10 +50,17 @@ export type ChangeReview = {
 }
 
 const UNDECIDABLE = 'This change can only be decided in Word.'
+const LEFT_FOR_WORD = 'The changes left can only be decided in Word.'
+
+export const onlyInWord = ({ undecidable, refuses }: ReviewItem) =>
+  undecidable || !refuses
+    ? 'This can only be decided in Word.'
+    : `This can only be ${refuses}ed in Word.`
 
 export function useChangeReview(context: ReviewContext): ChangeReview {
   const { model, readOnly, hidden, workingCopy } = context
   const items = useMemo(() => reviewItems(model), [model])
+  const left = useMemo(() => changesLeftForWord(model), [model])
   const [index, setIndex] = useState<number | null>(null)
   const [deciding, setDeciding] = useState(false)
   const latest = useRef(context)
@@ -70,7 +81,9 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
       : !workingCopy
         ? 'Changes can’t be decided here.'
         : items.length === 0
-          ? 'There are no tracked changes.'
+          ? left.length > 0
+            ? LEFT_FOR_WORD
+            : 'There are no tracked changes.'
           : undefined
 
   const goTo = (next: number) => {
@@ -92,11 +105,17 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
     async (chosen: readonly ReviewItem[], decision: Decision) => {
       const start = latest.current
       const changeIds = chosen
-        .filter((item) => !item.undecidable)
+        .filter((item) => canDecide(item, decision))
         .flatMap((item) => item.changeIds)
       if (!start.workingCopy || start.readOnly || deciding) return
-      if (changeIds.length === 0) return
       const first = chosen[0]
+      if (changeIds.length === 0) {
+        if (first)
+          start.onNotice(
+            chosen.length === 1 ? onlyInWord(first) : LEFT_FOR_WORD,
+          )
+        return
+      }
       if (chosen.length === 1 && first) setIndex(items.indexOf(first))
       setDeciding(true)
       try {
@@ -167,10 +186,11 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
     if (active) void decide([active], decision)
   }
   const bulkUnavailable =
-    unavailable ?? (decidable.length === 0 ? UNDECIDABLE : undefined)
+    unavailable ?? (decidable.length === 0 ? LEFT_FOR_WORD : undefined)
 
   return {
     items,
+    left,
     active,
     unavailable: deciding ? 'Working…' : unavailable,
     select: (item) => goTo(items.indexOf(item)),
@@ -179,7 +199,9 @@ export function useChangeReview(context: ReviewContext): ChangeReview {
       ...(unavailable ? { unavailable } : {}),
       ...(bulkUnavailable ? { bulkUnavailable } : {}),
       ...(targetUnavailable ? { targetUnavailable } : {}),
-      undecidableCount: items.length - decidable.length,
+      undecidableCount:
+        items.filter((item) => item.undecidable || item.refuses).length +
+        left.reduce((total, { count }) => total + count, 0),
       canPrevious:
         !hidden &&
         items.length > 0 &&
