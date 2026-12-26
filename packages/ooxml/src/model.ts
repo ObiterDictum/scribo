@@ -162,12 +162,26 @@ export type OoxmlErrorCode =
   | 'comment-export-failed'
   | 'serialisation-failed'
 
+/** Why a paragraph break can't be accepted or rejected as asked. */
+export type ParagraphBreakRefusal =
+  | 'content-control-boundary'
+  | 'no-next-paragraph'
+  | 'section-break'
+  | 'table-cell'
+  | 'undecided-cell-break'
+  | 'undecided-cell-move'
+  | 'undecided-table-row'
+
 export class OoxmlError extends Error {
   readonly code: OoxmlErrorCode
   /** Why a paragraph break could not be decided, when that is the cause. */
-  readonly reason?: string
+  readonly reason?: ParagraphBreakRefusal
 
-  constructor(code: OoxmlErrorCode, detail?: string, reason?: string) {
+  constructor(
+    code: OoxmlErrorCode,
+    detail?: string,
+    reason?: ParagraphBreakRefusal,
+  ) {
     super(detail ?? errorMessage(code))
     this.name = 'OoxmlError'
     this.code = code

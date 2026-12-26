@@ -258,7 +258,20 @@ describe('deciding on changes', () => {
     click(button)
   }
 
-  it('says to decide an added row before the break in front of it', async () => {
+  it.each([
+    [
+      '<w:trPr><w:ins w:id="3" BY/></w:trPr><w:tc><w:p/></w:tc>',
+      'Decide the table row after this paragraph first.',
+    ],
+    [
+      '<w:tc><w:p><w:pPr><w:rPr><w:ins w:id="3" BY/></w:rPr></w:pPr></w:p></w:tc>',
+      'Decide the paragraph break in the table cell first.',
+    ],
+    [
+      '<w:tc><w:p><w:pPr><w:rPr><w:moveTo w:id="3" BY/></w:rPr></w:pPr></w:p></w:tc>',
+      'Decide the move in the table after this first.',
+    ],
+  ])('says what to decide before a break: %s', async (row, message) => {
     const by = 'w:author="Ann" w:date="2026-01-01T00:00:00Z"'
     const zip = await JSZip.loadAsync(
       await createSyntheticDocx(['Goes.', 'Last.']),
@@ -268,7 +281,7 @@ describe('deciding on changes', () => {
       'word/document.xml',
       xml.replace(
         /<w:p>.*?<\/w:p>/u,
-        `<w:p><w:pPr><w:rPr><w:del w:id="1" ${by}/></w:rPr></w:pPr><w:del w:id="2" ${by.replace('Ann', 'Bob')}><w:r><w:delText>Rent</w:delText></w:r></w:del></w:p><w:tbl><w:tr><w:trPr><w:ins w:id="3" ${by.replace('Ann', 'Dan')}/></w:trPr><w:tc><w:p/></w:tc></w:tr></w:tbl>`,
+        `<w:p><w:pPr><w:rPr><w:del w:id="1" ${by}/></w:rPr></w:pPr><w:del w:id="2" ${by.replace('Ann', 'Bob')}><w:r><w:delText>Rent</w:delText></w:r></w:del></w:p><w:tbl><w:tr>${row.replace('BY', by.replace('Ann', 'Dan'))}</w:tr></w:tbl>`,
       ),
     )
     const bytes = await zip.generateAsync({ type: 'uint8array' })
@@ -278,7 +291,7 @@ describe('deciding on changes', () => {
     click(find('[role="toolbar"] [aria-label^="Changes"]'))
     press('Accept')
     await settled(() => /first/u.test(notice() ?? ''))
-    expect(notice()).toBe('Decide the table row after this paragraph first.')
+    expect(notice()).toBe(message)
   })
 
   it('says what an accepted addition leaves, and why a break has to wait', async () => {

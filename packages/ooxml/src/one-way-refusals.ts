@@ -1,11 +1,17 @@
 import type { DocumentUndecidableChange } from '@scribo/contracts'
 
 import { isBare } from './bare-paragraphs'
-import { OoxmlError, type OoxmlDocument, type TrackedChangeNode } from './model'
+import {
+  OoxmlError,
+  type OoxmlDocument,
+  type ParagraphBreakRefusal,
+  type TrackedChangeNode,
+} from './model'
 import { requireEditablePart } from './model-edit-overlay'
 import {
   firstCellParagraph,
   nextBlock,
+  nextParagraph,
   paragraphShell,
 } from './paragraph-mark-joins'
 import { parseXmlElements } from './parts/overlay'
@@ -24,14 +30,9 @@ import {
 
 type Children = ReturnType<typeof childrenByParent>
 type PartRange = Range & { partName: string }
-type Refusal =
-  | 'content-control-boundary'
-  | 'no-next-paragraph'
-  | 'section-break'
-  | 'table-cell'
-  | 'undecided-table-row'
+type Undecided = Pick<TrackedChangeNode, 'range' | 'rowRange'>
 
-const MESSAGES: Record<Refusal, string> = {
+const MESSAGES: Record<ParagraphBreakRefusal, string> = {
   'content-control-boundary':
     'A paragraph can’t be joined to one across the edge of a content control.',
   'no-next-paragraph':
@@ -39,6 +40,10 @@ const MESSAGES: Record<Refusal, string> = {
   'section-break': 'This paragraph ends a section, so it can’t be joined on.',
   'table-cell':
     'The table cell after this paragraph was itself added, deleted or merged.',
+  'undecided-cell-break':
+    'Decide on the paragraph break in the table cell after this one first.',
+  'undecided-cell-move':
+    'Decide on the move in the table after this paragraph first.',
   'undecided-table-row': 'Decide on the table row after this paragraph first.',
 }
 
@@ -84,16 +89,43 @@ const holdsOnlyDeletions = (children: Children, paragraph: XmlElement) =>
     isWord(element, 'moveFrom'),
   )
 
+const pendingMarks = (children: Children, paragraph: XmlElement) => {
+  const { properties } = paragraphShell(children, paragraph)
+  const look = (properties && children.get(properties))?.find((element) =>
+    isWord(element, 'rPr'),
+  )
+  return (look && children.get(look)) ?? []
+}
+
 const CELL_MARKS = ['cellIns', 'cellDel', 'cellMerge']
 
 function whyNotIntoCell(
   children: Children,
   place: XmlElement,
-  undecidedRows: ReadonlySet<number>,
-): Refusal | undefined {
+  breaks: ReadonlySet<number>,
+  removed: ReadonlySet<number>,
+  undecided: readonly Undecided[],
+): ParagraphBreakRefusal | undefined {
+  let last = place
+  for (
+    let next: XmlElement | undefined = place;
+    next;
+    next = breaks.has(last.start)
+      ? nextParagraph(children, last, removed)
+      : undefined
+  )
+    last = next
+  const starts = new Set(undecided.map(({ range }) => range.start))
+  const marks = pendingMarks(children, last).filter(({ start }) =>
+    starts.has(start),
+  )
+  if (marks.some((mark) => isWord(mark, 'moveFrom') || isWord(mark, 'moveTo')))
+    return 'undecided-cell-move'
   const cell = nearestWordAncestor(place, 'tc')
   const row = nearestWordAncestor(place, 'tr')
-  if (row && undecidedRows.has(row.start)) return 'undecided-table-row'
+  if (row && undecided.some(({ rowRange }) => rowRange?.start === row.start))
+    return 'undecided-table-row'
+  if (marks.length > 0) return 'undecided-cell-break'
   const properties =
     cell && children.get(cell)?.find((element) => isWord(element, 'tcPr'))
   return properties &&
@@ -130,12 +162,12 @@ function settleBreaks(
   gone: ReadonlySet<number>,
   isTaken: (element: XmlElement) => boolean,
   action: DecisionAction,
-  undecidedRows: ReadonlySet<number>,
+  undecided: readonly Undecided[],
   chosen: ReadonlySet<number> = new Set(),
 ) {
   const removed = new Set(gone)
   const taken: XmlElement[] = []
-  const refused = new Map<number, Refusal>()
+  const refused = new Map<number, ParagraphBreakRefusal>()
   for (const paragraph of elements
     .filter((element) => isWord(element, 'p') && breaks.has(element.start))
     .reverse()) {
@@ -152,7 +184,13 @@ function settleBreaks(
       const place =
         action === 'accept' && firstCellParagraph(children, paragraph, removed)
       if (place && movesIntoCell(children, paragraph, breaks, removed)) {
-        const reason = whyNotIntoCell(children, place, undecidedRows)
+        const reason = whyNotIntoCell(
+          children,
+          place,
+          breaks,
+          removed,
+          undecided,
+        )
         if (reason) refused.set(paragraph.start, reason)
         continue
       }
@@ -189,22 +227,19 @@ const goneParagraph = (change: TrackedChangeNode, action: DecisionAction) =>
     ? [change.paragraphMarkRange.start]
     : []
 
-function rowsLeftUndecided(
+function leftUndecided(
   document: OoxmlDocument,
   partName: string,
   decided: ReadonlySet<TrackedChangeNode>,
 ) {
   const { replacements } = requireEditablePart(document, partName).overlay
-  return new Set(
-    [...document.trackedChanges.values()].flatMap((change) =>
-      change.rowRange &&
+  return [...document.trackedChanges.values()].filter(
+    (change) =>
       change.partName === partName &&
+      change.wire.kind !== 'property' &&
       !change.absorbed &&
       !decided.has(change) &&
-      !replacements.has(`tracked-change:${change.wire.id}`)
-        ? [change.rowRange.start]
-        : [],
-    ),
+      !replacements.has(`tracked-change:${change.wire.id}`),
   )
 }
 
@@ -242,7 +277,7 @@ export function settleChosenBreaks(
         ]),
         (element) => contentGone(element) !== undefined,
         action,
-        rowsLeftUndecided(document, partName, new Set(own)),
+        leftUndecided(document, partName, new Set(own)),
         new Set(
           chosen.flatMap((range) =>
             range.partName === partName ? [range.start] : [],
@@ -281,6 +316,11 @@ const TAKEN = {
   reject: ['ins', 'moveTo'],
 } as const
 
+const isUndecided = (
+  reason: ParagraphBreakRefusal,
+): reason is Extract<ParagraphBreakRefusal, `undecided-${string}`> =>
+  reason.startsWith('undecided-')
+
 export function markOneWayRefusals(
   elements: readonly XmlElement[],
   changes: readonly TrackedChangeNode[],
@@ -317,11 +357,11 @@ export function markOneWayRefusals(
       ]),
       (element) => TAKEN[action].some((name) => isWord(element, name)),
       action,
-      new Set(),
+      [],
     )
     for (const [start, reason] of refused) {
       const change = breaks.get(start)
-      if (change && reason !== 'undecided-table-row')
+      if (change && !isUndecided(reason))
         change.refused = {
           decision: action,
           reason: reason satisfies DocumentUndecidableChange['reason'],

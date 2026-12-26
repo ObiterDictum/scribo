@@ -64,13 +64,20 @@ const moreToDecide = (count: number) =>
     ? '1 new change needs a decision.'
     : `${String(count)} new changes need a decision.`
 
+const DECIDE_FIRST = {
+  'undecided-cell-break': 'Decide the paragraph break in the table cell first.',
+  'undecided-cell-move': 'Decide the move in the table after this first.',
+  'undecided-table-row': 'Decide the table row after this paragraph first.',
+}
+
 function whyNotDecided(
   error: unknown,
   { changes }: DocumentModelWire,
   changeIds: readonly string[],
 ) {
-  if (error instanceof OoxmlError && error.reason === 'undecided-table-row')
-    return 'Decide the table row after this paragraph first.'
+  const first = error instanceof OoxmlError && error.reason
+  if (first && first in DECIDE_FIRST)
+    return DECIDE_FIRST[first as keyof typeof DECIDE_FIRST]
   const chosen = changes.filter(({ id }) => changeIds.includes(id))
   const waitsForOthers =
     chosen.length > 0 &&

@@ -585,6 +585,41 @@ describe('deletions in front of a table that is itself tracked', () => {
     )
   })
 
+  it.each([
+    ['ins', 'undecided-cell-break', 'accept'],
+    ['del', 'undecided-cell-break', 'reject'],
+    ['moveFrom', 'undecided-cell-move', undefined],
+    ['moveTo', 'undecided-cell-move', undefined],
+  ] as const)(
+    'wait for a pending %s on the break of the paragraph they would join',
+    async (kind, reason, keeps) => {
+      for (const place of [
+        broken(7, run('Cell'), kind, 'Dan'),
+        broken(8, gone(9, 'Old')) + broken(7, run('Cell'), kind, 'Dan'),
+      ]) {
+        const chosen = place.includes('Old') ? [2, 8, 9] : [2]
+        const body = broken(2, words) + rows(row('', place))
+        const document = await open(body)
+        const before = await bodyOf(document)
+        expect(() => decide(document, 'accept', ...chosen)).toThrowError(
+          refusal(reason),
+        )
+        expect(await bodyOf(document)).toBe(before)
+        if (!keeps) continue
+        decide(document, keeps, 7)
+        const decided = await parseDocx(await serialiseDocx(document))
+        decide(decided, 'accept', ...chosen)
+        expect(await bodyOf(decided)).toBe(
+          rows(row('', p(words + run('Cell')))),
+        )
+        if (keeps === 'reject') continue
+        const together = await open(body)
+        decide(together, 'accept', ...chosen, 7)
+        expect(await bodyOf(together)).toBe(await bodyOf(decided))
+      }
+    },
+  )
+
   it('look past a row that goes to the one that takes its place', async () => {
     const document = await open(
       broken(2, words) +
