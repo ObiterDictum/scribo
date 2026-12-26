@@ -127,6 +127,33 @@ describe('a document with its changes hidden', () => {
     expect(stillShown).toBe(0)
   })
 
+  it('keeps a deleted row that accepting would refuse', async () => {
+    const field = (type: string) =>
+      `<w:r><w:fldChar w:fldCharType="${type}"/></w:r>`
+    const body =
+      table(
+        row(cell(paragraph('00000001', words('Kept')))) +
+          row(
+            cell(
+              paragraph(
+                '00000002',
+                words('Half a field') + field('begin') + field('separate'),
+              ),
+            ),
+            `<w:del w:id="5" ${by}/>`,
+          ) +
+          row(
+            cell(paragraph('00000003', words('Gone'))),
+            `<w:del w:id="6" ${by}/>`,
+          ),
+      ) + paragraph('00000004', words('After') + field('end'))
+    expect(await reading(body)).toEqual({
+      texts: ['Kept', 'Half a field', 'After'],
+      hidden: 1,
+      stillShown: 1,
+    })
+  })
+
   it('leaves out what one person deleted from another’s addition', async () => {
     const { model } = await clean(
       paragraph(

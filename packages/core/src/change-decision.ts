@@ -1,6 +1,7 @@
-import type { ChangeDecision } from '@scribo/contracts'
+import type { ChangeDecision, DocumentChangeWire } from '@scribo/contracts'
 import {
   applyDocumentEdits,
+  bareParagraphIds,
   decideTrackedChanges,
   movesAsEdits,
   OoxmlError,
@@ -10,12 +11,25 @@ import {
   type OoxmlDocument,
 } from '@scribo/ooxml'
 
-/** A paragraph that a decision took all the words from goes with them. */
+function takesContent(
+  change: DocumentChangeWire,
+  decision: ChangeDecision['decision'],
+) {
+  if (change.kind === 'property') return false
+  const added =
+    change.kind === 'insert' ||
+    (change.kind === 'move' && change.direction === 'to')
+  return added === (decision === 'reject')
+}
+
+/** A paragraph that a decision took everything from goes with it. */
 function removeEmptied(document: OoxmlDocument, touched: ReadonlySet<string>) {
+  if (touched.size === 0) return
   const inTables = tableParagraphIds(document)
+  const bare = bareParagraphIds(document)
   for (const story of document.model.stories) {
     const emptied = story.paragraphs.filter(
-      ({ id, runs }) => touched.has(id) && runs.length === 0,
+      ({ id }) => touched.has(id) && bare.has(id),
     )
     for (const paragraph of emptied) {
       if (
@@ -56,12 +70,16 @@ export async function applyChangeDecision(
     document = await parseDocx(await serialiseDocx(saved))
   }
   const ids = new Set(changeIds)
+  const elsewhere = new Set(
+    document.model.changeSubjects?.map(({ changeId }) => changeId),
+  )
   const touched = new Set(
     document.model.changes
       .filter(
         (change) =>
           ids.has(change.id) &&
-          change.kind !== 'property' &&
+          takesContent(change, decision) &&
+          !elsewhere.has(change.id) &&
           change.paragraphId,
       )
       .map((change) => change.paragraphId ?? ''),

@@ -3,13 +3,13 @@ import {
   type DocumentModelWire,
 } from '@scribo/contracts'
 import {
-  acceptTablesAndFormatting,
+  acceptCellsAndFormatting,
   OoxmlError,
   parseDocx,
   serialiseDocx,
 } from '@scribo/ooxml'
 
-import { reviewItems, sameChanges } from './change-review'
+import { decidableChanges, reviewItems, sameChanges } from './change-review'
 import {
   keptParagraph,
   paragraphAfterStage,
@@ -62,7 +62,8 @@ function changesOnPage(model: DocumentModelWire) {
   )
   // An empty last paragraph has to stay, and there is nothing in it to see.
   return reviewItems(model).filter(
-    ({ text, paragraphId }) => text !== '' || filled.has(paragraphId ?? ''),
+    ({ text, paragraphId, subject }) =>
+      text !== '' || subject === 'table-row' || filled.has(paragraphId ?? ''),
   ).length
 }
 
@@ -77,7 +78,7 @@ export async function cleanCopy(
   const bytes = await applyEditBatch(saved, typed)
   const document = await parseDocx(bytes)
   const before = document.model
-  const cells = acceptTablesAndFormatting(document)
+  const cells = acceptCellsAndFormatting(document)
   let copy: Copy = { bytes, model: before }
   if (cells.changed) {
     const without = await serialiseDocx(document)
@@ -85,16 +86,15 @@ export async function cleanCopy(
   }
   // A deletion inside somebody else's addition is only found once that is in.
   for (;;) {
-    const next = await accept(
-      copy,
-      copy.model.changes.map(({ id }) => id),
-    )
+    const next = await accept(copy, decidableChanges(copy.model, 'accept'))
     if (next === copy) break
     copy = next
   }
-  const all =
-    reviewItems(before).length + cells.deletedCells + cells.mergedCells
-  const stillShown = changesOnPage(copy.model) + cells.mergedCells
+  const mergedCells = (copy.model.undecidableChanges ?? []).filter(
+    ({ elementName }) => elementName === 'cellMerge',
+  ).length
+  const all = reviewItems(before).length + cells.deletedCells + mergedCells
+  const stillShown = changesOnPage(copy.model) + mergedCells
   return {
     model: copy.model,
     before,

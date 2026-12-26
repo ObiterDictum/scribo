@@ -9,6 +9,7 @@ import {
   type DocumentStoryKind,
   type DocumentStoryWire,
   type DocumentTextRunWire,
+  type DocumentUndecidableChange,
 } from '@scribo/contracts'
 
 import {
@@ -22,8 +23,10 @@ import type {
   TextRunAnchor,
   TrackedChangeNode,
 } from '../model'
+import { markOneWayRefusals } from '../one-way-refusals'
 import { withoutTrackedParagraphProperties } from '../tracked-history'
 import { decodeXmlReferences } from '../xml-lexemes'
+import { unlistedChange } from './change-subjects'
 import { resolveMoveRanges } from './move-ranges'
 import { elementFragment, parseXmlElements } from './overlay'
 import {
@@ -53,6 +56,7 @@ export type ParsedStory = {
   anchors: TextRunAnchor[]
   paragraphAnchors: ParagraphAnchor[]
   trackedChanges: TrackedChangeNode[]
+  unlistedChanges: DocumentUndecidableChange[]
 }
 
 export function parseStory(
@@ -107,6 +111,8 @@ export function parseStory(
       ),
     )
 
+  markOneWayRefusals(elements, trackedChanges)
+
   const { fields, unanchoredFieldParagraphIds } = storyFields(
     source,
     elements,
@@ -128,6 +134,12 @@ export function parseStory(
     anchors,
     paragraphAnchors,
     trackedChanges,
+    unlistedChanges: elements.flatMap((element) => {
+      const change = index.inTrackedChange(element)
+        ? undefined
+        : unlistedChange(partName, element)
+      return change ? [change] : []
+    }),
   }
 }
 

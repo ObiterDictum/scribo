@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
-import type { ReviewItem } from '@scribo/core'
+import { canDecide, type ChangesLeft, type ReviewItem } from '@scribo/core'
 
-import type { ChangeReview } from './use-change-review'
+import { onlyInWord, type ChangeReview } from './use-change-review'
 
 const KINDS: Record<ReviewItem['kind'], string> = {
   added: 'added',
@@ -11,7 +11,34 @@ const KINDS: Record<ReviewItem['kind'], string> = {
   formatted: 'changed the formatting of',
 }
 
+const SUBJECTS: Record<NonNullable<ReviewItem['subject']>, string> = {
+  'table-row': 'A table row',
+  'paragraph-numbering': 'Paragraph numbering',
+  equation: 'Part of an equation',
+  properties: 'Formatting',
+}
+
+const LEFT: Record<ChangesLeft['reason'], string> = {
+  'table-cell': 'Table cells',
+  'table-formatting': 'Table formatting',
+  'section-formatting': 'Section formatting',
+  'paragraph-numbering': 'Paragraph numbering',
+  'custom-xml': 'Custom XML',
+  equation: 'Part of an equation',
+  'unsupported-place': 'Formatting',
+  'content-control-boundary': 'A paragraph break',
+  'no-next-paragraph': 'A paragraph break',
+  'section-break': 'A section break',
+}
+
 function Words({ item }: { item: ReviewItem }) {
+  if (item.subject)
+    return (
+      <>
+        {SUBJECTS[item.subject]}
+        {item.subjectText ? `: ${item.subjectText}` : null}
+      </>
+    )
   if (item.kind === 'deleted')
     return item.text ? <del>{item.text}</del> : <>A paragraph break</>
   return (
@@ -28,13 +55,14 @@ function Words({ item }: { item: ReviewItem }) {
 
 /** Every tracked change, to look at and decide on one at a time or together. */
 export function ChangesPanel({ review }: { review: ChangeReview }) {
-  const { items, active, unavailable } = review
+  const { items, left, active, unavailable } = review
   const row = useRef<HTMLLIElement | null>(null)
   const activeId = active?.id
   useEffect(() => {
     if (activeId) row.current?.scrollIntoView({ block: 'nearest' })
   }, [activeId])
-  const decidable = items.some((item) => !item.undecidable)
+  const some = (decision: 'accept' | 'reject') =>
+    items.some((item) => canDecide(item, decision))
   const button = (
     label: string,
     chosen: readonly ReviewItem[],
@@ -55,14 +83,10 @@ export function ChangesPanel({ review }: { review: ChangeReview }) {
     <section className="scribo-changes-panel" aria-label="Tracked changes">
       <div className="scribo-changes-head">
         <h2 className="text-item text-ink">Tracked changes</h2>
-        {decidable ? (
-          <>
-            {button('Accept all', items, 'accept')}
-            {button('Reject all', items, 'reject')}
-          </>
-        ) : null}
+        {some('accept') ? button('Accept all', items, 'accept') : null}
+        {some('reject') ? button('Reject all', items, 'reject') : null}
       </div>
-      {items.length === 0 ? (
+      {items.length === 0 && left.length === 0 ? (
         <p className="px-4 py-3 text-caption text-muted">
           There are no tracked changes.
         </p>
@@ -89,16 +113,35 @@ export function ChangesPanel({ review }: { review: ChangeReview }) {
                 </span>
               </button>
               <div className="scribo-change-actions">
-                {item.undecidable ? (
+                {canDecide(item, 'accept')
+                  ? button('Accept', [item], 'accept')
+                  : null}
+                {canDecide(item, 'reject')
+                  ? button('Reject', [item], 'reject')
+                  : null}
+                {item.undecidable || item.refuses ? (
                   <span className="text-caption text-muted">
-                    This can only be decided in Word.
+                    {onlyInWord(item)}
                   </span>
-                ) : (
-                  <>
-                    {button('Accept', [item], 'accept')}
-                    {button('Reject', [item], 'reject')}
-                  </>
-                )}
+                ) : null}
+              </div>
+            </li>
+          ))}
+          {left.map(({ reason, author, count }) => (
+            <li key={`${reason}:${author ?? ''}`} className="scribo-change">
+              <div className="scribo-change-row text-caption">
+                <span className="scribo-change-who">
+                  {author ?? 'Unknown author'} changed
+                </span>
+                <span className="scribo-change-words">
+                  {LEFT[reason]}
+                  {count > 1 ? ` (${String(count)} changes)` : null}
+                </span>
+              </div>
+              <div className="scribo-change-actions">
+                <span className="text-caption text-muted">
+                  This can only be decided in Word.
+                </span>
               </div>
             </li>
           ))}

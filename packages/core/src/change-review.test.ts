@@ -5,7 +5,14 @@ import type {
 } from '@scribo/contracts'
 import { createSyntheticDocx, parseDocx, serialiseDocx } from '@scribo/ooxml'
 
-import { reviewItems, stageDecision, type ReviewItem } from './change-review'
+import {
+  canDecide,
+  changesLeftForWord,
+  decidableChanges,
+  reviewItems,
+  stageDecision,
+  type ReviewItem,
+} from './change-review'
 import { emptyFormatDrafts } from './document-format-types'
 import { documentStory } from './document-model-text'
 import { emptyEditorState, holdsTrackedChanges } from './document-word-edits'
@@ -16,6 +23,7 @@ import {
   type EditBatch,
   type WorkingCopy,
 } from './document-working-copy'
+import { trackedDocx } from './tracked-docx-test-support'
 
 const tracked = { author: 'Ann', date: '2026-01-01T00:00:00.000Z' }
 
@@ -282,6 +290,185 @@ describe('changes in a document with a table', () => {
       'Before.',
       '',
       'After.',
+    ])
+  })
+})
+
+describe('tracked rows', () => {
+  const by = 'w:author="Alice" w:date="2026-01-01T00:00:00Z"'
+  const paragraph = (id: string, inner: string) =>
+    `<w:p w14:paraId="${id}">${inner}</w:p>`
+  const row = (id: string, text: string, properties: string) =>
+    `<w:tr><w:trPr>${properties}</w:trPr><w:tc><w:tcPr/>${paragraph(id, `<w:r><w:t>${text}</w:t></w:r>`)}</w:tc></w:tr>`
+  const open = async () =>
+    openWorkingCopy(
+      await trackedDocx(
+        `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol/></w:tblGrid>${
+          row('00000001', 'Kept', '') +
+          row('00000002', 'Old', `<w:del w:id="1" ${by}/>`) +
+          row('00000003', 'New', `<w:ins w:id="2" ${by}/>`)
+        }</w:tbl>${paragraph('00000004', `<w:ins w:id="3" ${by}><w:r><w:t>After</w:t></w:r></w:ins>`)}`,
+      ),
+    )
+
+  it('are named as rows, each on its own', async () => {
+    const { model } = await open()
+    expect(
+      reviewItems(model).map(({ kind, text, subject, subjectText }) => [
+        kind,
+        text,
+        subject,
+        subjectText,
+      ]),
+    ).toEqual([
+      ['deleted', '', 'table-row', 'Old'],
+      ['added', '', 'table-row', 'New'],
+      ['added', 'After', undefined, undefined],
+    ])
+  })
+
+  it('go or stay with what was decided, one at a time or together', async () => {
+    const start = await open()
+    expect(texts(await decide(start, 'accept'))).toEqual([
+      'Kept',
+      'New',
+      'After',
+    ])
+    expect(texts(await decide(start, 'reject'))?.slice(0, 2)).toEqual([
+      'Kept',
+      'Old',
+    ])
+    const accepted = await decide(start, 'accept', ([first]) =>
+      first ? [first] : [],
+    )
+    expect(texts(accepted)).toEqual(['Kept', 'New', ''])
+    expect(reviewItems(accepted)).toHaveLength(2)
+    expect(texts(start.model)).toEqual(['Kept', 'Old', 'New', ''])
+  })
+})
+
+describe('changes that can’t all be decided', () => {
+  const by = 'w:author="Bob" w:date="2026-01-01T00:00:00Z"'
+  const words = (text: string) => `<w:r><w:t>${text}</w:t></w:r>`
+  const paragraph = (inner: string) => `<w:p>${inner}</w:p>`
+  const cell = (text: string, properties = '') =>
+    `<w:tc><w:tcPr>${properties}</w:tcPr>${paragraph(words(text))}</w:tc>`
+  const row = (cells: string, marks = '') =>
+    `<w:tr><w:trPr>${marks}</w:trPr>${cells}</w:tr>`
+  const table = (...rows: string[]) => `<w:tbl>${rows.join('')}</w:tbl>`
+  const del = (id: number) => `<w:del w:id="${id}" ${by}/>`
+  const ins = (id: number, inner = '') =>
+    inner
+      ? `<w:ins w:id="${id}" ${by}>${inner}</w:ins>`
+      : `<w:ins w:id="${id}" ${by}/>`
+  const open = async (body: string) => openWorkingCopy(await trackedDocx(body))
+
+  it('still lists the deleted cell once every other change is accepted', async () => {
+    const copy = await open(
+      table(
+        row(cell('Kept') + cell('Cell', `<w:cellDel w:id="1" ${by}/>`)),
+        row(cell('Gone') + cell('Too'), del(2)),
+      ) + paragraph(''),
+    )
+    const model = await decide(copy, 'accept')
+    expect(texts(model)).toEqual(['Kept', 'Cell', ''])
+    expect(reviewItems(model)).toEqual([])
+    expect(changesLeftForWord(model)).toEqual([
+      { reason: 'table-cell', author: 'Bob', count: 1 },
+    ])
+  })
+
+  it('says which decision a paragraph break before a table refuses', async () => {
+    const { model } = await open(
+      `<w:p><w:pPr><w:rPr>${del(1)}</w:rPr></w:pPr>${words('A')}</w:p>` +
+        table(row(cell('B'))) +
+        paragraph(''),
+    )
+    const [item] = reviewItems(model)
+    expect(item).toMatchObject({ undecidable: false, refuses: 'accept' })
+    expect(item && canDecide(item, 'accept')).toBe(false)
+    expect(item && canDecide(item, 'reject')).toBe(true)
+  })
+
+  it.each([
+    ['accept', ['Kept new', 'Bold', 'Moved']],
+    ['reject', ['Kept ', 'Bold']],
+  ] as const)(
+    'can %s everything beside formatting whose earlier state is missing',
+    async (decision, expected) => {
+      const bytes = await trackedDocx(
+        paragraph(words('Kept ') + ins(1, words('new'))) +
+          paragraph(
+            `<w:r><w:rPr><w:b/><w:rPrChange w:id="2" ${by}><w:pPr/></w:rPrChange></w:rPr><w:t>Bold</w:t></w:r>`,
+          ) +
+          paragraph(`<w:moveTo w:id="3" ${by}>${words('Moved')}</w:moveTo>`) +
+          paragraph(words('End')),
+      )
+      const { model } = await openWorkingCopy(bytes)
+      expect(model.changes.map(({ undecidable }) => undecidable)).toEqual([
+        undefined,
+        'missing-property-snapshot',
+        'unsupported-move',
+      ])
+      const decided = await applyEditBatch(bytes, {
+        decision,
+        changeIds: decidableChanges(model, decision),
+      })
+      const after = (await openWorkingCopy(decided)).model
+      expect(texts(after)).toEqual([...expected, 'End'])
+      expect(after.changes.map(({ undecidable }) => undecidable)).toEqual([
+        'missing-property-snapshot',
+      ])
+    },
+  )
+
+  it.each(['accept', 'reject'] as const)(
+    'can %s more than one batch when it starts between a row’s two marks',
+    async (decision) => {
+      const others = Array.from({ length: 499 }, (_, index) =>
+        paragraph(words('K') + ins(index + 10, words('+'))),
+      ).join('')
+      const copy = await open(
+        table(
+          row(cell('Kept')),
+          row(cell('Gone'), ins(1) + `<w:del w:id="2" ${by}/>`),
+        ) + others,
+      )
+      expect(copy.model.changes).toHaveLength(501)
+      const model = await decide(copy, decision)
+      expect(model.changes).toEqual([])
+      expect(texts(model)?.slice(0, 2)).toEqual([
+        'Kept',
+        decision === 'accept' ? 'K+' : 'K',
+      ])
+    },
+  )
+
+  it('keeps rows apart from what is beside them in the same paragraph', async () => {
+    const box = (...rows: string[]) =>
+      `<w:r><w:pict><w:txbxContent>${table(...rows, row(cell('Kept')))}${paragraph('')}</w:txbxContent></w:pict></w:r>`
+    const { model } = await open(
+      paragraph(
+        `<w:pPr><w:rPr>${del(9)}</w:rPr></w:pPr>` +
+          box(row(cell('One'), del(1)), row(cell('Two'), del(2))) +
+          `<w:del w:id="3" ${by}><w:r><w:delText>words</w:delText></w:r></w:del>` +
+          box(row(cell('Three'), del(4))),
+      ),
+    )
+    expect(
+      new Set(model.changes.map(({ paragraphId }) => paragraphId)).size,
+    ).toBe(1)
+    expect(
+      reviewItems(model).map(({ text, subjectText, changeIds }) => [
+        subjectText ?? text,
+        changeIds.length,
+      ]),
+    ).toEqual([
+      ['', 1],
+      ['One', 1],
+      ['Two', 1],
+      ['words', 1],
+      ['Three', 1],
     ])
   })
 })

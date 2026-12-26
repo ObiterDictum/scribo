@@ -217,6 +217,44 @@ export const documentChangeWireSchema = z.discriminatedUnion('elementName', [
 ])
 export type DocumentChangeWire = z.infer<typeof documentChangeWireSchema>
 
+export const documentChangeSubjectSchema = z.object({
+  changeId: z.string().min(1),
+  subject: z.enum([
+    'table-row',
+    'paragraph-numbering',
+    'equation',
+    'properties',
+  ]),
+  rowChangeIds: z.array(z.string().min(1)).optional(),
+  text: z.string().optional(),
+})
+export type DocumentChangeSubject = z.infer<typeof documentChangeSubjectSchema>
+
+export const documentUndecidableChangeSchema = z.object({
+  changeId: z.string().min(1).optional(),
+  storyPartName: z.string().min(1),
+  elementName: z.string().min(1),
+  reason: z.enum([
+    'table-cell',
+    'table-formatting',
+    'section-formatting',
+    'paragraph-numbering',
+    'custom-xml',
+    'equation',
+    'unsupported-place',
+    'content-control-boundary',
+    'no-next-paragraph',
+    'section-break',
+  ]),
+  decision: z.enum(['accept', 'reject']).optional(),
+  ooxmlId: z.string().optional(),
+  author: z.string().optional(),
+  date: z.string().optional(),
+})
+export type DocumentUndecidableChange = z.infer<
+  typeof documentUndecidableChangeSchema
+>
+
 export const documentModelWireSchema = z.object({
   version: z.literal(1),
   stories: z.array(documentStoryWireSchema),
@@ -225,6 +263,8 @@ export const documentModelWireSchema = z.object({
   relationships: z.array(documentRelationshipWireSchema),
   preservedXmlFragments: z.array(preservedDocumentXmlFragmentSchema),
   changes: z.array(documentChangeWireSchema).default([]),
+  changeSubjects: z.array(documentChangeSubjectSchema).optional(),
+  undecidableChanges: z.array(documentUndecidableChangeSchema).optional(),
   trackRevisions: z.boolean(),
   defaultTabStopTwips: z.number().int().positive().optional(),
   comments: z.array(documentImportedCommentSchema),

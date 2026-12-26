@@ -23,6 +23,7 @@ type FragmentElement = {
     end: number
   }
   qualifiedName?: string
+  restoredName?: string
 }
 export type XmlOverlay = {
   source: string
@@ -145,7 +146,9 @@ export function renameFragmentElements(
   elements: readonly FragmentElement[],
   localName: string,
 ) {
-  const replacementGroups = elements.map(({ range, qualifiedName }) => {
+  const replacementGroups = elements.map((element) => {
+    const { range, qualifiedName } = element
+    const name = element.restoredName ?? localName
     const openingStart = range.start - fragmentStart
     const openingEnd = range.startTagEnd - fragmentStart
     const opening = fragment.slice(openingStart, openingEnd)
@@ -157,14 +160,14 @@ export function renameFragmentElements(
       {
         start: openingStart,
         end: openingEnd,
-        value: opening.replace(sourceName, `${prefix}${localName}`),
+        value: opening.replace(sourceName, `${prefix}${name}`),
       },
       ...(range.endTagStart < range.end
         ? [
             {
               start: range.endTagStart - fragmentStart,
               end: range.end - fragmentStart,
-              value: `</${prefix}${localName}>`,
+              value: `</${prefix}${name}>`,
             },
           ]
         : []),

@@ -1,10 +1,12 @@
 import {
   documentEditOperationSchema,
   normaliseEditText,
+  type DocumentChangeSubject,
   type DocumentChangeWire,
   type DocumentModelWire,
   type DocumentParagraphWire,
   type DocumentTextRunWire,
+  type DocumentUndecidableChange,
 } from '@scribo/contracts'
 
 import type { XmlOverlay } from './parts/overlay'
@@ -30,7 +32,17 @@ export type TrackedChangeNode = {
   validMoveCounterpart: boolean
   moveGroup?: string
   moveMarkers?: XmlElementRange[]
-  deletedTextElements: { range: XmlElementRange; qualifiedName: string }[]
+  deletedTextElements: {
+    range: XmlElementRange
+    qualifiedName: string
+    restoredName: string
+  }[]
+  subject?: DocumentChangeSubject['subject']
+  rowRange?: XmlElementRange
+  rowText?: string
+  rowRemoved?: boolean
+  refused?: Required<Pick<DocumentUndecidableChange, 'decision' | 'reason'>>
+  numberingRange?: XmlElementRange
   /** The paragraph a deleted mark ends, when nothing in it survives. */
   paragraphMarkRange?: XmlElementRange
   /** The paragraph a deleted mark ends, when its content must be kept. */
@@ -41,7 +53,7 @@ export type TrackedChangeNode = {
   lookRange?: { start: number; end: number }
   /** Moved by a paragraph join, so its range is stale until a new parse. */
   relocated?: boolean
-  absorbed?: boolean
+  absorbed?: 'accept' | 'reject'
 }
 
 export type SourcePart = {
