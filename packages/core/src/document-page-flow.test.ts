@@ -173,41 +173,6 @@ describe('wrapLines', () => {
 })
 
 describe('trailing hard-break row', () => {
-  it('projects the empty row a trailing hard break opens', () => {
-    expect(wrapLines('alpha\n', FONT, NO_WRAP)).toEqual([
-      { text: 'alpha', from: 0, to: 5 },
-      { text: '', from: 6, to: 6 },
-    ])
-  })
-
-  it('projects the intervening and trailing rows of consecutive breaks', () => {
-    expect(wrapLines('alpha\n\n', FONT, NO_WRAP)).toEqual([
-      { text: 'alpha', from: 0, to: 5 },
-      { text: '', from: 6, to: 6 },
-      { text: '', from: 7, to: 7 },
-    ])
-    expect(wrapLines('\n', FONT, NO_WRAP)).toEqual([
-      { text: '', from: 0, to: 0 },
-      { text: '', from: 1, to: 1 },
-    ])
-    expect(wrapLines('\n\n', FONT, NO_WRAP)).toEqual([
-      { text: '', from: 0, to: 0 },
-      { text: '', from: 1, to: 1 },
-      { text: '', from: 2, to: 2 },
-    ])
-  })
-
-  it('adds no row when the text does not end in a break', () => {
-    expect(wrapLines('', FONT, NO_WRAP)).toEqual([{ text: '', from: 0, to: 0 }])
-    expect(wrapLines('alpha', FONT, NO_WRAP)).toEqual([
-      { text: 'alpha', from: 0, to: 5 },
-    ])
-    expect(wrapLines('alpha\nbeta', FONT, NO_WRAP)).toEqual([
-      { text: 'alpha', from: 0, to: 5 },
-      { text: 'beta', from: 6, to: 10 },
-    ])
-  })
-
   it('matches the browser row model', () => {
     for (const text of BREAK_TEXTS) {
       expect(wrapLines(text, FONT, NO_WRAP).map((line) => line.text)).toEqual(

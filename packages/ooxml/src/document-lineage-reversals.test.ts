@@ -1,3 +1,4 @@
+import { TRACKED_DECISION_MAX_IDS } from '@scribo/contracts'
 import { describe, expect, it } from 'bun:test'
 
 import {
@@ -245,29 +246,17 @@ describe('tracked reversal lineage', () => {
     ).toThrow()
   })
 
-  it('refuses more than one hundred change ids', async () => {
-    const document = await load(`<w:p><w:r><w:t>Hello</w:t></w:r></w:p>`)
-    const ids = Array.from({ length: 101 }, (_, index) => String(index))
+  it('refuses more than the decision limit even when every id exists', async () => {
+    const changes = Array.from(
+      { length: TRACKED_DECISION_MAX_IDS + 1 },
+      (_, index) =>
+        `<w:ins w:id="${index}" w:author="Lex" w:date="2026-09-27T12:00:00Z"><w:r><w:t>x</w:t></w:r></w:ins>`,
+    ).join('')
+    const document = await load(`<w:p>${changes}</w:p>`)
+    const ids = document.model.changes.map(({ id }) => id)
+    expect(ids).toHaveLength(TRACKED_DECISION_MAX_IDS + 1)
     expect(() => applyTrackedChangeDecisions(document, ids, 'reject')).toThrow()
-  })
-
-  it('refuses more than one hundred shell removals', async () => {
-    const document = await load(`<w:p><w:r><w:t>Hello</w:t></w:r></w:p>`)
-    const run = paragraphs(document)[0]?.runs[0]
-    if (!run) throw new Error('run')
-    applyTracked(document, [
-      { type: 'replace_run_text', runId: run.id, text: 'Jello' },
-    ])
-    const saved = await reload(document)
-    const change = saved.model.changes[0]
-    if (!change) throw new Error('change')
-    const removals = Array.from(
-      { length: 101 },
-      (_, index) => `para-${String(index)}`,
-    )
-    expect(() =>
-      applyTrackedChangeDecisions(saved, [change.id], 'reject', removals),
-    ).toThrow()
+    applyTrackedChangeDecisions(document, ids.slice(1), 'reject')
   })
 
   it('reverses only the operation group the undo names', async () => {

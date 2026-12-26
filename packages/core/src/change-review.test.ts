@@ -485,7 +485,9 @@ describe('changes that can’t all be decided', () => {
       const whole = outcome(
         await decide(await open(body + others(1)), decision),
       )
-      for (let count = 494; count <= 500; count += 1)
+      // Leave six, four, two or no slots in the first batch. These cover
+      // the distinct splits between the row, the breaks and their words.
+      for (const count of [494, 496, 498, 500])
         expect([
           count,
           outcome(await decide(await open(body + others(count)), decision)),

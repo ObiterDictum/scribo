@@ -8,8 +8,12 @@ on:
   pull_request:
 
 jobs:
-  checks:
-    name: Checks
+  verify:
+    name: ${{ matrix.task }}
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [Test, Validate and build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +34,15 @@ jobs:
           restore-keys: |
             bun-${{ runner.os }}-
 
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Test
+        if: matrix.task == 'Test'
+        run: bun run test
+
       - name: Cache Playwright Chromium
+        if: matrix.task == 'Validate and build'
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
@@ -38,25 +50,24 @@ jobs:
           restore-keys: |
             playwright-${{ runner.os }}-
 
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
       - name: Install Playwright Chromium
-        run: bunx playwright install --with-deps chromium
+        if: matrix.task == 'Validate and build'
+        run: bunx playwright install --with-deps --no-shell chromium
 
       - name: Typecheck
+        if: matrix.task == 'Validate and build'
         run: bun run typecheck
 
       - name: Lint
+        if: matrix.task == 'Validate and build'
         run: bun run lint
 
       - name: Format check
+        if: matrix.task == 'Validate and build'
         run: bun run format:check
 
-      - name: Test
-        run: bun run test
-
       - name: Ribbon Chromium layout test
+        if: matrix.task == 'Validate and build'
         env:
           SCRIBO_CHROMIUM: '1'
           SCRIBO_REQUIRE_CHROMIUM: '1'
@@ -65,4 +76,14 @@ jobs:
           bun test --isolate --preload ../../scripts/test/vitest-compat.ts src/editor/editor-ribbon-layout.test.ts
 
       - name: Build
+        if: matrix.task == 'Validate and build'
         run: bun run build
+
+  checks:
+    name: Checks
+    needs: verify
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both jobs to pass
+        run: test "${{ needs.verify.result }}" = success

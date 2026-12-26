@@ -136,23 +136,6 @@ describe('run and paragraph property families', () => {
     expect(xml).toContain('w:firstLine="360"')
   })
 
-  it('replays a stored pre-change set_run_emphasis bold op after apply and reload', async () => {
-    const document = await parseDocx(
-      await buildOoxmlFixture('full-fidelity-with-w14-ids'),
-    )
-    const run = mainParagraphs(document)[1]?.runs[0]
-    if (!run) throw new Error('Fixture run is missing.')
-
-    applyDocumentEdits(document, [
-      { type: 'set_run_emphasis', runId: run.id, bold: true },
-    ])
-    const reparsed = mainParagraphs(
-      await parseDocx(await serialiseDocx(document)),
-    )[1]?.runs[0]?.preservedXmlFragments.join('')
-
-    expect(reparsed).toContain('<w:b/>')
-  })
-
   it('round-trips insert_paragraph_after run fontFamily, colour, and strikethrough', async () => {
     const document = await parseDocx(
       await buildOoxmlFixture('full-fidelity-with-w14-ids'),

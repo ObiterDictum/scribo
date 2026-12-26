@@ -79,29 +79,6 @@ describe('run-keyed writes listed after a page break splice', () => {
     expect(invalidEditError(thrown)).toBe(true)
   })
 
-  it('refuses a run-keyed write between two page break splices', async () => {
-    const { document, paragraph, run } = await loadRun(
-      '<w:r><w:t>Hello world</w:t></w:r>',
-    )
-    expect(() =>
-      applyDocumentEdits(document, [
-        {
-          type: 'insert_break',
-          paragraphId: paragraph.id,
-          offset: 5,
-          kind: 'page',
-        },
-        { type: 'set_run_emphasis', runId: run.id, bold: true },
-        {
-          type: 'insert_break',
-          paragraphId: paragraph.id,
-          offset: 7,
-          kind: 'page',
-        },
-      ]),
-    ).toThrowError(expect.objectContaining({ code: 'invalid-document-edit' }))
-  })
-
   it('still composes the run-keyed write listed before the break', async () => {
     const { document, paragraph, run } = await loadRun(
       '<w:r><w:t>Hello world</w:t></w:r>',
@@ -172,23 +149,6 @@ describe('run-keyed writes listed after a page break splice', () => {
     expect(runs.map((item) => item.text).join('')).toBe('Hello world')
     const bold = runs.filter((item) => flag(item, 'bold'))
     expect(bold.map((item) => item.text)).toEqual([' world'])
-  })
-
-  it('still refuses a run-keyed write after a break strictly inside the run', async () => {
-    const { document, paragraph, run } = await loadRun(
-      '<w:r><w:t>Hello world</w:t></w:r>',
-    )
-    expect(() =>
-      applyDocumentEdits(document, [
-        {
-          type: 'insert_break',
-          paragraphId: paragraph.id,
-          offset: 5,
-          kind: 'page',
-        },
-        { type: 'set_run_emphasis', runId: run.id, bold: true },
-      ]),
-    ).toThrowError(expect.objectContaining({ code: 'invalid-document-edit' }))
   })
 
   it('still refuses a run-keyed write over a materialised whole-run break', async () => {

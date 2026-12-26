@@ -275,16 +275,14 @@ describe('share-safe r4: lexical emitter', () => {
     ).rejects.toThrow()
   })
 
-  it('20k-deep nesting terminates', async () => {
+  it('rejects a document nested 20,000 levels deep', async () => {
     const depth = 20000
     const open = '<w:p>'.repeat(depth)
     const close = '</w:p>'.repeat(depth)
     const spec: ProbeSpec = { body: `${open}<w:r><w:t>x</w:t></w:r>${close}` }
-    const result: Awaited<ReturnType<typeof outputParts>> | Error =
-      await outputParts(spec).catch((error: unknown) => error as Error)
-    if (!(result instanceof Error)) {
-      expect(result.parts.get('word/document.xml')).toContain('x')
-    }
+    await expect(outputParts(spec)).rejects.toMatchObject({
+      code: 'invalid-xml-part',
+    })
   })
 })
 

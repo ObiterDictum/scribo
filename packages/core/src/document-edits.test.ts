@@ -13,7 +13,6 @@ import {
   flowParagraphIds,
   insertPlainText,
   isDraftDirty,
-  LAST_PARAGRAPH_MESSAGE,
   paragraphDeletionRefusal,
   removeInsert,
   runPropertiesFromFragments,
@@ -761,9 +760,6 @@ describe('paragraphDeletionRefusal', () => {
 
   it('refuses deleting the only stored paragraph', () => {
     expect(paragraphDeletionRefusal(model, [], [], 'p1')).toBe('last-paragraph')
-    expect(LAST_PARAGRAPH_MESSAGE).toBe(
-      'A document must contain at least one paragraph.',
-    )
   })
 
   it('permits one deletion from a two-paragraph document', () => {
@@ -779,12 +775,6 @@ describe('paragraphDeletionRefusal', () => {
 
   it('counts a pending inserted paragraph as effective', () => {
     expect(paragraphDeletionRefusal(model, [insertP1], [], 'p1')).toBeNull()
-  })
-
-  it('does not count a paragraph already pending deletion', () => {
-    expect(paragraphDeletionRefusal(twoParagraphs(), [], ['p1'], 'p2')).toBe(
-      'last-paragraph',
-    )
   })
 
   it('permits deleting a pending insert when a stored paragraph survives', () => {

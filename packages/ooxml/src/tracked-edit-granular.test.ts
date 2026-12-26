@@ -474,20 +474,6 @@ describe('trackRevisions settings persistence', () => {
     expect(untracked.model.trackRevisions).toBe(false)
   })
 
-  it('reads an explicit w:val="false" as off', async () => {
-    const zip = await JSZip.loadAsync(
-      await buildOoxmlFixture('full-fidelity-with-w14-ids'),
-    )
-    zip.file(
-      'word/settings.xml',
-      '<?xml version="1.0"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:trackRevisions w:val="false"/></w:settings>',
-    )
-    const document = await parseDocx(
-      await zip.generateAsync({ type: 'uint8array' }),
-    )
-    expect(document.model.trackRevisions).toBe(false)
-  })
-
   it('removes the toggle when saving untracked', async () => {
     const document = await parseDocx(
       await buildOoxmlFixture('full-fidelity-with-w14-ids'),
@@ -515,8 +501,8 @@ describe('trackRevisions settings persistence', () => {
     expect(reparsed.model.trackRevisions).toBe(true)
   })
 
-  it('reads explicit w:val="0" and w:val="off" as off', async () => {
-    for (const value of ['0', 'off']) {
+  it('reads explicit false values as tracking off', async () => {
+    for (const value of ['false', '0', 'off']) {
       const zip = await JSZip.loadAsync(
         await buildOoxmlFixture('full-fidelity-with-w14-ids'),
       )

@@ -135,9 +135,9 @@ describe('rulerLabel', () => {
       geometry: GEOMETRY,
       markers: { leftPx: 40, firstLinePx: 60, rightPx: 572 },
     })
-    expect(label).toContain(`Page width ${(794 / RULER_CM_PX).toFixed(1)} cm`)
-    expect(label).toContain(`starts ${(96 / RULER_CM_PX).toFixed(1)} cm`)
-    expect(label).toContain(`Left indent ${(40 / RULER_CM_PX).toFixed(1)} cm`)
-    expect(label).toContain(`right indent ${(572 / RULER_CM_PX).toFixed(1)} cm`)
+    expect(label).toContain('Page width 21.0 cm')
+    expect(label).toContain('starts 2.5 cm')
+    expect(label).toContain('Left indent 1.1 cm')
+    expect(label).toContain('right indent 15.1 cm')
   })
 })

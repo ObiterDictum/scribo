@@ -127,11 +127,6 @@ it('exposes source eligibility and plans exactly the text the tracked writer per
       plan.editableInserted,
       plan.retained,
     ]).toEqual(mappings[index])
-    const cached = structuredClone(document.model)
-    const cachedRun = cached.stories[0]?.paragraphs[0]?.runs[0]
-    if (!cachedRun) throw new Error('Missing cached run')
-    delete cachedRun.textRevisionEligible
-    expect(() => parseModelJson(JSON.stringify(cached))).toThrow()
     applyDocumentEdits(
       document,
       [
@@ -154,12 +149,16 @@ it('exposes source eligibility and plans exactly the text the tracked writer per
   }
 })
 
-it('regenerates cached models carrying the retired break token kind', async () => {
+it('rejects cached models missing revision eligibility or using retired break tokens', async () => {
   const { document } = await revisionFixture(
     '<w:t>a</w:t><w:br w:type="page"/><w:t>b</w:t>',
   )
   const cached = JSON.stringify(document.model)
   expect(() => parseModelJson(cached)).not.toThrow()
+  const run = document.model.stories[0]?.paragraphs[0]?.runs[0]
+  if (!run) throw new Error('Missing cached run')
+  delete run.textRevisionEligible
+  expect(() => parseModelJson(JSON.stringify(document.model))).toThrow()
   expect(() =>
     parseModelJson(cached.replace('"kind":"retained"', '"kind":"break"')),
   ).toThrow()

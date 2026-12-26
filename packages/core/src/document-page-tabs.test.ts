@@ -17,7 +17,6 @@ function paragraphWithXml(
 
 describe('tab stops', () => {
   it('advances a tab to the next default stop', () => {
-    expect(DEFAULT_TAB_STOP_PX).toBe(48)
     expect(tabAdvancePx(0, [], DEFAULT_TAB_STOP_PX)).toBe(48)
     expect(tabAdvancePx(10, [], DEFAULT_TAB_STOP_PX)).toBe(38)
     expect(tabAdvancePx(47, [], DEFAULT_TAB_STOP_PX)).toBe(1)

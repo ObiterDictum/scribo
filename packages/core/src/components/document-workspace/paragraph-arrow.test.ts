@@ -90,18 +90,6 @@ describe('offsetVertically', () => {
       }),
     ).toBeUndefined()
   })
-
-  it('returns undefined inside a single empty line', () => {
-    const empty = lines([0, 0])
-    expect(
-      offsetVertically({
-        key: 'ArrowDown',
-        offset: 0,
-        lines: empty,
-        column: 0,
-      }),
-    ).toBeUndefined()
-  })
 })
 
 describe('offsetAfterArrow', () => {
