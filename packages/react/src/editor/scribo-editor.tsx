@@ -14,6 +14,7 @@ import {
 import {
   normaliseEditText,
   type DocumentEditOperation,
+  type DocumentImportedComment,
   type DocumentModelWire,
 } from '@scribo/contracts'
 import {
@@ -125,6 +126,7 @@ import {
   FORMATTING_PANEL_SHORTCUT,
   type EditorChromeActions,
   type EditorChromeProps,
+  type EditorMenuId,
 } from './editor-commands'
 import type { DocumentFindToolbar, DocumentFormatToolbar } from './ribbon-types'
 import { EditorFindBar, focusFindField } from './editor-find-bar'
@@ -215,8 +217,10 @@ const CANNOT_PASTE_LINES =
 const EMPTY_IMAGE_URLS: Record<string, string> = {}
 // Horizontal desk padding per side. Fit-to-width gives this up, down to the
 // minimum, before it reduces the zoom.
-const DESK_PADDING_X = 12
-const DESK_MIN_PADDING_X = 4
+const DESK_PADDING_X = 24
+const DESK_MIN_PADDING_X = 24
+const WEB_DESK_MIN_PADDING_X = 4
+const WEB_PAGE_INSET_PX = 18
 // The 20px vertical ruler and the 8px gap beside it. The horizontal ruler
 // uses a matching 28px inset.
 const RULER_CHROME_WIDTH = 28
@@ -359,6 +363,7 @@ export interface ScriboEditorProps {
   onZoomChange?: (zoom: number) => void
   zoomMode?: ZoomMode
   onZoomModeChange?: (mode: ZoomMode) => void
+  initialView?: 'print' | 'web'
   readOnly?: boolean
   showRuler?: boolean
   onToggleRuler?: () => void
@@ -409,6 +414,24 @@ export interface ScriboEditorProps {
   statusBarText?: string
   /** Hide the ribbon's title when the host page already shows it. */
   showTitle?: boolean
+  /** Controls for the Review tab supplied by the host instead of the default review commands. */
+  reviewTools?: readonly ReactNode[]
+  /** The ribbon tab open first. */
+  defaultTab?: EditorMenuId
+  /** Tracked changes the host marks as chosen in the document. */
+  activeChangeIds?: readonly string[]
+  /** A tracked change was chosen in the document. */
+  onSelectChange?: (changeId: string) => void
+  /** The arrow keys move from one tracked change to the next. */
+  onMoveChange?: (fromChangeId: string, direction: -1 | 1) => void
+  /** A comment mark was chosen in the document. */
+  onSelectComment?: (commentId: string) => void
+  /** Comments supplied by the host to mark in the document. */
+  externalComments?: readonly DocumentImportedComment[]
+  /** The comment the host marks as chosen. */
+  activeCommentId?: string
+  /** Status-bar review counts when the host keeps or groups the review itself. */
+  reviewCounts?: { readonly changes: number; readonly comments: number }
   /** Called when the caret or selection moves, with null once nothing in the document is chosen. */
   onSelectionChange?: (selection: EditorSelection | null) => void
   /** Lets the host call `reveal` to show a paragraph or a passage in it. */
@@ -422,6 +445,7 @@ export function ScriboEditor({
   onZoomChange,
   zoomMode,
   onZoomModeChange,
+  initialView = 'print',
   readOnly: hostReadOnly = false,
   showRuler,
   onToggleRuler,
@@ -454,6 +478,15 @@ export function ScriboEditor({
   onToggleInfo,
   statusBarText,
   showTitle = true,
+  reviewTools,
+  defaultTab,
+  activeChangeIds,
+  onSelectChange,
+  onMoveChange,
+  onSelectComment,
+  externalComments,
+  activeCommentId,
+  reviewCounts,
   onSelectionChange,
   ref,
 }: ScriboEditorProps) {
@@ -483,14 +516,14 @@ export function ScriboEditor({
   >(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [editingKind, setEditingKind] = useState<EditingKind>('document')
-  const [internalRuler, setInternalRuler] = useState(true)
+  const [internalRuler, setInternalRuler] = useState(false)
   const [internalZoom, setInternalZoom] = useState(100)
   const [internalZoomMode, setInternalZoomMode] =
     useState<ZoomMode>('fit-width')
   const [internalPanelWidth, setInternalPanelWidth] = useState(
     SIDE_PANEL_DEFAULT_WIDTH,
   )
-  const [view, setView] = useState<'print' | 'web'>('print')
+  const [view, setView] = useState<'print' | 'web'>(initialView)
   const [spelling, setSpelling] = useSpelling()
   const [internalNavOpen, setInternalNavOpen] = useState(true)
   const [reviewPanel, setReviewPanel] = useState<'changes' | 'comments' | null>(
@@ -1118,11 +1151,15 @@ export function ScriboEditor({
   const viewPainted = clean?.model ?? painted
   const viewState = clean ? EMPTY_EDITOR_STATE : editorState
 
-  const webWidthPx = Math.max(320, Math.floor((deskWidth ?? 720) - 96))
+  const webWidthPx = Math.max(312, Math.floor((deskWidth ?? 720) - 96))
   const flow = useMemo(
     () =>
       view === 'web'
-        ? { kind: 'web' as const, widthPx: webWidthPx }
+        ? {
+            kind: 'web' as const,
+            widthPx: webWidthPx,
+            insetPx: WEB_PAGE_INSET_PX,
+          }
         : undefined,
     [view, webWidthPx],
   )
@@ -1183,11 +1220,18 @@ export function ScriboEditor({
       requestedZoom,
       fixedChromeWidth: fitRulerWidth,
       paddingX: DESK_PADDING_X,
-      minPaddingX: DESK_MIN_PADDING_X,
+      minPaddingX: view === 'web' ? WEB_DESK_MIN_PADDING_X : DESK_MIN_PADDING_X,
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,
     })
-  }, [activeZoomMode, deskWidth, fitRulerWidth, requestedZoom, widestPageWidth])
+  }, [
+    activeZoomMode,
+    deskWidth,
+    fitRulerWidth,
+    requestedZoom,
+    view,
+    widestPageWidth,
+  ])
   const currentZoom = fitLayout?.zoom ?? requestedZoom
   const deskPaddingX = fitLayout?.paddingX ?? DESK_PADDING_X
 
@@ -1318,12 +1362,48 @@ export function ScriboEditor({
   }, [reportedSelection, onSelectionChange])
 
   const reveal = useLatestCallback((target: EditorRevealTarget) => {
-    const { paragraphId } = target
+    const { paragraphId, endParagraphId = paragraphId } = target
     if (
       !editableOrInsertParagraph(model, editorState.inserts, paragraphId) ||
       editorState.deletedParagraphIds.includes(paragraphId)
     )
       return false
+    if (endParagraphId !== paragraphId) {
+      if (
+        !editableOrInsertParagraph(
+          model,
+          editorState.inserts,
+          endParagraphId,
+        ) ||
+        editorState.deletedParagraphIds.includes(endParagraphId)
+      )
+        return false
+      if (changesHidden) {
+        revealParagraph(paragraphId)
+        return true
+      }
+      const from = Math.max(
+        0,
+        Math.min(
+          target.from ?? 0,
+          blockText(model, editorState, paragraphId).length,
+        ),
+      )
+      const end = Math.max(
+        0,
+        Math.min(
+          target.endOffset ?? target.to ?? 0,
+          blockText(model, editorState, endParagraphId).length,
+        ),
+      )
+      setFieldSelection(null)
+      documentSelection.select({
+        anchor: { paragraphId, offset: from },
+        focus: { paragraphId: endParagraphId, offset: end },
+      })
+      revealParagraph(paragraphId)
+      return true
+    }
     if (changesHidden) {
       const draft = { model, state: editorState, format: formatDrafts }
       revealParagraph(
@@ -1445,6 +1525,8 @@ export function ScriboEditor({
     },
     onNotice: setNotice,
     onOpen: () => setReviewPanel('comments'),
+    externalComments,
+    activeCommentId,
   })
   const cleanCommentMarks = useMemo(
     () =>
@@ -1452,15 +1534,39 @@ export function ScriboEditor({
       commentMarks(
         clean.model,
         EMPTY_EDITOR_STATE,
-        commentThreads(clean.model),
-        comments.active?.comment.id,
+        commentThreads(
+          externalComments
+            ? { ...clean.model, comments: [...externalComments] }
+            : clean.model,
+        ),
+        activeCommentId ?? comments.active?.comment.id,
       ),
-    [clean, comments.active],
+    [clean, comments.active, externalComments, activeCommentId],
   )
   const commentAt = useCommentMarks(
     deskRef,
     cleanCommentMarks ?? comments.marks,
   )
+  const inlineReview = useMemo(() => {
+    if (
+      activeChangeIds === undefined &&
+      onSelectChange === undefined &&
+      onMoveChange === undefined
+    )
+      return review.inline
+    const active = new Set(activeChangeIds ?? [])
+    return {
+      isActive:
+        activeChangeIds === undefined
+          ? review.inline.isActive
+          : (changeId: string) => active.has(changeId),
+      tabChangeId: activeChangeIds?.[0] ?? review.inline.tabChangeId,
+      selectChange: onSelectChange ?? review.inline.selectChange,
+      moveChange: onMoveChange ?? review.inline.moveChange,
+    }
+  }, [activeChangeIds, onMoveChange, onSelectChange, review.inline])
+  const changeCount = reviewCounts?.changes ?? review.items.length
+  const commentCount = reviewCounts?.comments ?? comments.threads.length
 
   /** A pasted citation goes in as it came, then takes the citation style. */
   const handlePasteCapture = (event: ReactClipboardEvent<HTMLElement>) => {
@@ -1904,7 +2010,7 @@ export function ScriboEditor({
     changesOpen: reviewPanel === 'changes',
     authoritiesOpen: false,
     infoOpen: infoOpen ?? false,
-    commentCount: comments.threads.length,
+    commentCount,
     onToggleComments: () => toggleReviewPanel('comments'),
     newComment: {
       run: comments.start,
@@ -1912,7 +2018,7 @@ export function ScriboEditor({
         ? { unavailable: comments.startUnavailable }
         : {}),
     },
-    changeCount: review.items.length,
+    changeCount,
     canUndo: undoable,
     canRedo: redoable,
     onToggleChanges: () => toggleReviewPanel('changes'),
@@ -2014,7 +2120,6 @@ export function ScriboEditor({
       <EditorRibbon
         menus={menus}
         props={chromeProps}
-        onOpenPalette={() => setPaletteOpen(true)}
         documentTitle={title}
         showDocumentTitle={showTitle}
         versionLabel={versionLabel}
@@ -2026,6 +2131,8 @@ export function ScriboEditor({
           editing,
           formattingPanel,
         })}
+        reviewTools={reviewTools}
+        defaultTab={defaultTab}
         layout={toolbarLayout}
         onLayout={setToolbarLayout}
       />
@@ -2057,7 +2164,7 @@ export function ScriboEditor({
 
       <div className="scribo-editor-workspace flex min-h-0 flex-1 items-stretch overflow-hidden">
         <InlineChangeReview.Provider
-          value={changesHidden ? null : review.inline}
+          value={changesHidden ? null : inlineReview}
         >
           <DocumentDesk
             deskRef={deskRef}
@@ -2073,7 +2180,9 @@ export function ScriboEditor({
               onPasteCapture={handlePasteCapture}
               onClick={(event) => {
                 const id = commentAt(event.clientX, event.clientY)
-                if (id) comments.onMarkClick(id)
+                if (!id) return
+                if (onSelectComment) onSelectComment(id)
+                else comments.onMarkClick(id)
               }}
             >
               {rulerShown && ruler && view === 'print' ? (
@@ -2121,7 +2230,9 @@ export function ScriboEditor({
                       width={laid.box.widthPx}
                       height={
                         view === 'web'
-                          ? (laid.contentPx ?? laid.frame.heightPx)
+                          ? (laid.contentPx ?? laid.frame.heightPx) +
+                            laid.frame.top +
+                            laid.frame.bottom
                           : laid.box.heightPx
                       }
                       fontFamily={fontFamily}
@@ -2218,12 +2329,10 @@ export function ScriboEditor({
           {counts.words} {counts.words === 1 ? 'word' : 'words'}
         </span>
         <span className="scribo-status-item scribo-status-item--changes">
-          {review.items.length} tracked{' '}
-          {review.items.length === 1 ? 'change' : 'changes'}
+          {changeCount} {changeCount === 1 ? 'change' : 'changes'}
         </span>
         <span className="scribo-status-item scribo-status-item--comments">
-          {comments.threads.length}{' '}
-          {comments.threads.length === 1 ? 'comment' : 'comments'}
+          {commentCount} {commentCount === 1 ? 'comment' : 'comments'}
         </span>
         <span className="scribo-status-item scribo-status-item--footnotes">
           {counts.footnotes} {counts.footnotes === 1 ? 'footnote' : 'footnotes'}

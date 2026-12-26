@@ -33,6 +33,8 @@ type CommentsContext = {
   author: string
   trackChanges: boolean
   caret: EditorCaret | null
+  externalComments?: readonly DocumentImportedComment[]
+  activeCommentId?: string
   /** The words chosen, or the word the caret is in. */
   chosen: readonly CommentSegment[]
   onStaged: (model: DocumentModelWire, caret?: EditorCaret) => void
@@ -113,7 +115,15 @@ const segmentText = (
 
 export function useComments(context: CommentsContext): Comments {
   const { model, editorState, readOnly, workingCopy } = context
-  const all = useMemo(() => commentThreads(model), [model])
+  const all = useMemo(
+    () =>
+      commentThreads(
+        context.externalComments
+          ? { ...model, comments: [...context.externalComments] }
+          : model,
+      ),
+    [model, context.externalComments],
+  )
   // A comment goes with the last of its words, unless that is only recorded.
   const threads = useMemo(
     () =>
@@ -134,7 +144,8 @@ export function useComments(context: CommentsContext): Comments {
   const [busy, setBusy] = useState(false)
   const latest = useRef(context)
   latest.current = context
-  const active = threads.find(({ comment }) => comment.id === activeId)
+  const chosenId = context.activeCommentId ?? activeId
+  const active = threads.find(({ comment }) => comment.id === chosenId)
 
   const unavailable = readOnly
     ? 'This document can’t be edited.'
@@ -233,7 +244,7 @@ export function useComments(context: CommentsContext): Comments {
       model,
       editorState,
       threads,
-      activeId,
+      chosenId,
       Boolean(writing),
     )
     if (writing)
@@ -243,7 +254,7 @@ export function useComments(context: CommentsContext): Comments {
         segments: writingSegments,
       })
     return placedMarks
-  }, [threads, activeId, writing, model, editorState])
+  }, [threads, chosenId, writing, model, editorState])
 
   return {
     threads,

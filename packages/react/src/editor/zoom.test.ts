@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { clampZoom, computeFitLayout, computeFitZoom } from './zoom'
+import { clampZoom, computeFitLayout, computeFitZoom, formatZoom } from './zoom'
 
 describe('computeFitZoom', () => {
   it('computes the zoom that exactly fits the page and chrome', () => {
@@ -69,6 +69,13 @@ describe('computeFitZoom', () => {
         maxZoom: 200,
       }),
     ).toBe(200)
+  })
+})
+
+describe('formatZoom', () => {
+  it('shows the zoom as a whole percentage', () => {
+    expect(formatZoom(77.58)).toBe('78')
+    expect(formatZoom(100)).toBe('100')
   })
 })
 

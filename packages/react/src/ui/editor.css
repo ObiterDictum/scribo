@@ -92,6 +92,13 @@
   --scribo-text-body: 14px;
   --scribo-text-meta: 13px;
   --scribo-text-caption: 12px;
+  --scribo-color-scheme: light;
+  --scribo-ribbon-row-height: 40px;
+  --scribo-ribbon-font-size: var(--scribo-text-meta);
+  --scribo-ribbon-control: 28px;
+  --scribo-desk-padding-top: 24px;
+  --scribo-desk-padding-bottom: 24px;
+  --scribo-selection: rgba(47, 95, 134, 0.22);
 }
 
 @keyframes scribo-spin {
@@ -154,7 +161,7 @@
 
 @scope ([data-scribo-editor], [data-scribo-theme]) {
   :scope {
-    color-scheme: light;
+    color-scheme: var(--scribo-color-scheme, light);
   }
 
   /* Selectors inside @scope skip the scope root, so style the editor root
@@ -243,40 +250,18 @@
     min-height: 0;
     overflow-x: auto;
     overflow-y: auto;
-    scrollbar-gutter: stable;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
     color: var(--scribo-ink);
     font-family: var(--scribo-font-sans);
     font-size: var(--scribo-text-body);
     line-height: 1.5;
-    background:
-      radial-gradient(
-        110% 55% at 50% 0%,
-        rgba(255, 255, 255, 0.6),
-        transparent 65%
-      ),
-      linear-gradient(180deg, var(--scribo-bg), var(--scribo-inset));
+    background: var(--scribo-canvas);
     -webkit-font-smoothing: antialiased;
   }
 
   [data-document-desk]::-webkit-scrollbar {
-    width: 14px;
-    height: 14px;
-  }
-
-  [data-document-desk]::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  [data-document-desk]::-webkit-scrollbar-thumb {
-    border: 4px solid transparent;
-    border-radius: var(--scribo-radius-pill);
-    background: rgba(32, 30, 26, 0.22);
-    background-clip: content-box;
-  }
-
-  [data-document-desk]::-webkit-scrollbar-thumb:hover {
-    background: rgba(32, 30, 26, 0.34);
-    background-clip: content-box;
+    display: none;
   }
 
   [data-document-sheet-frame] {
@@ -298,7 +283,7 @@
     color: var(--scribo-paper-ink);
     font-family: var(--scribo-font-document);
     box-shadow: var(--scribo-shadow-sheet);
-    outline: 1px solid rgba(32, 30, 26, 0.1);
+    outline: 1px solid var(--scribo-line);
     outline-offset: -1px;
     /* Crisp text at scaled zoom levels. */
     text-rendering: optimizeLegibility;
@@ -318,7 +303,7 @@
 
   [data-document-desk] ::selection,
   [data-document-sheet] ::selection {
-    background: rgba(47, 95, 134, 0.22);
+    background: var(--scribo-selection);
   }
 
   /* Word / Office.js style flat horizontal and vertical rulers. */
@@ -327,10 +312,10 @@
     position: relative;
     flex-shrink: 0;
     overflow: visible;
-    border: 1px solid #d1d5db;
+    border: 1px solid var(--scribo-line);
     border-radius: 0;
-    background: #ffffff;
-    color: #52525b;
+    background: var(--scribo-surface);
+    color: var(--scribo-muted);
     font-family: var(--scribo-font-sans);
     font-variant-numeric: tabular-nums;
     user-select: none;
@@ -348,7 +333,7 @@
 
   .scribo-ruler-margin {
     position: absolute;
-    background: #e5e7eb;
+    background: var(--scribo-fill);
     pointer-events: none;
   }
 
@@ -358,7 +343,7 @@
     transform: translate(-50%, -50%);
     font-size: 9px;
     line-height: 1;
-    color: #52525b;
+    color: var(--scribo-muted);
     pointer-events: none;
   }
 
@@ -368,13 +353,13 @@
     width: 1px;
     height: 4px;
     transform: translateY(-50%);
-    background: #9ca3af;
+    background: var(--scribo-line-strong);
     pointer-events: none;
   }
 
   .scribo-ruler-tick-h--half {
     height: 8px;
-    background: #6b7280;
+    background: var(--scribo-muted);
   }
 
   .scribo-ruler-label-v {
@@ -383,7 +368,7 @@
     transform: translate(-50%, -50%);
     font-size: 9px;
     line-height: 1;
-    color: #52525b;
+    color: var(--scribo-muted);
     pointer-events: none;
   }
 
@@ -393,13 +378,13 @@
     width: 4px;
     height: 1px;
     transform: translateX(-50%);
-    background: #9ca3af;
+    background: var(--scribo-line-strong);
     pointer-events: none;
   }
 
   .scribo-ruler-tick-v--half {
     width: 8px;
-    background: #6b7280;
+    background: var(--scribo-muted);
   }
 
   .scribo-ruler-marker {
@@ -407,7 +392,7 @@
     width: 8px;
     height: 7px;
     transform: translateX(-4px);
-    background: #4b5563;
+    background: var(--scribo-muted);
     pointer-events: none;
   }
 
@@ -426,7 +411,7 @@
     content: '';
     position: absolute;
     inset: 1px;
-    background: #f9fafb;
+    background: var(--scribo-raised);
     clip-path: inherit;
   }
 
@@ -442,9 +427,9 @@
 
   .scribo-ribbon {
     flex-shrink: 0;
-    border-bottom: 1px solid #e2e5ea;
-    background: #ffffff;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    border-bottom: 0;
+    background: var(--scribo-surface);
+    box-shadow: none;
   }
 
   [data-floating-toolbar] {
@@ -460,15 +445,15 @@
     display: flex;
     align-items: center;
     flex-shrink: 0;
-    gap: 12px;
+    gap: 16px;
     min-width: 0;
     min-height: 28px;
-    padding: 0 12px;
+    padding: 0 16px;
     overflow: hidden;
     border-top: 1px solid var(--scribo-line);
     background: var(--scribo-surface);
-    color: var(--scribo-muted);
-    font-size: 11px;
+    color: var(--scribo-subtle);
+    font-size: var(--scribo-text-caption);
     line-height: 1.4;
     white-space: nowrap;
     container-type: inline-size;
@@ -527,7 +512,7 @@
     align-items: center;
     gap: 4px;
     padding-inline: 8px;
-    border-inline-end: 1px solid #e2e5ea;
+    border-inline-end: 1px solid var(--scribo-line);
   }
 
   /* ── Buttons ────────────────────────────────────────────────────────── */
@@ -3083,9 +3068,9 @@
   .scribo-ribbon {
     position: relative;
     z-index: 5;
-    border-bottom: 1px solid #e2e5ea;
-    background: #ffffff;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    border-bottom: 0;
+    background: var(--scribo-surface);
+    box-shadow: none;
     container-type: inline-size;
     container-name: scribo-ribbon;
   }
@@ -3093,12 +3078,12 @@
   .scribo-ribbon-tabs-row {
     display: flex;
     align-items: center;
-    gap: 8px;
-    height: 40px;
-    min-height: 40px;
-    padding: 0 12px;
-    border-bottom: 1px solid #e2e5ea;
-    background: #ffffff;
+    gap: 0;
+    height: var(--scribo-ribbon-row-height);
+    min-height: var(--scribo-ribbon-row-height);
+    padding: 0 8px;
+    border-bottom: 1px solid var(--scribo-line);
+    background: var(--scribo-surface);
   }
 
   @container scribo-ribbon (max-width: 640px) {
@@ -3112,46 +3097,47 @@
     align-items: stretch;
     align-self: stretch;
     flex-shrink: 0;
-    gap: 2px;
+    gap: 0;
   }
 
   .scribo-ribbon-tab {
     position: relative;
     display: inline-flex;
     align-items: center;
-    height: 40px;
-    padding: 0 12px;
+    height: var(--scribo-ribbon-row-height);
+    padding: 0 10px;
     border: 0;
-    border-bottom: 2px solid transparent;
+    border-bottom: 0;
     border-radius: 0;
     background: transparent;
-    color: #57606a;
+    color: var(--scribo-muted);
     font-family: var(--scribo-font-sans);
-    font-size: var(--scribo-text-caption);
-    font-weight: 500;
+    font-size: var(--scribo-ribbon-font-size);
+    font-weight: 400;
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
     transition:
       background-color 120ms ease,
       color 120ms ease,
-      border-color 120ms ease;
+      box-shadow 120ms ease;
   }
 
   .scribo-ribbon-tab:hover {
-    background: #f6f8fa;
-    color: #1f2328;
+    background: transparent;
+    color: var(--scribo-ink);
   }
 
   .scribo-ribbon-tab[aria-selected='true'] {
-    border-bottom-color: #2563eb;
+    border-bottom-color: transparent;
     background: transparent;
-    color: #2563eb;
-    font-weight: 600;
+    box-shadow: inset 0 -2px var(--scribo-accent);
+    color: var(--scribo-ink);
+    font-weight: 500;
   }
 
   .scribo-ribbon-tab:focus-visible {
-    outline: 2px solid #2563eb;
+    outline: 2px solid var(--scribo-ring);
     outline-offset: -2px;
   }
 
@@ -3160,9 +3146,9 @@
     align-items: center;
     flex: 1 1 auto;
     justify-content: flex-end;
-    gap: 4px;
+    gap: 2px;
     min-width: 0;
-    padding-right: 2px;
+    padding-right: 0;
   }
 
   .scribo-ribbon-actions > * {
@@ -3173,74 +3159,13 @@
     flex-shrink: 1;
   }
 
-  /* Narrow editor panes put document-wide actions first, then the tabs, then
-   * the active tab's tools. The editor renders the same DOM order, whatever
-   * the viewport width. */
-  @container scribo-ribbon (max-width: 700px) {
-    .scribo-ribbon-actions {
-      flex: 1 1 100%;
-      flex-wrap: wrap;
-      justify-content: flex-start;
-      column-gap: 6px;
-      row-gap: 4px;
-      width: 100%;
-      height: auto;
-      min-width: 0;
-      margin-inline-start: 0;
-      padding: 6px 12px;
-      border-bottom: 1px solid #e2e5ea;
-    }
-
-    .scribo-ribbon-tabs {
-      flex: 1 1 100%;
-      width: 100%;
-      max-width: 100%;
-      min-width: 0;
-      align-items: stretch;
-      padding: 0 12px;
-      overflow-x: auto;
-      overflow-y: hidden;
-      border-bottom: 1px solid #e2e5ea;
-      background: #ffffff;
-      scrollbar-width: none;
-      -ms-overflow-style: none;
-    }
-
-    .scribo-ribbon-tabs::-webkit-scrollbar {
-      display: none;
-    }
-
-    .scribo-ribbon-tab {
-      flex: 0 0 auto;
-      justify-content: center;
-      min-width: 44px;
-      padding: 0 4px;
-    }
-
-    .scribo-ribbon-panel-row
-      > .scribo-ribbon-panel
-      > :first-child
-      > .scribo-ribbon-group,
-    .scribo-ribbon-panel-row
-      > .scribo-ribbon-panel
-      > .scribo-ribbon-group:first-child {
-      padding-inline-start: 0;
-    }
-  }
-
-  @container scribo-ribbon (max-width: 420px) {
-    .scribo-ribbon-actions .scribo-ribbon-divider {
-      display: none;
-    }
-  }
-
   .scribo-document-title {
     max-width: 200px;
     min-width: 0;
     overflow: hidden;
-    margin-right: 2px;
-    color: #6b7280;
-    font-size: var(--scribo-text-caption);
+    margin-right: 8px;
+    color: var(--scribo-muted);
+    font-size: var(--scribo-ribbon-font-size);
     font-weight: 500;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -3250,16 +3175,17 @@
     display: inline-flex;
     align-items: center;
     flex-shrink: 0;
-    height: 20px;
-    padding: 0 7px;
-    border: 1px solid #e2e5ea;
-    border-radius: var(--scribo-radius-pill);
-    background: #f6f8fa;
-    color: #57606a;
-    font-family: var(--scribo-font-mono);
-    font-size: 10.5px;
-    font-weight: 600;
-    line-height: 1;
+    height: auto;
+    margin-right: 8px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--scribo-subtle);
+    font-family: var(--scribo-font-sans);
+    font-size: var(--scribo-text-caption);
+    font-weight: 400;
+    line-height: 1.4;
     white-space: nowrap;
   }
 
@@ -3267,15 +3193,16 @@
     display: flex;
     align-items: center;
     flex-wrap: nowrap;
-    gap: 4px;
-    height: 44px;
-    min-height: 44px;
-    padding: 0 12px;
+    gap: 2px;
+    height: var(--scribo-ribbon-row-height);
+    min-height: var(--scribo-ribbon-row-height);
+    padding: 0 8px;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
     -ms-overflow-style: none;
-    background: #ffffff;
+    border-bottom: 1px solid var(--scribo-line);
+    background: var(--scribo-surface);
   }
 
   .scribo-ribbon-panel-row::-webkit-scrollbar {
@@ -3289,40 +3216,27 @@
   .scribo-ribbon-divider {
     display: inline-block;
     width: 1px;
-    height: 18px;
+    height: 16px;
     flex: none;
-    margin: 0 4px;
-    background: #e2e5ea;
+    margin: 0 6px;
+    background: var(--scribo-line-strong);
   }
 
   .scribo-ribbon-panel {
-    min-height: 28px;
-  }
-
-  .scribo-ribbon-overflow-popover {
-    max-width: min(36rem, calc(100vw - 16px));
-    padding: 8px;
-  }
-
-  .scribo-ribbon-overflow {
     display: flex;
-    flex-wrap: wrap;
+    min-width: 0;
+    flex: 1 1 auto;
     align-items: center;
-    gap: 4px;
+    gap: 2px;
   }
 
-  .scribo-ribbon-overflow .scribo-ribbon-divider {
-    display: none;
-  }
-
-  .scribo-ribbon-overflow .scribo-ribbon-group {
-    border-inline-end: 0;
-    padding-inline: 4px;
+  .scribo-ribbon-panel--host {
+    overflow-x: auto;
   }
 
   .scribo-ribbon [data-editor-toolbar] {
-    min-height: 44px;
-    background: #ffffff;
+    min-height: var(--scribo-ribbon-row-height);
+    background: var(--scribo-surface);
   }
 
   .scribo-floating-panel {
@@ -3334,16 +3248,7 @@
     display: none;
   }
 
-  .scribo-ribbon-group {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding-inline: 8px;
-    border-inline-end: 1px solid #e2e5ea;
-  }
-
-  .scribo-ribbon-panel > .scribo-ribbon-group:last-child,
-  .scribo-ribbon-panel > [data-ribbon-item]:last-child > .scribo-ribbon-group {
+  .scribo-ribbon-panel > .scribo-ribbon-group:last-child {
     border-inline-end: 0;
   }
 
@@ -3352,22 +3257,86 @@
   }
 
   .scribo-ribbon .scribo-select--compact {
-    height: 28px;
-    border: 1px solid #e2e5ea;
-    border-radius: 5px;
-    background: #ffffff;
+    height: var(--scribo-ribbon-control);
+    border: 1px solid var(--scribo-line);
+    border-radius: var(--scribo-radius-md);
+    background: var(--scribo-surface);
     color: var(--scribo-ink);
-    font-size: var(--scribo-text-caption);
+    font-size: var(--scribo-ribbon-font-size);
   }
 
   .scribo-ribbon .scribo-select--compact:hover:not(:disabled) {
-    border-color: #cfd5de;
-    background: #f8f9fb;
+    border-color: var(--scribo-line-strong);
+    background: var(--scribo-fill);
     color: var(--scribo-ink);
   }
 
+  .scribo-ribbon-panel-row .scribo-btn {
+    color: var(--scribo-ink);
+    font-weight: 400;
+  }
+
+  .scribo-ribbon .scribo-btn[aria-pressed='true'] {
+    font-weight: 500;
+  }
+
   .scribo-ribbon .scribo-btn--sm {
-    height: 28px;
+    height: var(--scribo-ribbon-control);
+    font-size: var(--scribo-ribbon-font-size);
+  }
+
+  @container scribo-ribbon (max-width: 560px) {
+    .scribo-ribbon-actions {
+      display: none;
+    }
+
+    .scribo-ribbon-tabs {
+      flex: 1 1 100%;
+      width: 100%;
+      max-width: 100%;
+      min-width: 0;
+      height: var(--scribo-ribbon-row-height);
+      min-height: var(--scribo-ribbon-row-height);
+      align-items: stretch;
+      padding: 0 8px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      border-bottom: 1px solid var(--scribo-line);
+      background: var(--scribo-surface);
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+
+    .scribo-ribbon-tabs::-webkit-scrollbar {
+      display: none;
+    }
+
+    .scribo-ribbon-tab {
+      flex: 1 1 0%;
+      height: auto;
+      justify-content: center;
+      min-width: 44px;
+      padding: 0 4px;
+    }
+
+    .scribo-ribbon-panel-row {
+      height: 48px;
+      min-height: 48px;
+      justify-content: space-between;
+      padding: 0 6px;
+      gap: 2px;
+    }
+
+    .scribo-ribbon-panel-row
+      > .scribo-ribbon-panel
+      > .scribo-ribbon-group:first-child {
+      padding-inline-start: 0;
+    }
+
+    .scribo-ribbon .scribo-btn--sm,
+    .scribo-ribbon .scribo-select--compact {
+      height: 44px;
+    }
   }
 
   .scribo-font-family {
@@ -3636,6 +3605,7 @@
 
   ::highlight(scribo-comment-active) {
     background-color: var(--scribo-comment-mark-active);
+    text-decoration: underline;
   }
 
   .scribo-link-button {

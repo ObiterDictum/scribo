@@ -280,7 +280,10 @@ function ModelPage({
       className="relative flex flex-col overflow-clip"
       style={{
         height: chromeless
-          ? Math.max(pageLayout?.contentPx ?? 0, 240)
+          ? Math.max(
+              (pageLayout?.contentPx ?? 0) + frame.top + frame.bottom,
+              240,
+            )
           : page.heightPx,
       }}
       data-document-page
@@ -335,8 +338,13 @@ function ModelPage({
         aria-label="Document body"
         className="relative flex min-h-0 overflow-clip"
         style={{
-          height: frame.heightPx,
+          height: chromeless
+            ? pageLayout?.footnotes
+              ? frame.heightPx
+              : Math.max(pageLayout?.contentPx ?? 0, 0)
+            : frame.heightPx,
           marginLeft: frame.left,
+          marginTop: chromeless ? frame.top : undefined,
           width: frame.widthPx,
           gap,
         }}

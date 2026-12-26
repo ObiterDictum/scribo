@@ -333,3 +333,36 @@ describe('incremental page layout', () => {
     expect(warm).toEqual(layOut({ ...fixture, model: styled }))
   })
 })
+
+describe('web layout page inset', () => {
+  it('wraps text to the page inner width inside the inset', () => {
+    const model = buildModel(4, 23)
+    const story = documentStory(model)
+    const pages = layoutDocument(
+      model,
+      undefined,
+      [],
+      {},
+      story ? storyBlocks(story) : [],
+      [],
+      { kind: 'web', widthPx: 240, insetPx: 18 },
+    )
+    const page = pages[0]
+    if (!page) throw new Error('Missing page')
+    expect(page.box.widthPx).toBe(276)
+    expect(page.box.margin).toEqual({
+      top: 18,
+      right: 18,
+      bottom: 18,
+      left: 18,
+    })
+    expect(page.frame.widthPx).toBe(240)
+    expect(page.frame.left).toBe(18)
+    const paragraphs = page.blocks.filter(
+      (block): block is import('./document-page-blocks').LaidOutParagraph =>
+        block.type === 'paragraph',
+    )
+    expect(paragraphs.length).toBeGreaterThan(0)
+    expect(paragraphs[0]?.wrapWidthPx).toBe(240)
+  })
+})
