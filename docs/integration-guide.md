@@ -136,6 +136,19 @@ Accepting only a deleted paragraph break joins the paragraph to the next one, as
 Word does. Changes to its words that weren't chosen stay, still undecided. A
 recorded change to the look of the first paragraph goes with its break.
 
+Rejecting only an added break joins the paragraph to the next one too. When the
+next paragraph is empty, the first one keeps its own look and takes over the
+marks on the empty one's break. A mark on the rejected break, such as someone
+else's deletion of it, goes with it. So do the empty paragraph's own recorded
+look and numbering change. Their ids are in the engine's returned `changeIds`.
+
+A deletion inside someone else's addition is not in `model.changes` until the
+addition is accepted. Accepting everything can therefore leave changes to decide,
+so read `model.changes` again afterwards. If the deletion is all that is left of
+a paragraph whose deleted break has nothing to join, the break's id stays in
+`model.changes` as well and is not in the returned `changeIds`. Accepting both
+then takes the paragraph out.
+
 A decision that can't be applied whole throws `invalid-tracked-change-decision`
 and leaves the document as it was. These are refused:
 
@@ -154,7 +167,7 @@ and leaves the document as it was. These are refused:
   are decided together. A move that can't be decided at all doesn't hold up a
   row that would have removed that side of it anyway.
 
-Two known limits:
+Known limits:
 
 - Deciding only half of a row move that can't be decided as a move can leave
   empty `moveFromRangeStart` and `moveFromRangeEnd` markers in the file. They
@@ -163,6 +176,9 @@ Two known limits:
   together with something else: the rows of the table after it, or every deletion
   in its own paragraph. Accepting it alone is refused, but `undecidableChanges`
   doesn't say so beforehand.
+- The order of separate decisions can matter. `@scribo/core` takes out a paragraph
+  once a decision leaves nothing in it, so accepting changes one at a time can
+  join two paragraphs that another order keeps apart. No words are lost.
 
 At most 500 ids can be decided at once. `stageDecision` splits up longer lists.
 A host that splits them itself should not send a removed row's `rowChangeIds`
