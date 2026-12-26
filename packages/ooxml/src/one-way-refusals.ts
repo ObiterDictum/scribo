@@ -109,13 +109,13 @@ const goneParagraph = (change: TrackedChangeNode, action: DecisionAction) =>
     ? [change.paragraphMarkRange.start]
     : []
 
-export function paragraphsLeftUnjoined(
+export function settleChosenBreaks(
   document: OoxmlDocument,
   decided: readonly TrackedChangeNode[],
   action: DecisionAction,
   rows: readonly PartRange[],
   chosen: readonly PartRange[],
-): PartRange[] {
+) {
   return [...new Set(decided.map(({ partName }) => partName))].flatMap(
     (partName) => {
       const own = decided.filter((change) => change.partName === partName)
@@ -148,15 +148,30 @@ export function paragraphsLeftUnjoined(
           ),
         ),
       )
-      const [reason] = refused.values()
-      if (reason)
-        throw new OoxmlError(
-          'invalid-tracked-change-decision',
-          MESSAGES[reason],
-        )
-      return taken.map(({ start, end }) => ({ partName, start, end }))
+      return [
+        {
+          taken: taken.map(({ start, end }) => ({ partName, start, end })),
+          refused: own.flatMap((change) => {
+            const reason = refused.get(breakStart(change, action) ?? -1)
+            return reason ? [{ change, reason }] : []
+          }),
+        },
+      ]
     },
   )
+}
+
+export function paragraphsLeftUnjoined(
+  ...settling: Parameters<typeof settleChosenBreaks>
+): PartRange[] {
+  const settled = settleChosenBreaks(...settling)
+  const [refusal] = settled.flatMap(({ refused }) => refused)
+  if (refusal)
+    throw new OoxmlError(
+      'invalid-tracked-change-decision',
+      MESSAGES[refusal.reason],
+    )
+  return settled.flatMap(({ taken }) => taken)
 }
 
 const TAKEN = {

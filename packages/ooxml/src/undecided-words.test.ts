@@ -151,6 +151,9 @@ describe('a deleted break accepted before the words in front of it', () => {
     expect(await bodyOf(document)).toBe(before)
     decide(document, 'accept', 1, 2)
     const after = await bodyOf(document)
+    const fresh = await open(body)
+    decide(fresh, 'accept', 1, 2)
+    expect(after).toBe(await bodyOf(fresh))
     expect(after).not.toContain('Alpha')
     expect(after).not.toContain('<w:del ')
   })
@@ -206,4 +209,200 @@ describe('an added break rejected before the words in front of it', () => {
       )
     },
   )
+})
+
+const breakOf = (inner: string, ...marks: string[]) =>
+  p(inner, marks.length > 0 ? `<w:rPr>${marks.join('')}</w:rPr>` : '')
+const added = (id: number) => `<w:ins ${who(id, 'Alice')}/>`
+const deleted = (id: number) => `<w:del ${who(id, 'Bob')}/>`
+const idOf = (document: Opened, sourceId: number) =>
+  document.model.changes.find(({ ooxmlId }) => ooxmlId === String(sourceId))
+    ?.id ?? ''
+
+describe('the marks on a break once an added one is rejected', () => {
+  const heading = '<w:pStyle w:val="Heading1"/>'
+  const twice = p(
+    run('Title'),
+    `${heading}<w:rPr>${added(1)}${deleted(5)}</w:rPr>`,
+  )
+  const title = (mark = '') =>
+    p(run('Title'), heading + (mark && `<w:rPr>${mark}</w:rPr>`))
+
+  it.each([
+    ['deleted too', breakOf('', deleted(2)), title(deleted(2))],
+    ['not marked', breakOf(''), title()],
+    ['added too', breakOf('', added(2)), title(added(2))],
+    [
+      'added and deleted',
+      breakOf('', added(2), deleted(3)),
+      title(added(2) + deleted(3)),
+    ],
+  ])(
+    'are those of the empty paragraph it joins, %s',
+    async (_name, empty, expected) => {
+      const document = await open(twice + empty + next)
+      const gone = [idOf(document, 1), idOf(document, 5)]
+      expect(decide(document, 'reject', 1).sort()).toEqual(gone.sort())
+      expect(await bodyOf(document)).toBe(expected + next)
+    },
+  )
+
+  it('leave out one that is rejected with it or was before', async () => {
+    const together = await open(twice + breakOf('', deleted(2)) + next)
+    decide(together, 'reject', 1, 2)
+    expect(await bodyOf(together)).toBe(title() + next)
+    const before = await open(twice + breakOf('', deleted(2)) + next)
+    decide(before, 'reject', 2)
+    decide(before, 'reject', 1)
+    expect(await bodyOf(before)).toBe(title() + next)
+  })
+
+  it('leave out what was recorded of the empty paragraph’s look', async () => {
+    const look = `<w:b/><w:rPrChange ${who(3)}><w:rPr/></w:rPrChange>`
+    const numbering = `<w:numPr><w:numId w:val="1"/><w:ins ${who(4)}/></w:numPr>`
+    const document = await open(
+      twice + p('', `${numbering}<w:rPr>${deleted(2)}${look}</w:rPr>`) + next,
+    )
+    const reported = [1, 3, 4, 5].map((id) => idOf(document, id)).sort()
+    expect(decide(document, 'reject', 1).sort()).toEqual(reported)
+    expect(await bodyOf(document)).toBe(title(deleted(2)) + next)
+  })
+
+  it('can’t be decided again until the file is read again', async () => {
+    const document = await open(twice + breakOf('', deleted(2)) + next)
+    decide(document, 'reject', 1)
+    const saved = await bodyOf(document)
+    expect(() => decide(document, 'reject', 2)).toThrowError(
+      expect.objectContaining({ code: 'invalid-tracked-change-decision' }),
+    )
+    expect(await bodyOf(document)).toBe(saved)
+  })
+})
+
+describe('a deletion inside an addition that is accepted with the break', () => {
+  const inside = gone(3, 'Alpha')
+  const outer = `<w:ins ${who(1)}>${inside}</w:ins>`
+
+  it('stays, joined to the next paragraph', async () => {
+    const document = await open(broken(2, outer) + next + LAST)
+    decide(document, 'accept', 1, 2)
+    expect(await bodyOf(document)).toBe(joined(inside) + LAST)
+  })
+
+  it('stays when it is formatting on an added run with no words', async () => {
+    const formatted = `<w:r><w:rPr><w:b/><w:rPrChange ${who(3)}><w:rPr/></w:rPrChange></w:rPr></w:r>`
+    const document = await open(
+      broken(2, `<w:ins ${who(1)}>${formatted}</w:ins>`) + next,
+    )
+    decide(document, 'accept', 1, 2)
+    expect(await bodyOf(document)).toBe(joined(formatted))
+  })
+
+  it.each([
+    ['before a table', (it: string) => it + table(LAST) + LAST],
+    ['at the end of a cell', (it: string) => table(p(run('In')) + it) + LAST],
+    ['at the end of the document', (it: string) => LAST + it],
+    [
+      'before a content control',
+      (it: string) =>
+        `${it}<w:sdt><w:sdtContent>${next}</w:sdtContent></w:sdt>${LAST}`,
+    ],
+  ])('keeps the break undecided too %s', async (_name, place) => {
+    const document = await open(place(broken(2, outer)))
+    expect(decide(document, 'accept', 1, 2)).toEqual([idOf(document, 1)])
+    expect(await bodyOf(document)).toBe(place(broken(2, inside)))
+    const again = await parseDocx(await serialiseDocx(document))
+    decide(again, 'accept', 2, 3)
+    expect(await bodyOf(again)).not.toContain('Alpha')
+  })
+
+  it('lets the break before it go when its own has to wait', async () => {
+    const document = await open(
+      broken(4, `<w:ins ${who(5)}>${gone(6, 'Gamma')}</w:ins>`) +
+        broken(2, outer) +
+        table(LAST) +
+        LAST,
+    )
+    decide(document, 'accept', 1, 2, 4, 5)
+    expect(await bodyOf(document)).toBe(
+      broken(2, gone(6, 'Gamma') + inside) + table(LAST) + LAST,
+    )
+  })
+
+  it('still refuses the break alone', async () => {
+    const document = await open(broken(2, outer) + table(LAST) + LAST)
+    expect(() => decide(document, 'accept', 2)).toThrowError(
+      expect.objectContaining({ code: 'invalid-tracked-change-decision' }),
+    )
+  })
+})
+
+describe('a deleted break with nothing to join', () => {
+  const after = table(LAST) + LAST
+
+  it('goes with words that were accepted before it', async () => {
+    const document = await open(LAST + broken(2, words) + after)
+    decide(document, 'accept', 1)
+    decide(document, 'accept', 2)
+    expect(await bodyOf(document)).toBe(LAST + after)
+    decide(document, 'accept', 2)
+    expect(await bodyOf(document)).toBe(LAST + after)
+  })
+
+  it('goes when only the look of its paragraph is undecided', async () => {
+    const look = `<w:jc w:val="center"/><w:rPr>${deleted(2)}</w:rPr><w:pPrChange ${who(3)}><w:pPr/></w:pPrChange>`
+    const document = await open(LAST + p(words, look) + after)
+    expect(decide(document, 'accept', 1, 2)).toContain(idOf(document, 3))
+    expect(await bodyOf(document)).toBe(LAST + after)
+  })
+  it('forgets how it would have joined when another break is refused', async () => {
+    const body =
+      broken(2, `<w:bookmarkStart w:id="9" w:name="clause"/>${words}`) +
+      next +
+      broken(4, gone(3, 'Gamma')) +
+      after
+    const document = await open(body)
+    expect(() => decide(document, 'accept', 2, 4)).toThrow()
+    decide(document, 'accept', 1, 2)
+    const fresh = await open(body)
+    decide(fresh, 'accept', 1, 2)
+    expect(await bodyOf(document)).toBe(await bodyOf(fresh))
+  })
+})
+
+describe('accepting everything that can be decided', () => {
+  const unreadable =
+    '<w:rPrChange w:id="3" w:author="Alice"><w:pPr/></w:rPrChange>'
+  const emptyRun = `<w:r><w:rPr><w:b/>${unreadable}</w:rPr></w:r>`
+
+  it('is not held up by a look that can’t be read at a section’s end', async () => {
+    const look = `<w:rPr>${deleted(2)}<w:b/>${unreadable}</w:rPr><w:sectPr/>`
+    const document = await open(LAST + p(words, look) + LAST)
+    decide(document, 'accept', 1, 2)
+    expect(await bodyOf(document)).toBe(LAST + LAST)
+  })
+
+  it('reports a look that can’t be read when it goes with its empty run', async () => {
+    const document = await open(
+      LAST + broken(2, words + emptyRun) + table(LAST) + LAST,
+    )
+    const all = [1, 2, 3].map((id) => idOf(document, id)).sort()
+    expect(decide(document, 'accept', 1, 2).sort()).toEqual(all)
+    expect(await bodyOf(document)).toBe(LAST + table(LAST) + LAST)
+  })
+
+  it('leaves the break with words whose move can’t be decided', async () => {
+    const stray = `<w:moveFrom ${who(3)}>${run('Gamma')}</w:moveFrom>`
+    const document = await open(
+      LAST + broken(2, words + stray) + table(LAST) + LAST,
+    )
+    expect(decide(document, 'accept', 1, 2)).toEqual([idOf(document, 1)])
+    expect(await bodyOf(document)).toBe(
+      LAST + broken(2, stray) + table(LAST) + LAST,
+    )
+    const again = await parseDocx(await serialiseDocx(document))
+    expect(() => decide(again, 'accept', 2)).toThrowError(
+      expect.objectContaining({ code: 'invalid-tracked-change-decision' }),
+    )
+  })
 })

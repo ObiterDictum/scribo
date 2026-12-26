@@ -50,7 +50,7 @@ export type ParagraphJoin = {
   survivor: Shell
   /** The paragraph whose properties and identity the joined one takes. */
   keeper: Shell
-  undecidedMarks?: TrackedChangeNode[]
+  breakMarks?: { kept: TrackedChangeNode[]; dropped: TrackedChangeNode[] }
 }
 
 /**
@@ -151,12 +151,10 @@ export function planReturnedJoins(
         ? {
             ...join,
             keeper,
-            undecidedMarks: undecidedMarksOn(
-              document,
-              partName,
-              survivor,
-              rejected,
-            ),
+            breakMarks: {
+              kept: undecidedMarksOn(document, partName, survivor, rejected),
+              dropped: undecidedMarksOn(document, partName, keeper, rejected),
+            },
           }
         : join
     })
@@ -178,7 +176,6 @@ function undecidedMarksOn(
       change.range.end <= properties.end &&
       change.wire.kind !== 'property' &&
       !change.subject &&
-      !change.absorbed &&
       !decided.includes(change) &&
       !overlay.replacements.has(`tracked-change:${change.wire.id}`),
   )
@@ -338,20 +335,21 @@ export function changesDroppedByJoins(
   const marks = new Set(
     joins.flatMap(({ joined }) => joined.map(({ mark }) => mark)),
   )
-  return joins.flatMap((join) =>
-    [...join.joined, join.survivor].flatMap(({ paragraph, properties }) =>
+  return joins.flatMap((join) => [
+    ...(join.breakMarks?.dropped ?? []),
+    ...[...join.joined, join.survivor].flatMap(({ paragraph, properties }) =>
       [...document.trackedChanges.values()].filter(
         (change) =>
           paragraph !== join.keeper.paragraph &&
           !marks.has(change) &&
-          !join.undecidedMarks?.includes(change) &&
+          !join.breakMarks?.kept.includes(change) &&
           change.partName === join.partName &&
           properties !== undefined &&
           change.range.start >= properties.start &&
           change.range.end <= properties.end,
       ),
     ),
-  )
+  ])
 }
 
 /**
@@ -369,14 +367,20 @@ export function applyParagraphJoins(
     joined,
     survivor,
     keeper,
-    undecidedMarks = [],
+    breakMarks = { kept: [], dropped: [] },
   } of joins) {
     const part = requireEditablePart(document, partName)
     const { overlay } = part
     const first = joined[0]
     if (!first) continue
     const start = keeper.paragraph.start
-    if (undecidedMarks.length > 0) {
+    for (const { wire, range } of breakMarks.dropped)
+      setOverlayReplacement(overlay, `tracked-change:${wire.id}`, {
+        start: range.start,
+        end: range.end,
+        value: '',
+      })
+    if (breakMarks.kept.length > 0) {
       const decided = [...document.trackedChanges.values()].find(
         (change) =>
           change.partName === partName &&
@@ -387,9 +391,8 @@ export function applyParagraphJoins(
       if (!place) throw invalidDecision()
       setOverlayReplacement(overlay, key, {
         ...place,
-        value: undecidedMarks.map((mark) => mark.sourceFragment).join(''),
+        value: breakMarks.kept.map((mark) => mark.sourceFragment).join(''),
       })
-      for (const mark of undecidedMarks) mark.relocated = true
     }
     const value = applyFragmentReplacements(
       overlay.source.slice(start, keeper.headEnd),

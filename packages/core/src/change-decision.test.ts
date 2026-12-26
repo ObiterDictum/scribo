@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'bun:test'
+import type { DocumentModelWire } from '@scribo/contracts'
 import { parseDocx } from '@scribo/ooxml'
 import JSZip from 'jszip'
 
+import { decidableChanges } from './change-review'
+import { cleanCopy } from './document-clean-copy'
 import { applyEditBatch } from './document-working-copy'
 import { trackedDocx } from './tracked-docx-test-support'
 
@@ -143,6 +146,70 @@ describe('words and a paragraph break deleted by different people', () => {
           runs.map(({ text }) => text).join(''),
         )
       expect(await texts(last)).toEqual(await texts(whole))
+    },
+  )
+})
+
+describe('accepting everything around a deletion inside an addition', () => {
+  const inside = `<w:del ${by(3).replace('Alice', 'Bob')}><w:r><w:delText>Alpha</w:delText></w:r></w:del>`
+  const added = paragraph(
+    '00000002',
+    `<w:ins ${by(1)}>${inside}</w:ins>`,
+    `<w:rPr><w:del ${by(2).replace('Alice', 'Carol')}/></w:rPr>`,
+  )
+  const table = `<w:tbl><w:tr><w:tc>${paragraph('00000003', words('Cell'))}</w:tc></w:tr></w:tbl>`
+  const everything = async (bytes: Uint8Array) => {
+    const { model } = await parseDocx(bytes)
+    const decided = await applyEditBatch(bytes, {
+      decision: 'accept',
+      changeIds: decidableChanges(model, 'accept'),
+    })
+    return { decided, after: (await parseDocx(decided)).model }
+  }
+  const texts = (model: DocumentModelWire) =>
+    model.stories[0]?.paragraphs.map(({ runs }) =>
+      runs.map(({ text }) => text).join(''),
+    )
+
+  it.each([
+    [
+      'a paragraph',
+      paragraph('00000003', words('Beta')),
+      [['Bob', 'Alpha']],
+      ['Start', 'Beta', 'End'],
+    ],
+    [
+      'a table',
+      table,
+      [
+        ['Carol', ''],
+        ['Bob', 'Alpha'],
+      ],
+      ['Start', 'Cell', 'End'],
+    ],
+  ])(
+    'leaves it to be decided before %s',
+    async (_name, following, left, expected) => {
+      const bytes = await trackedDocx(
+        paragraph('00000001', words('Start')) +
+          added +
+          following +
+          paragraph('00000004', words('End')),
+      )
+      const first = await everything(bytes)
+      expect(
+        first.after.changes.map(({ author, text }) => [author, text]),
+      ).toEqual(left)
+      const zip = await JSZip.loadAsync(first.decided)
+      expect(await zip.file('word/document.xml')?.async('string')).toContain(
+        inside,
+      )
+      const second = await everything(first.decided)
+      expect(second.after.changes).toEqual([])
+      expect(texts(second.after)).toEqual(expected)
+      const copy = await cleanCopy(bytes, [])
+      expect(texts(copy.model)).toEqual(expected)
+      expect(copy.stillShown).toBe(0)
     },
   )
 })
