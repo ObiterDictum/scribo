@@ -21,12 +21,14 @@ export function DocumentDesk({
     <div
       ref={deskRef ?? ownRef}
       data-document-desk
-      className="relative min-h-0 min-w-0 flex-1 [scrollbar-gutter:stable] overflow-auto bg-inset"
+      className="relative min-h-0 min-w-0 flex-1 [scrollbar-gutter:stable] overflow-auto"
       style={horizontalScroll ? undefined : { overflowX: 'hidden' }}
     >
       <div
         className="mx-auto flex w-max min-w-full flex-col items-center"
-        style={{ padding: `16px ${String(paddingX)}px 56px` }}
+        style={{
+          padding: `var(--scribo-desk-padding-top, 24px) ${String(paddingX)}px var(--scribo-desk-padding-bottom, 24px)`,
+        }}
       >
         {children}
       </div>
@@ -73,7 +75,7 @@ export function DocumentPage({
         className={
           chromeless
             ? 'absolute top-0 left-0 flex flex-col overflow-clip bg-transparent text-ink'
-            : 'absolute top-0 left-0 flex flex-col overflow-clip bg-white text-black shadow-[0_12px_40px_rgba(0,0,0,0.38)] ring-1 ring-black/10'
+            : 'absolute top-0 left-0 flex flex-col overflow-clip bg-paper text-paper-ink'
         }
         style={{
           width,

@@ -17,11 +17,7 @@ export function useFormattingPanel(editor: RefObject<HTMLElement | null>) {
 
   const returnTarget = () => {
     if (openedFromDocument.current) return typingField() ?? toggleRef.current
-    return (
-      toggleRef.current ??
-      find('#ribbon-panel-format [data-ribbon-more]') ??
-      typingField()
-    )
+    return toggleRef.current ?? typingField()
   }
 
   const show = useLatestCallback((from: 'document' | 'button') => {

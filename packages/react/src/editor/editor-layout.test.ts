@@ -1,29 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { RULER_CM_PX } from '@scribo/core'
-import { ribbonOverflowCount } from './editor-ribbon'
 import { rulerLabelStepCm, rulerMinorTicks } from './document-ruler'
-
-describe('ribbon overflow grouping', () => {
-  it('keeps every item when they fit', () => {
-    expect(ribbonOverflowCount([100, 100, 100], 350, 4, 28)).toBe(3)
-  })
-
-  it('collapses trailing items to make room for the more button', () => {
-    expect(ribbonOverflowCount([100, 100, 100], 250, 4, 28)).toBe(2)
-    expect(ribbonOverflowCount([100, 100, 100], 200, 4, 28)).toBe(1)
-    expect(ribbonOverflowCount([100, 100, 100], 50, 4, 28)).toBe(0)
-  })
-
-  it('handles an empty ribbon panel', () => {
-    expect(ribbonOverflowCount([], 200, 4, 28)).toBe(0)
-  })
-
-  it('keeps every item when container or item widths are not measured', () => {
-    expect(ribbonOverflowCount([0, 0, 0], 0, 4, 28)).toBe(3)
-    expect(ribbonOverflowCount([0, 120, 80], 100, 4, 28)).toBe(3)
-    expect(ribbonOverflowCount([100, 100, 100], 0, 4, 28)).toBe(3)
-  })
-})
 
 describe('ruler label and tick thinning', () => {
   it('keeps centimetre labels and quarter-centimetre ticks at 100%', () => {
