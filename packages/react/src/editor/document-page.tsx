@@ -8,6 +8,7 @@ export function DocumentDesk({
   deskRef,
   horizontalScroll = true,
   paddingX = 12,
+  scrollbarWidth = 0,
 }: {
   children: ReactNode
   overlay?: ReactNode
@@ -15,6 +16,7 @@ export function DocumentDesk({
   paperWidth?: number | null
   horizontalScroll?: boolean
   paddingX?: number
+  scrollbarWidth?: number
 }) {
   const ownRef = useRef<HTMLDivElement>(null)
   return (
@@ -27,7 +29,10 @@ export function DocumentDesk({
       <div
         className="mx-auto flex w-max min-w-full flex-col items-center"
         style={{
-          padding: `var(--scribo-desk-padding-top, 24px) ${String(paddingX)}px var(--scribo-desk-padding-bottom, 24px)`,
+          paddingTop: 'var(--scribo-desk-padding-top, 24px)',
+          paddingBottom: 'var(--scribo-desk-padding-bottom, 24px)',
+          paddingLeft: paddingX,
+          paddingRight: Math.max(0, paddingX - scrollbarWidth),
         }}
       >
         {children}

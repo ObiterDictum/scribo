@@ -232,17 +232,17 @@ function newDraftId() {
   return `draft-${String(Date.now())}-${Math.random().toString(36).slice(2)}`
 }
 
-function useElementWidth(ref: RefObject<HTMLElement | null>, active: boolean) {
+function useDeskWidth(ref: RefObject<HTMLElement | null>) {
   const [width, setWidth] = useState<number | null>(null)
+  const [scrollbarWidth, setScrollbarWidth] = useState(0)
   useEffect(() => {
-    if (!active) return undefined
     const node = ref.current
     if (!node) return undefined
     let frame: number | null = null
     const measure = () => {
       frame = null
-      const next = node.clientWidth
-      setWidth((current) => (current === next ? current : next))
+      setWidth(node.offsetWidth)
+      setScrollbarWidth(node.offsetWidth - node.clientWidth)
     }
     const schedule = () => {
       if (typeof requestAnimationFrame !== 'function') {
@@ -271,8 +271,8 @@ function useElementWidth(ref: RefObject<HTMLElement | null>, active: boolean) {
         cancelAnimationFrame(frame)
       }
     }
-  }, [ref, active])
-  return width
+  }, [ref])
+  return { width, scrollbarWidth }
 }
 
 function useZoomScrollAnchor(
@@ -547,7 +547,7 @@ export function ScriboEditor({
   const [toolbarLayout, setToolbarLayout] = useToolbarLayout()
   const deskRef = useRef<HTMLDivElement | null>(null)
   const plainPaste = useRef(false)
-  const deskWidth = useElementWidth(deskRef, true)
+  const { width: deskWidth, scrollbarWidth } = useDeskWidth(deskRef)
 
   // When the parent supplies a new model, its content supersedes local drafts.
   const currentSession =
@@ -1219,8 +1219,11 @@ export function ScriboEditor({
       pageWidth: widestPageWidth,
       requestedZoom,
       fixedChromeWidth: fitRulerWidth,
-      paddingX: DESK_PADDING_X,
-      minPaddingX: view === 'web' ? WEB_DESK_MIN_PADDING_X : DESK_MIN_PADDING_X,
+      paddingX: Math.max(DESK_PADDING_X, scrollbarWidth),
+      minPaddingX: Math.max(
+        view === 'web' ? WEB_DESK_MIN_PADDING_X : DESK_MIN_PADDING_X,
+        scrollbarWidth,
+      ),
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,
     })
@@ -1229,6 +1232,7 @@ export function ScriboEditor({
     deskWidth,
     fitRulerWidth,
     requestedZoom,
+    scrollbarWidth,
     view,
     widestPageWidth,
   ])
@@ -2171,6 +2175,7 @@ export function ScriboEditor({
             paperWidth={pages[0]?.box.widthPx ?? null}
             horizontalScroll={activeZoomMode !== 'fit-width'}
             paddingX={deskPaddingX}
+            scrollbarWidth={scrollbarWidth}
           >
             <div
               data-document-pages

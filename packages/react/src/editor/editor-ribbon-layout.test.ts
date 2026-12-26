@@ -107,6 +107,22 @@ describe('ribbon theme tokens and layout', () => {
     expect(rootTokens['--scribo-text-caption']).toBe('12px')
   })
 
+  it('shows a scrollbar the mouse can drag beside the document', () => {
+    expect(scopedRule('[data-document-desk]')).not.toHaveProperty(
+      'scrollbar-width',
+    )
+    const fine = scoped.find(
+      (rule) => rule.prelude === '@media (pointer: fine)',
+    )
+    const rules = rulesIn(fine?.body ?? '')
+    expect(ruleIn(rules, '[data-document-desk]::-webkit-scrollbar').width).toBe(
+      '14px',
+    )
+    expect(
+      ruleIn(rules, '[data-document-desk]::-webkit-scrollbar-thumb').background,
+    ).toBe('var(--scribo-scrollbar)')
+  })
+
   it('responds to the editor pane width through a named container query', () => {
     expect(ribbonDeclarations['container-type']).toBe('inline-size')
     expect(ribbonDeclarations['container-name']).toBe('scribo-ribbon')

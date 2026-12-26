@@ -541,6 +541,49 @@ describe('host review controls', () => {
     }
   })
 
+  it('keeps the page centred and the same size when the desk has a scrollbar', () => {
+    const deskWith = (scrollbarWidth: number) => {
+      const isDesk = (element: HTMLElement) =>
+        element.hasAttribute('data-document-desk')
+      const prototype = win.HTMLElement.prototype as unknown as HTMLElement
+      const widths = {
+        offsetWidth: 700,
+        clientWidth: 700 - scrollbarWidth,
+      }
+      for (const [name, width] of Object.entries(widths)) {
+        Object.defineProperty(prototype, name, {
+          configurable: true,
+          get(this: HTMLElement) {
+            return isDesk(this) ? width : 0
+          },
+        })
+      }
+      try {
+        render(
+          <ScriboEditor
+            key={scrollbarWidth}
+            model={model}
+            title="Synthetic draft"
+          />,
+        )
+        const padded = find('[data-document-desk] > div')
+        return {
+          left: Number.parseFloat(padded.style.paddingLeft),
+          right: Number.parseFloat(padded.style.paddingRight) + scrollbarWidth,
+          zoom: find('[data-page-zoom]').getAttribute('data-page-zoom'),
+        }
+      } finally {
+        Reflect.deleteProperty(prototype, 'offsetWidth')
+        Reflect.deleteProperty(prototype, 'clientWidth')
+      }
+    }
+    const hidden = deskWith(0)
+    expect(hidden.left).toBe(24)
+    expect(hidden.right).toBe(24)
+    expect(Number(hidden.zoom)).toBeLessThan(100)
+    expect(deskWith(14)).toEqual(hidden)
+  })
+
   it('keeps rulers off until View turns them on', () => {
     render(<ScriboEditor model={model} title="Synthetic draft" />)
     expect(document.querySelector('[data-document-ruler]')).toBeNull()
