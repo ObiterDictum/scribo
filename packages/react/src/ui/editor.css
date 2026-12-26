@@ -3144,14 +3144,14 @@
   }
 
   .scribo-ribbon-tab[aria-selected='true'] {
-    border-bottom-color: #2563eb;
+    border-bottom-color: var(--scribo-accent);
     background: transparent;
-    color: #2563eb;
+    color: var(--scribo-accent);
     font-weight: 600;
   }
 
   .scribo-ribbon-tab:focus-visible {
-    outline: 2px solid #2563eb;
+    outline: 2px solid var(--scribo-ring);
     outline-offset: -2px;
   }
 
@@ -3163,6 +3163,13 @@
     gap: 4px;
     min-width: 0;
     padding-right: 2px;
+  }
+  .scribo-ribbon-actions .scribo-all-commands {
+    width: auto;
+  }
+
+  .scribo-ctrl-k-icon {
+    display: none;
   }
 
   .scribo-ribbon-actions > * {
@@ -3231,6 +3238,21 @@
   @container scribo-ribbon (max-width: 420px) {
     .scribo-ribbon-actions .scribo-ribbon-divider {
       display: none;
+    }
+
+    .scribo-ctrl-k {
+      display: none;
+    }
+
+    .scribo-ctrl-k-icon {
+      display: inline-flex;
+    }
+
+    .scribo-ribbon-actions .scribo-all-commands {
+      width: 44px;
+      min-height: 44px;
+      justify-content: center;
+      padding: 0;
     }
   }
 
@@ -3636,6 +3658,7 @@
 
   ::highlight(scribo-comment-active) {
     background-color: var(--scribo-comment-mark-active);
+    text-decoration: underline;
   }
 
   .scribo-link-button {

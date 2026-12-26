@@ -2,7 +2,11 @@ import { act, type ReactNode } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { JSDOM } from 'jsdom'
-import type { DocumentModelWire } from '@scribo/contracts'
+import type {
+  DocumentImportedComment,
+  DocumentModelWire,
+} from '@scribo/contracts'
+import { emptyEditorState, emptyFormatDrafts } from '@scribo/core'
 
 const model: DocumentModelWire = {
   version: 1,
@@ -112,6 +116,7 @@ Object.assign(globalThis, {
 })
 const { createRoot } = await import('react-dom/client')
 const { ScriboEditor } = await import('./scribo-editor')
+const { useComments } = await import('./use-comments')
 
 let root: Root
 
@@ -391,5 +396,239 @@ describe('ribbon tabs and actions', () => {
     expect(
       [...ribbon.children][0]?.classList.contains('scribo-ribbon-tabs-row'),
     ).toBe(true)
+  })
+})
+
+const changedModel: DocumentModelWire = {
+  ...model,
+  stories: [
+    {
+      ...model.stories[0]!,
+      paragraphs: [
+        {
+          id: 'p1',
+          runs: [
+            { id: 'r1', text: 'Pay in ', preservedXmlFragments: [] },
+            { id: 'r2', text: ' days.', preservedXmlFragments: [] },
+          ],
+          preservedXmlFragments: [],
+        },
+        {
+          id: 'p2',
+          runs: [{ id: 'r3', text: 'Second.', preservedXmlFragments: [] }],
+          preservedXmlFragments: [],
+        },
+      ],
+    },
+  ],
+  changes: [
+    {
+      id: 'change-del',
+      ooxmlId: '0',
+      author: 'Sam Example',
+      date: '2026-12-24T15:40:00.000Z',
+      storyPartName: 'word/document.xml',
+      paragraphId: 'p1',
+      text: '30',
+      kind: 'delete',
+      elementName: 'del',
+      inlinePosition: {
+        beforeRunId: 'r2',
+        segments: [{ text: '30', deleted: true, author: 'Sam Example' }],
+      },
+    },
+    {
+      id: 'change-ins',
+      ooxmlId: '1',
+      author: 'Sam Example',
+      date: '2026-12-24T15:40:00.000Z',
+      storyPartName: 'word/document.xml',
+      paragraphId: 'p1',
+      text: '60',
+      kind: 'insert',
+      elementName: 'ins',
+      inlinePosition: {
+        beforeRunId: 'r2',
+        segments: [{ text: '60', deleted: false, author: 'Sam Example' }],
+      },
+    },
+  ],
+}
+
+describe('host review controls', () => {
+  it('renders the host review tools in the Review tab without an overflow menu', () => {
+    render(
+      <ScriboEditor
+        model={model}
+        reviewTools={[
+          <button type="button">Show changes</button>,
+          <button type="button">Add comment</button>,
+        ]}
+      />,
+    )
+    click(find('#ribbon-tab-review'))
+    const panel = find('#ribbon-panel-review')
+    expect(panel.textContent).toBe('Show changesAdd comment')
+    expect(document.querySelector('[data-ribbon-more]')).toBeNull()
+    setRibbonWidth(360)
+    expect(document.querySelector('[data-ribbon-more]')).toBeNull()
+    expect(panel.textContent).toBe('Show changesAdd comment')
+  })
+
+  it('uses a neutral command-list icon rather than a Mac command glyph off a Mac', () => {
+    render(
+      <ScriboEditor
+        model={model}
+        title="Synthetic draft"
+        versionLabel="v1"
+        onSave={() => undefined}
+      />,
+    )
+    const button = document.querySelector<HTMLElement>(
+      '.scribo-ribbon-actions [aria-label="All commands"]',
+    )
+    const icon = button?.querySelector<SVGElement>('.scribo-ctrl-k-icon')
+    if (icon === null || icon === undefined)
+      throw new Error('Missing command icon')
+    expect(icon.innerHTML).toContain('M4 6h2M9 6h11')
+    expect(icon.innerHTML).not.toContain('M9 9h6v6H9z')
+  })
+
+  it('marks the host changes as active and reports a chosen inline change to the host', () => {
+    const chosen: string[] = []
+    render(
+      <ScriboEditor
+        model={changedModel}
+        activeChangeIds={['change-del', 'change-ins']}
+        onSelectChange={(id) => chosen.push(id)}
+      />,
+    )
+    const spans = [
+      ...document.querySelectorAll<HTMLElement>('[data-inline-change]'),
+    ]
+    expect(spans.map((span) => span.getAttribute('aria-current'))).toEqual([
+      'true',
+      'true',
+    ])
+    click(find('[data-inline-change="change-del"]'))
+    expect(chosen).toEqual(['change-del'])
+    expect(document.querySelector('[aria-label="Side panel"]')).toBeNull()
+  })
+
+  it('shows the host review counts in the status bar', () => {
+    render(
+      <ScriboEditor
+        model={changedModel}
+        reviewCounts={{ changes: 3, comments: 2 }}
+      />,
+    )
+    expect(find('.scribo-status-item--changes').textContent).toBe(
+      '3 tracked changes',
+    )
+    expect(find('.scribo-status-item--comments').textContent).toBe('2 comments')
+  })
+
+  it('reveals a selection that spans paragraphs', () => {
+    let handle: import('./editor-selection').ScriboEditorHandle | null = null
+    const seen: (import('./editor-selection').EditorSelection | null)[] = []
+    render(
+      <ScriboEditor
+        model={changedModel}
+        ref={(node) => {
+          handle = node
+        }}
+        onSelectionChange={(selection) => {
+          seen.push(selection)
+        }}
+      />,
+    )
+    act(() => {
+      expect(
+        handle?.reveal({
+          paragraphId: 'p1',
+          from: 1,
+          to: 3,
+          endParagraphId: 'p2',
+          endOffset: 2,
+        }),
+      ).toBe(true)
+    })
+    expect(seen.at(-1)?.ranges).toHaveLength(2)
+    expect(seen.at(-1)?.text).toBe('ay in  days.\nSe')
+  })
+})
+
+function ExternalCommentsProbe({
+  comments,
+  activeCommentId,
+}: {
+  comments: DocumentImportedComment[]
+  activeCommentId?: string
+}) {
+  const marks = useComments({
+    model,
+    editorState: emptyEditorState(),
+    formatDrafts: emptyFormatDrafts,
+    workingCopy: undefined,
+    readOnly: true,
+    author: 'Sam Example',
+    trackChanges: false,
+    caret: null,
+    chosen: [],
+    onStaged: () => undefined,
+    onNotice: () => undefined,
+    onOpen: () => undefined,
+    externalComments: comments,
+    activeCommentId,
+  }).marks
+  return <pre data-marks>{JSON.stringify(marks)}</pre>
+}
+
+const externalComment: DocumentImportedComment = {
+  id: 'comment-1',
+  ooxmlId: null,
+  author: 'Alex Example',
+  createdAt: '2026-01-01T00:00:00Z',
+  body: 'Check this wording',
+  bodyTruncated: false,
+  paraId: 'p1',
+  anchor: { paragraphId: 'p1', startOffset: 0, endOffset: 8 },
+  resolved: false,
+  parentId: null,
+}
+
+describe('external comment marks', () => {
+  it('marks open host comments and marks the chosen one active', () => {
+    render(
+      <ExternalCommentsProbe
+        comments={[
+          externalComment,
+          {
+            ...externalComment,
+            id: 'comment-resolved',
+            anchor: { paragraphId: 'p1', startOffset: 8, endOffset: 15 },
+            resolved: true,
+          },
+        ]}
+      />,
+    )
+    const marks = JSON.parse(find('[data-marks]').textContent ?? '[]') as {
+      id: string
+      active: boolean
+    }[]
+    expect(marks.map((mark) => [mark.id, mark.active])).toEqual([
+      ['comment-1', false],
+    ])
+    render(
+      <ExternalCommentsProbe
+        comments={[externalComment]}
+        activeCommentId="comment-1"
+      />,
+    )
+    expect(
+      JSON.parse(find('[data-marks]').textContent ?? '[]').map(
+        (mark: { id: string; active: boolean }) => [mark.id, mark.active],
+      ),
+    ).toEqual([['comment-1', true]])
   })
 })

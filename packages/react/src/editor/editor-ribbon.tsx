@@ -26,6 +26,7 @@ import {
   Command,
   DotsThree,
   FloppyDisk,
+  ListDashes,
   SidebarSimple,
 } from '../ui/icons'
 import { formatShortcut, isMacPlatform, shortcutAttribute } from '@scribo/core'
@@ -125,6 +126,8 @@ type EditorRibbonProps = {
   versionLabel?: string
   showSidePanelToggle?: boolean
   formattingStrip?: readonly ReactNode[]
+  reviewTools?: readonly ReactNode[]
+  defaultTab?: EditorMenuId
   layout?: ToolbarLayout
   onLayout?: (layout: ToolbarLayout) => void
 }
@@ -138,14 +141,18 @@ export function EditorRibbon({
   versionLabel,
   showSidePanelToggle = false,
   formattingStrip,
+  reviewTools,
+  defaultTab,
   layout = 'ribbon',
   onLayout,
 }: EditorRibbonProps) {
-  const [selectedId, setSelectedId] = useState<EditorMenuId>(
-    menus.some((menu) => menu.id === DEFAULT_TAB_ID)
+  const [selectedId, setSelectedId] = useState<EditorMenuId>(() => {
+    if (defaultTab && menus.some((menu) => menu.id === defaultTab))
+      return defaultTab
+    return menus.some((menu) => menu.id === DEFAULT_TAB_ID)
       ? DEFAULT_TAB_ID
-      : (menus[0]?.id ?? DEFAULT_TAB_ID),
-  )
+      : (menus[0]?.id ?? DEFAULT_TAB_ID)
+  })
   const [shownLayout, setShownLayout] = useState<ToolbarLayout>(
     layout === 'hidden' ? 'ribbon' : layout,
   )
@@ -215,6 +222,21 @@ export function EditorRibbon({
       : active.groups
           .filter(ribbonGroupHasContent)
           .map((group) => <RibbonGroup key={group.label} group={group} />)
+  const hostReview = active?.id === 'review' ? reviewTools : undefined
+  const reviewPanel = hostReview ? (
+    <div
+      role="tabpanel"
+      id={panelId(active.id)}
+      aria-labelledby={tabId(active.id)}
+      className="scribo-ribbon-panel flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+    >
+      {hostReview.map((item, index) => (
+        <div key={String(index)} className="flex shrink-0 items-center">
+          {item}
+        </div>
+      ))}
+    </div>
+  ) : null
 
   if (layout === 'hidden') {
     return (
@@ -246,14 +268,16 @@ export function EditorRibbon({
             aria-label="Document toolbar"
             className="scribo-floating-panel flex min-w-0 items-center gap-1 overflow-x-auto"
           >
-            {active ? (
-              <RibbonPanel
-                id={panelId(active.id)}
-                labelledBy={tabId(active.id)}
-                items={panelItems}
-                collapse={false}
-              />
-            ) : null}
+            {active
+              ? (reviewPanel ?? (
+                  <RibbonPanel
+                    id={panelId(active.id)}
+                    labelledBy={tabId(active.id)}
+                    items={panelItems}
+                    collapse={false}
+                  />
+                ))
+              : null}
           </div>
           <ToolbarDivider />
           <AllCommands onOpenPalette={onOpenPalette} />
@@ -338,14 +362,16 @@ export function EditorRibbon({
       aria-label="Document toolbar"
       className="scribo-ribbon-panel-row flex min-w-0 items-center gap-1 px-3"
     >
-      {active ? (
-        <RibbonPanel
-          id={panelId(active.id)}
-          labelledBy={tabId(active.id)}
-          items={panelItems}
-          collapse
-        />
-      ) : null}
+      {active
+        ? (reviewPanel ?? (
+            <RibbonPanel
+              id={panelId(active.id)}
+              labelledBy={tabId(active.id)}
+              items={panelItems}
+              collapse
+            />
+          ))
+        : null}
     </div>
   )
 
@@ -580,13 +606,26 @@ function AllCommands({ onOpenPalette }: { onOpenPalette: () => void }) {
       hint={`All commands (${shortcut})`}
       keyshortcuts={shortcutAttribute(ALL_COMMANDS_SHORTCUT, isMac)}
       onClick={onOpenPalette}
-      className="scribo-ctrl-k w-auto shrink-0 px-1.5"
+      className="scribo-all-commands shrink-0 px-1.5"
       icon={
-        isMac ? (
-          <Command size={16} aria-hidden />
-        ) : (
-          <KeyboardHint aria-hidden>{shortcut}</KeyboardHint>
-        )
+        <>
+          <span
+            className={
+              isMac ? 'inline-flex' : 'scribo-ctrl-k-icon items-center'
+            }
+          >
+            {isMac ? (
+              <Command size={16} aria-hidden />
+            ) : (
+              <ListDashes size={16} aria-hidden />
+            )}
+          </span>
+          {isMac ? null : (
+            <KeyboardHint className="scribo-ctrl-k" aria-hidden>
+              {shortcut}
+            </KeyboardHint>
+          )}
+        </>
       }
     />
   )
