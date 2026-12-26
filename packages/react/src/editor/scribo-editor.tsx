@@ -403,6 +403,8 @@ export interface ScriboEditorProps {
   onSaveAs?: () => void
   onDownload?: () => void
   versionLabel?: string
+  /** Marks the File tab in the narrow ribbon, which has no room for `versionLabel`. */
+  unsaved?: boolean
   canInsertAuthority?: boolean
   sidePanel?: ReactNode
   sidePanelOpen?: boolean
@@ -469,6 +471,7 @@ export function ScriboEditor({
   canRedo = false,
   onDownload,
   versionLabel,
+  unsaved,
   canInsertAuthority,
   sidePanel,
   sidePanelOpen,
@@ -2139,6 +2142,7 @@ export function ScriboEditor({
         })}
         reviewTools={reviewTools}
         defaultTab={defaultTab}
+        unsaved={unsaved}
         layout={toolbarLayout}
         onLayout={setToolbarLayout}
       />

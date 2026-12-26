@@ -113,6 +113,7 @@ type EditorRibbonProps = {
   formattingStrip?: readonly ReactNode[]
   reviewTools?: readonly ReactNode[]
   defaultTab?: EditorMenuId
+  unsaved?: boolean
   layout?: ToolbarLayout
   onLayout?: (layout: ToolbarLayout) => void
 }
@@ -127,6 +128,7 @@ export function EditorRibbon({
   formattingStrip,
   reviewTools,
   defaultTab,
+  unsaved = false,
   layout = 'ribbon',
   onLayout,
 }: EditorRibbonProps) {
@@ -192,7 +194,14 @@ export function EditorRibbon({
             className="scribo-ribbon-tab"
             onClick={(event) => selectTab(menu.id, event.detail === 0)}
           >
-            {menu.label}
+            {narrow && unsaved && menu.id === 'file' ? (
+              <span className="scribo-ribbon-tab-unsaved">
+                {menu.label}
+                <span className="sr-only">, unsaved changes</span>
+              </span>
+            ) : (
+              menu.label
+            )}
           </button>
         )
       })}

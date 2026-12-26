@@ -3183,6 +3183,21 @@
     outline-offset: -2px;
   }
 
+  .scribo-ribbon-tab-unsaved {
+    position: relative;
+  }
+
+  .scribo-ribbon-tab-unsaved::after {
+    content: '';
+    position: absolute;
+    top: -3px;
+    inset-inline-start: calc(100% + 2px);
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--scribo-accent);
+  }
+
   .scribo-ribbon-actions {
     display: flex;
     align-items: center;

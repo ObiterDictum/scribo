@@ -252,6 +252,23 @@ describe('ribbon tabs and actions', () => {
     expect(labels()).not.toContain('Save')
   })
 
+  it('marks File on a phone only while changes are unsaved', () => {
+    const editor = (unsaved: boolean) => (
+      <ScriboEditor model={model} unsaved={unsaved} />
+    )
+    const marked = () =>
+      [...document.querySelectorAll('[role=tab]')]
+        .map((tab) => tab.textContent)
+        .filter((name) => name?.includes('unsaved'))
+    renderAtWidth(390, editor(true))
+    expect(marked()).toEqual(['File, unsaved changes'])
+    render(editor(false))
+    expect(marked()).toEqual([])
+    render(editor(true))
+    setRibbonWidth(1440)
+    expect(marked()).toEqual([])
+  })
+
   it('hits Format rather than Save when the Format tab is used', () => {
     let saves = 0
     render(
