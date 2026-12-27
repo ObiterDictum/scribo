@@ -217,8 +217,10 @@ const CANNOT_PASTE_LINES =
 const EMPTY_IMAGE_URLS: Record<string, string> = {}
 // Horizontal desk padding per side. Fit-to-width gives this up, down to the
 // minimum, before it reduces the zoom.
-const DESK_PADDING_X = 12
-const DESK_MIN_PADDING_X = 4
+const DESK_PADDING_X = 24
+const DESK_MIN_PADDING_X = 24
+const WEB_DESK_MIN_PADDING_X = 4
+const WEB_PAGE_INSET_PX = 18
 // The 20px vertical ruler and the 8px gap beside it. The horizontal ruler
 // uses a matching 28px inset.
 const RULER_CHROME_WIDTH = 28
@@ -230,17 +232,17 @@ function newDraftId() {
   return `draft-${String(Date.now())}-${Math.random().toString(36).slice(2)}`
 }
 
-function useElementWidth(ref: RefObject<HTMLElement | null>, active: boolean) {
+function useDeskWidth(ref: RefObject<HTMLElement | null>) {
   const [width, setWidth] = useState<number | null>(null)
+  const [scrollbarWidth, setScrollbarWidth] = useState(0)
   useEffect(() => {
-    if (!active) return undefined
     const node = ref.current
     if (!node) return undefined
     let frame: number | null = null
     const measure = () => {
       frame = null
-      const next = node.clientWidth
-      setWidth((current) => (current === next ? current : next))
+      setWidth(node.offsetWidth)
+      setScrollbarWidth(node.offsetWidth - node.clientWidth)
     }
     const schedule = () => {
       if (typeof requestAnimationFrame !== 'function') {
@@ -269,8 +271,8 @@ function useElementWidth(ref: RefObject<HTMLElement | null>, active: boolean) {
         cancelAnimationFrame(frame)
       }
     }
-  }, [ref, active])
-  return width
+  }, [ref])
+  return { width, scrollbarWidth }
 }
 
 function useZoomScrollAnchor(
@@ -361,6 +363,7 @@ export interface ScriboEditorProps {
   onZoomChange?: (zoom: number) => void
   zoomMode?: ZoomMode
   onZoomModeChange?: (mode: ZoomMode) => void
+  initialView?: 'print' | 'web'
   readOnly?: boolean
   showRuler?: boolean
   onToggleRuler?: () => void
@@ -400,6 +403,8 @@ export interface ScriboEditorProps {
   onSaveAs?: () => void
   onDownload?: () => void
   versionLabel?: string
+  /** Marks the File tab in the narrow ribbon, which has no room for `versionLabel`. */
+  unsaved?: boolean
   canInsertAuthority?: boolean
   sidePanel?: ReactNode
   sidePanelOpen?: boolean
@@ -429,6 +434,7 @@ export interface ScriboEditorProps {
   activeCommentId?: string
   /** Status-bar review counts when the host keeps or groups the review itself. */
   reviewCounts?: { readonly changes: number; readonly comments: number }
+  onOpenReview?: (kind: 'change' | 'comment') => void
   /** Called when the caret or selection moves, with null once nothing in the document is chosen. */
   onSelectionChange?: (selection: EditorSelection | null) => void
   /** Lets the host call `reveal` to show a paragraph or a passage in it. */
@@ -442,6 +448,7 @@ export function ScriboEditor({
   onZoomChange,
   zoomMode,
   onZoomModeChange,
+  initialView = 'print',
   readOnly: hostReadOnly = false,
   showRuler,
   onToggleRuler,
@@ -464,6 +471,7 @@ export function ScriboEditor({
   canRedo = false,
   onDownload,
   versionLabel,
+  unsaved,
   canInsertAuthority,
   sidePanel,
   sidePanelOpen,
@@ -483,6 +491,7 @@ export function ScriboEditor({
   externalComments,
   activeCommentId,
   reviewCounts,
+  onOpenReview,
   onSelectionChange,
   ref,
 }: ScriboEditorProps) {
@@ -512,14 +521,14 @@ export function ScriboEditor({
   >(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [editingKind, setEditingKind] = useState<EditingKind>('document')
-  const [internalRuler, setInternalRuler] = useState(true)
+  const [internalRuler, setInternalRuler] = useState(false)
   const [internalZoom, setInternalZoom] = useState(100)
   const [internalZoomMode, setInternalZoomMode] =
     useState<ZoomMode>('fit-width')
   const [internalPanelWidth, setInternalPanelWidth] = useState(
     SIDE_PANEL_DEFAULT_WIDTH,
   )
-  const [view, setView] = useState<'print' | 'web'>('print')
+  const [view, setView] = useState<'print' | 'web'>(initialView)
   const [spelling, setSpelling] = useSpelling()
   const [internalNavOpen, setInternalNavOpen] = useState(true)
   const [reviewPanel, setReviewPanel] = useState<'changes' | 'comments' | null>(
@@ -543,7 +552,7 @@ export function ScriboEditor({
   const [toolbarLayout, setToolbarLayout] = useToolbarLayout()
   const deskRef = useRef<HTMLDivElement | null>(null)
   const plainPaste = useRef(false)
-  const deskWidth = useElementWidth(deskRef, true)
+  const { width: deskWidth, scrollbarWidth } = useDeskWidth(deskRef)
 
   // When the parent supplies a new model, its content supersedes local drafts.
   const currentSession =
@@ -1147,11 +1156,15 @@ export function ScriboEditor({
   const viewPainted = clean?.model ?? painted
   const viewState = clean ? EMPTY_EDITOR_STATE : editorState
 
-  const webWidthPx = Math.max(320, Math.floor((deskWidth ?? 720) - 96))
+  const webWidthPx = Math.max(312, Math.floor((deskWidth ?? 720) - 96))
   const flow = useMemo(
     () =>
       view === 'web'
-        ? { kind: 'web' as const, widthPx: webWidthPx }
+        ? {
+            kind: 'web' as const,
+            widthPx: webWidthPx,
+            insetPx: WEB_PAGE_INSET_PX,
+          }
         : undefined,
     [view, webWidthPx],
   )
@@ -1211,12 +1224,23 @@ export function ScriboEditor({
       pageWidth: widestPageWidth,
       requestedZoom,
       fixedChromeWidth: fitRulerWidth,
-      paddingX: DESK_PADDING_X,
-      minPaddingX: DESK_MIN_PADDING_X,
+      paddingX: Math.max(DESK_PADDING_X, scrollbarWidth),
+      minPaddingX: Math.max(
+        view === 'web' ? WEB_DESK_MIN_PADDING_X : DESK_MIN_PADDING_X,
+        scrollbarWidth,
+      ),
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,
     })
-  }, [activeZoomMode, deskWidth, fitRulerWidth, requestedZoom, widestPageWidth])
+  }, [
+    activeZoomMode,
+    deskWidth,
+    fitRulerWidth,
+    requestedZoom,
+    scrollbarWidth,
+    view,
+    widestPageWidth,
+  ])
   const currentZoom = fitLayout?.zoom ?? requestedZoom
   const deskPaddingX = fitLayout?.paddingX ?? DESK_PADDING_X
 
@@ -2105,7 +2129,6 @@ export function ScriboEditor({
       <EditorRibbon
         menus={menus}
         props={chromeProps}
-        onOpenPalette={() => setPaletteOpen(true)}
         documentTitle={title}
         showDocumentTitle={showTitle}
         versionLabel={versionLabel}
@@ -2119,6 +2142,7 @@ export function ScriboEditor({
         })}
         reviewTools={reviewTools}
         defaultTab={defaultTab}
+        unsaved={unsaved}
         layout={toolbarLayout}
         onLayout={setToolbarLayout}
       />
@@ -2157,6 +2181,7 @@ export function ScriboEditor({
             paperWidth={pages[0]?.box.widthPx ?? null}
             horizontalScroll={activeZoomMode !== 'fit-width'}
             paddingX={deskPaddingX}
+            scrollbarWidth={scrollbarWidth}
           >
             <div
               data-document-pages
@@ -2216,7 +2241,9 @@ export function ScriboEditor({
                       width={laid.box.widthPx}
                       height={
                         view === 'web'
-                          ? (laid.contentPx ?? laid.frame.heightPx)
+                          ? (laid.contentPx ?? laid.frame.heightPx) +
+                            laid.frame.top +
+                            laid.frame.bottom
                           : laid.box.heightPx
                       }
                       fontFamily={fontFamily}
@@ -2312,12 +2339,18 @@ export function ScriboEditor({
         <span className="scribo-status-item scribo-status-item--words">
           {counts.words} {counts.words === 1 ? 'word' : 'words'}
         </span>
-        <span className="scribo-status-item scribo-status-item--changes">
-          {changeCount} tracked {changeCount === 1 ? 'change' : 'changes'}
-        </span>
-        <span className="scribo-status-item scribo-status-item--comments">
+        <StatusCount
+          className="scribo-status-item--changes"
+          onOpen={onOpenReview && (() => onOpenReview('change'))}
+        >
+          {changeCount} {changeCount === 1 ? 'change' : 'changes'}
+        </StatusCount>
+        <StatusCount
+          className="scribo-status-item--comments"
+          onOpen={onOpenReview && (() => onOpenReview('comment'))}
+        >
           {commentCount} {commentCount === 1 ? 'comment' : 'comments'}
-        </span>
+        </StatusCount>
         <span className="scribo-status-item scribo-status-item--footnotes">
           {counts.footnotes} {counts.footnotes === 1 ? 'footnote' : 'footnotes'}
         </span>
@@ -2627,4 +2660,26 @@ function paragraphStyleLabel(name: string, styleId: string) {
       /^\s+$/u.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1),
     )
     .join('')
+}
+
+function StatusCount({
+  className,
+  onOpen,
+  children,
+}: {
+  className: string
+  onOpen?: () => void
+  children: ReactNode
+}) {
+  if (!onOpen)
+    return <span className={`scribo-status-item ${className}`}>{children}</span>
+  return (
+    <button
+      type="button"
+      className={`scribo-status-item scribo-status-button ${className}`}
+      onClick={onOpen}
+    >
+      {children}
+    </button>
+  )
 }

@@ -104,6 +104,8 @@ Object.assign(globalThis, {
   document: win.document,
   navigator: win.navigator,
   Node: win.Node,
+  Text: win.Text,
+  Range: win.Range,
   Element: win.Element,
   HTMLElement: win.HTMLElement,
   HTMLButtonElement: win.HTMLButtonElement,
@@ -171,6 +173,19 @@ function key(target: Element, name: string) {
   })
 }
 
+function keyClick(target: Element, name: string, init: KeyboardEventInit = {}) {
+  act(() => {
+    target.dispatchEvent(
+      new win.KeyboardEvent('keydown', {
+        key: name,
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      }),
+    )
+  })
+}
+
 describe('ribbon tabs and actions', () => {
   it('keeps File as a tab and every command in the ribbon row', () => {
     render(
@@ -195,15 +210,63 @@ describe('ribbon tabs and actions', () => {
     expect(actions.querySelector('.scribo-version-pill')?.textContent).toBe(
       'v3',
     )
-    for (const label of [
-      'Save',
-      'Undo',
-      'Redo',
-      'Hide panel',
-      'All commands',
-    ]) {
+    for (const label of ['Save', 'Undo', 'Redo', 'Hide panel']) {
       expect(actions.querySelector(`[aria-label="${label}"]`)).not.toBeNull()
     }
+    expect(actions.querySelector('[aria-label="All commands"]')).toBeNull()
+  })
+
+  it('puts save, undo and redo first in File on a phone', () => {
+    let saves = 0
+    const editor = (canSave: boolean) => (
+      <ScriboEditor
+        model={model}
+        canSave={canSave}
+        onSave={() => {
+          saves += 1
+        }}
+      />
+    )
+    renderAtWidth(390, editor(false))
+    click(find('[role=tab]'))
+    const labels = () =>
+      [
+        ...find('[role=tabpanel]').querySelectorAll<HTMLButtonElement>(
+          'button',
+        ),
+      ].map((button) => button.getAttribute('aria-label'))
+    const inPanel = (label: string) =>
+      find<HTMLButtonElement>(`[role=tabpanel] [aria-label="${label}"]`)
+    expect(labels().slice(0, 3)).toEqual(['Save', 'Undo', 'Redo'])
+    for (const label of ['Save', 'Undo', 'Redo']) {
+      const desktop = find<HTMLButtonElement>(
+        `.scribo-ribbon-actions [aria-label="${label}"]`,
+      )
+      expect(inPanel(label).outerHTML).toBe(desktop.outerHTML)
+      expect(inPanel(label).disabled).toBe(true)
+    }
+    render(editor(true))
+    click(inPanel('Save'))
+    expect(saves).toBe(1)
+    setRibbonWidth(1440)
+    expect(labels()).not.toContain('Save')
+  })
+
+  it('marks File on a phone only while changes are unsaved', () => {
+    const editor = (unsaved: boolean) => (
+      <ScriboEditor model={model} unsaved={unsaved} />
+    )
+    const marked = () =>
+      [...document.querySelectorAll('[role=tab]')]
+        .map((tab) => tab.textContent)
+        .filter((name) => name?.includes('unsaved'))
+    renderAtWidth(390, editor(true))
+    expect(marked()).toEqual(['File, unsaved changes'])
+    render(editor(false))
+    expect(marked()).toEqual([])
+    render(editor(true))
+    setRibbonWidth(1440)
+    expect(marked()).toEqual([])
   })
 
   it('hits Format rather than Save when the Format tab is used', () => {
@@ -251,7 +314,7 @@ describe('ribbon tabs and actions', () => {
     expect(document.activeElement).toBe(tabs[0])
   })
 
-  for (const width of [320, 390, 600]) {
+  for (const width of [320, 390, 520]) {
     it(`orders actions, tabs and the open tab tools in the DOM at ${width}px`, () => {
       renderAtWidth(
         width,
@@ -263,7 +326,6 @@ describe('ribbon tabs and actions', () => {
           onToggleSidePanel={() => {}}
         />,
       )
-      // The viewport is still wider than 700px; only the editor pane is narrow.
       expect(win.innerWidth).toBeGreaterThan(700)
       const ribbon = find('.scribo-ribbon')
       expect(ribbon.getAttribute('data-ribbon-narrow')).toBe('true')
@@ -285,27 +347,25 @@ describe('ribbon tabs and actions', () => {
       ]
         .filter((element) => {
           const button = element as HTMLButtonElement
-          return !button.disabled && (element.tabIndex ?? 0) >= 0
+          return (
+            !button.disabled &&
+            (element.tabIndex ?? 0) >= 0 &&
+            !element.closest('.scribo-ribbon-actions')
+          )
         })
         .map((element) =>
           element.getAttribute('role') === 'tab'
             ? element.textContent?.trim()
             : element.getAttribute('aria-label'),
         )
-      expect(focusable.slice(0, 3)).toEqual([
-        'Save',
-        'Hide panel',
-        'All commands',
-      ])
-      expect(focusable[3]).toBe('Format')
-      expect(focusable.slice(4)).toContain('Font family')
+      expect(focusable[0]).toBe('Format')
+      expect(focusable.slice(1)).toContain('Font family')
       expect(
-        focusable
-          .slice(4)
-          .some((label) =>
-            ['Save', 'Hide panel', 'All commands'].includes(label ?? ''),
-          ),
+        focusable.some((label) =>
+          ['Save', 'Hide panel', 'All commands'].includes(label ?? ''),
+        ),
       ).toBe(false)
+      expect(ribbon.querySelector('[aria-label="All commands"]')).toBeNull()
 
       const insert = [
         ...ribbon.querySelectorAll<HTMLButtonElement>('[role=tab]'),
@@ -322,7 +382,7 @@ describe('ribbon tabs and actions', () => {
     })
   }
 
-  it('keeps focus on Save and the selected tab when crossing 700px', () => {
+  it('keeps focus on Save and the selected tab when crossing 560px', () => {
     render(
       <ScriboEditor
         model={model}
@@ -337,7 +397,7 @@ describe('ribbon tabs and actions', () => {
     act(() => saveWide.focus())
     expect(document.activeElement).toBe(saveWide)
 
-    setRibbonWidth(600)
+    setRibbonWidth(500)
     const saveNarrow = find('[aria-label="Save"]')
     expect(document.activeElement).toBe(saveNarrow)
     setRibbonWidth(800)
@@ -345,14 +405,14 @@ describe('ribbon tabs and actions', () => {
 
     const formatWide = find('#ribbon-tab-format')
     act(() => formatWide.focus())
-    setRibbonWidth(600)
+    setRibbonWidth(500)
     expect(document.activeElement?.id).toBe('ribbon-tab-format')
     setRibbonWidth(800)
     expect(document.activeElement?.id).toBe('ribbon-tab-format')
 
     key(document.activeElement!, 'ArrowRight')
     expect(document.activeElement?.id).toBe('ribbon-tab-review')
-    setRibbonWidth(600)
+    setRibbonWidth(500)
     expect(document.activeElement?.id).toBe('ribbon-tab-review')
     expect(find('#ribbon-tab-review').getAttribute('aria-selected')).toBe(
       'true',
@@ -361,7 +421,7 @@ describe('ribbon tabs and actions', () => {
     expect(document.activeElement?.id).toBe('ribbon-tab-review')
   })
 
-  it('keeps the wide row and reorders in the DOM when the pane crosses 700px', () => {
+  it('keeps the wide row and reorders in the DOM when the pane crosses 560px', () => {
     render(
       <ScriboEditor
         model={model}
@@ -382,7 +442,7 @@ describe('ribbon tabs and actions', () => {
       ),
     ).toEqual(['tabs', 'actions'])
 
-    setRibbonWidth(600)
+    setRibbonWidth(500)
     expect(ribbon.getAttribute('data-ribbon-narrow')).toBe('true')
     expect(
       [...ribbon.children].slice(0, 2).map((child) => child.className),
@@ -475,23 +535,150 @@ describe('host review controls', () => {
     expect(panel.textContent).toBe('Show changesAdd comment')
   })
 
-  it('uses a neutral command-list icon rather than a Mac command glyph off a Mac', () => {
+  it('starts in the web layout when the host asks for it', () => {
+    render(
+      <ScriboEditor model={model} title="Synthetic draft" initialView="web" />,
+    )
+    expect(find('.scribo-status-flag').textContent).toBe('Web layout')
+  })
+
+  it('insets the web layout page and places the caret inside it on click', async () => {
+    const seen: (import('./editor-selection').EditorSelection | null)[] = []
     render(
       <ScriboEditor
         model={model}
         title="Synthetic draft"
-        versionLabel="v1"
-        onSave={() => undefined}
+        initialView="web"
+        onSelectionChange={(selection) => seen.push(selection)}
       />,
     )
-    const button = document.querySelector<HTMLElement>(
-      '.scribo-ribbon-actions [aria-label="All commands"]',
+    const body = find('[aria-label="Document body"]')
+    expect(body.style.marginLeft).toBe('18px')
+    expect(body.style.marginTop).toBe('18px')
+    expect(body.style.width).toBe('312px')
+    const line = find('[data-paragraph-id="p1"] [data-line-from]')
+    const textNode = (parent: Node): Text | undefined => {
+      if (parent.nodeType === 3) return parent as Text
+      for (const child of parent.childNodes) {
+        const found = textNode(child)
+        if (found) return found
+      }
+      return undefined
+    }
+    const node = textNode(line)
+    if (!node) throw new Error('Missing painted text')
+    const doc = document as Document & {
+      caretRangeFromPoint?: ((x: number, y: number) => Range | null) | undefined
+    }
+    const original = doc.caretRangeFromPoint
+    doc.caretRangeFromPoint = () =>
+      ({ startContainer: node, startOffset: 3 }) as unknown as Range
+    try {
+      act(() => {
+        find('[data-paragraph-id="p1"]').dispatchEvent(
+          new win.MouseEvent('click', {
+            bubbles: true,
+            cancelable: true,
+            clientX: 60,
+            clientY: 80,
+          }),
+        )
+      })
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(seen.at(-1)?.caret).toEqual({ paragraphId: 'p1', offset: 3 })
+    } finally {
+      if (original) doc.caretRangeFromPoint = original
+      else Reflect.deleteProperty(document, 'caretRangeFromPoint')
+    }
+  })
+
+  it('keeps the page centred and the same size when the desk has a scrollbar', () => {
+    const deskWith = (scrollbarWidth: number) => {
+      const isDesk = (element: HTMLElement) =>
+        element.hasAttribute('data-document-desk')
+      const prototype = win.HTMLElement.prototype as unknown as HTMLElement
+      const widths = {
+        offsetWidth: 700,
+        clientWidth: 700 - scrollbarWidth,
+      }
+      for (const [name, width] of Object.entries(widths)) {
+        Object.defineProperty(prototype, name, {
+          configurable: true,
+          get(this: HTMLElement) {
+            return isDesk(this) ? width : 0
+          },
+        })
+      }
+      try {
+        render(
+          <ScriboEditor
+            key={scrollbarWidth}
+            model={model}
+            title="Synthetic draft"
+          />,
+        )
+        const padded = find('[data-document-desk] > div')
+        return {
+          left: Number.parseFloat(padded.style.paddingLeft),
+          right: Number.parseFloat(padded.style.paddingRight) + scrollbarWidth,
+          zoom: find('[data-page-zoom]').getAttribute('data-page-zoom'),
+        }
+      } finally {
+        Reflect.deleteProperty(prototype, 'offsetWidth')
+        Reflect.deleteProperty(prototype, 'clientWidth')
+      }
+    }
+    const hidden = deskWith(0)
+    expect(hidden.left).toBe(24)
+    expect(hidden.right).toBe(24)
+    expect(Number(hidden.zoom)).toBeLessThan(100)
+    expect(deskWith(14)).toEqual(hidden)
+  })
+
+  it('keeps rulers off until View turns them on', () => {
+    render(<ScriboEditor model={model} title="Synthetic draft" />)
+    expect(document.querySelector('[data-document-ruler]')).toBeNull()
+    const view = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role=tab]'),
+    ].find((tab) => tab.textContent === 'View')
+    if (!view) throw new Error('Missing View tab')
+    click(view)
+    click(find('[aria-label="Ruler"]'))
+    expect(document.querySelector('[data-document-ruler]')).not.toBeNull()
+  })
+
+  it('opens the command palette with Ctrl+K on other platforms and Meta+K on a Mac', () => {
+    render(<ScriboEditor model={model} title="Synthetic draft" />)
+    expect(document.querySelector('[aria-label="All commands"]')).toBeNull()
+    const editor = find('[data-scribo-editor]')
+    keyClick(editor, 'k', { ctrlKey: true })
+    expect(document.querySelector('.scribo-dialog--palette')).not.toBeNull()
+    act(() => {
+      const escape = new win.KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      })
+      document.dispatchEvent(escape)
+    })
+    const original = Object.getOwnPropertyDescriptor(
+      win.navigator,
+      'userAgentData',
     )
-    const icon = button?.querySelector<SVGElement>('.scribo-ctrl-k-icon')
-    if (icon === null || icon === undefined)
-      throw new Error('Missing command icon')
-    expect(icon.innerHTML).toContain('M4 6h2M9 6h11')
-    expect(icon.innerHTML).not.toContain('M9 9h6v6H9z')
+    Object.defineProperty(win.navigator, 'userAgentData', {
+      configurable: true,
+      value: { platform: 'macOS' },
+    })
+    try {
+      keyClick(editor, 'k', { metaKey: true })
+      expect(document.querySelector('.scribo-dialog--palette')).not.toBeNull()
+    } finally {
+      if (original)
+        Object.defineProperty(win.navigator, 'userAgentData', original)
+      else delete (win.navigator as { userAgentData?: unknown }).userAgentData
+    }
   })
 
   it('marks the host changes as active and reports a chosen inline change to the host', () => {
@@ -522,10 +709,35 @@ describe('host review controls', () => {
         reviewCounts={{ changes: 3, comments: 2 }}
       />,
     )
-    expect(find('.scribo-status-item--changes').textContent).toBe(
-      '3 tracked changes',
-    )
+    expect(find('.scribo-status-item--changes').textContent).toBe('3 changes')
     expect(find('.scribo-status-item--comments').textContent).toBe('2 comments')
+  })
+
+  it('opens the host review from the status-bar counts', () => {
+    const opened: string[] = []
+    render(
+      <ScriboEditor
+        model={changedModel}
+        reviewCounts={{ changes: 6, comments: 2 }}
+        onOpenReview={(kind) => opened.push(kind)}
+      />,
+    )
+    const counts = [
+      ...find('.scribo-status-bar').querySelectorAll<HTMLButtonElement>(
+        'button',
+      ),
+    ]
+    expect(counts.map((count) => count.textContent)).toEqual([
+      '6 changes',
+      '2 comments',
+    ])
+    counts.forEach(click)
+    expect(opened).toEqual(['change', 'comment'])
+  })
+
+  it('keeps the status-bar counts as text without a host review', () => {
+    render(<ScriboEditor model={changedModel} />)
+    expect(find('.scribo-status-bar').querySelector('button')).toBeNull()
   })
 
   it('reveals a selection that spans paragraphs', () => {

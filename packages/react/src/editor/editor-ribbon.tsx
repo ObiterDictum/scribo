@@ -1,6 +1,4 @@
 import {
-  useCallback,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -9,27 +7,15 @@ import {
   type RefObject,
 } from 'react'
 import {
-  Button,
-  KeyboardHint,
-  Popover,
-  PopoverPopup,
-  PopoverPortal,
-  PopoverPositioner,
-  PopoverTrigger,
-} from '../ui'
-import {
   AlignTop,
   ArrowClockwise,
   ArrowCounterClockwise,
   CaretDown,
   CaretUp,
-  Command,
-  DotsThree,
   FloppyDisk,
-  ListDashes,
   SidebarSimple,
 } from '../ui/icons'
-import { formatShortcut, isMacPlatform, shortcutAttribute } from '@scribo/core'
+import { formatShortcut, shortcutAttribute } from '@scribo/core'
 import {
   EditorIconButton,
   EditorSelect,
@@ -43,11 +29,11 @@ import type {
   EditorMenuGroup,
   EditorMenuId,
 } from './editor-commands'
-import { ALL_COMMANDS_SHORTCUT, EDITING_HINT } from './editor-commands'
+import { EDITING_HINT } from './editor-commands'
 import type { ToolbarLayout } from './toolbar-layout'
 
 const DEFAULT_TAB_ID: EditorMenuId = 'format'
-export const RIBBON_NARROW_MAX_WIDTH = 700
+export const RIBBON_NARROW_MAX_WIDTH = 560
 
 function ribbonControlKey(element: Element): string | null {
   if (element.id) return `id:${element.id}`
@@ -120,7 +106,6 @@ function useNarrowRibbon(
 type EditorRibbonProps = {
   menus: readonly EditorMenu[]
   props: EditorChromeProps
-  onOpenPalette: () => void
   documentTitle?: string
   showDocumentTitle?: boolean
   versionLabel?: string
@@ -128,6 +113,7 @@ type EditorRibbonProps = {
   formattingStrip?: readonly ReactNode[]
   reviewTools?: readonly ReactNode[]
   defaultTab?: EditorMenuId
+  unsaved?: boolean
   layout?: ToolbarLayout
   onLayout?: (layout: ToolbarLayout) => void
 }
@@ -135,7 +121,6 @@ type EditorRibbonProps = {
 export function EditorRibbon({
   menus,
   props,
-  onOpenPalette,
   documentTitle,
   showDocumentTitle = true,
   versionLabel,
@@ -143,6 +128,7 @@ export function EditorRibbon({
   formattingStrip,
   reviewTools,
   defaultTab,
+  unsaved = false,
   layout = 'ribbon',
   onLayout,
 }: EditorRibbonProps) {
@@ -187,7 +173,7 @@ export function EditorRibbon({
     <div
       role="tablist"
       aria-label="Ribbon tabs"
-      className="scribo-ribbon-tabs flex shrink-0 items-center gap-0.5"
+      className="scribo-ribbon-tabs"
       onKeyDown={onTabKeyDown}
     >
       {menus.map((menu) => {
@@ -208,27 +194,89 @@ export function EditorRibbon({
             className="scribo-ribbon-tab"
             onClick={(event) => selectTab(menu.id, event.detail === 0)}
           >
-            {menu.label}
+            {narrow && unsaved && menu.id === 'file' ? (
+              <span className="scribo-ribbon-tab-unsaved">
+                {menu.label}
+                <span className="sr-only">, unsaved changes</span>
+              </span>
+            ) : (
+              menu.label
+            )}
           </button>
         )
       })}
     </div>
   )
 
+  const quickAccess = (
+    <>
+      <EditorIconButton
+        label="Save"
+        hint={`Save (${formatShortcut(['primary', 'S'])})`}
+        disabled={!props.canSave}
+        disabledReason={props.saveReason}
+        onClick={props.onSave}
+        icon={<FloppyDisk size={16} aria-hidden />}
+      />
+      <EditorIconButton
+        label="Undo"
+        hint={`Undo (${formatShortcut(['primary', 'Z'])})`}
+        disabled={!props.canEdit || !props.canUndo}
+        disabledReason={
+          !props.canEdit
+            ? EDITING_HINT
+            : props.canUndo
+              ? undefined
+              : 'Nothing to undo'
+        }
+        onClick={props.onUndo}
+        icon={<ArrowCounterClockwise size={16} aria-hidden />}
+      />
+      <EditorIconButton
+        label="Redo"
+        hint={`Redo (${formatShortcut(['primary', 'shift', 'Z'])})`}
+        disabled={!props.canEdit || !props.canRedo}
+        disabledReason={
+          !props.canEdit
+            ? EDITING_HINT
+            : props.canRedo
+              ? undefined
+              : 'Nothing to redo'
+        }
+        onClick={props.onRedo}
+        icon={<ArrowClockwise size={16} aria-hidden />}
+      />
+    </>
+  )
+
   const panelItems: readonly ReactNode[] = !active
     ? []
     : active.id === 'format' && formattingStrip
       ? formattingStrip
-      : active.groups
-          .filter(ribbonGroupHasContent)
-          .map((group) => <RibbonGroup key={group.label} group={group} />)
+      : [
+          ...(narrow && active.id === 'file'
+            ? [
+                <div
+                  key="quick-access"
+                  role="group"
+                  aria-label="Save and history"
+                  className="scribo-ribbon-group flex shrink-0 items-center gap-1 border-e border-line px-1.5"
+                >
+                  {quickAccess}
+                </div>,
+              ]
+            : []),
+          ...active.groups
+            .filter(ribbonGroupHasContent)
+            .map((group) => <RibbonGroup key={group.label} group={group} />),
+        ]
   const hostReview = active?.id === 'review' ? reviewTools : undefined
   const reviewPanel = hostReview ? (
     <div
       role="tabpanel"
       id={panelId(active.id)}
       aria-labelledby={tabId(active.id)}
-      className="scribo-ribbon-panel flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+      className="scribo-ribbon-panel scribo-ribbon-panel--host"
     >
       {hostReview.map((item, index) => (
         <div key={String(index)} className="flex shrink-0 items-center">
@@ -274,13 +322,11 @@ export function EditorRibbon({
                     id={panelId(active.id)}
                     labelledBy={tabId(active.id)}
                     items={panelItems}
-                    collapse={false}
                   />
                 ))
               : null}
           </div>
           <ToolbarDivider />
-          <AllCommands onOpenPalette={onOpenPalette} />
           <EditorIconButton
             label="Dock toolbar at top"
             hint="Dock toolbar at top"
@@ -299,49 +345,14 @@ export function EditorRibbon({
   }
 
   const actions = (
-    <div className="scribo-ribbon-actions ms-auto flex shrink-0 items-center gap-1.5">
+    <div className="scribo-ribbon-actions">
       <RibbonDocumentIdentity
         documentTitle={documentTitle}
         showDocumentTitle={showDocumentTitle}
         versionLabel={versionLabel}
       />
       <ToolbarDivider />
-      <EditorIconButton
-        label="Save"
-        hint={`Save (${formatShortcut(['primary', 'S'])})`}
-        disabled={!props.canSave}
-        disabledReason={props.saveReason}
-        onClick={props.onSave}
-        icon={<FloppyDisk size={16} aria-hidden />}
-      />
-      <EditorIconButton
-        label="Undo"
-        hint={`Undo (${formatShortcut(['primary', 'Z'])})`}
-        disabled={!props.canEdit || !props.canUndo}
-        disabledReason={
-          !props.canEdit
-            ? EDITING_HINT
-            : props.canUndo
-              ? undefined
-              : 'Nothing to undo'
-        }
-        onClick={props.onUndo}
-        icon={<ArrowCounterClockwise size={16} aria-hidden />}
-      />
-      <EditorIconButton
-        label="Redo"
-        hint={`Redo (${formatShortcut(['primary', 'shift', 'Z'])})`}
-        disabled={!props.canEdit || !props.canRedo}
-        disabledReason={
-          !props.canEdit
-            ? EDITING_HINT
-            : props.canRedo
-              ? undefined
-              : 'Nothing to redo'
-        }
-        onClick={props.onRedo}
-        icon={<ArrowClockwise size={16} aria-hidden />}
-      />
+      {quickAccess}
       {showSidePanelToggle ? (
         <EditorIconButton
           label={props.navOpen ? 'Hide panel' : 'Show panel'}
@@ -351,7 +362,6 @@ export function EditorRibbon({
           icon={<SidebarSimple size={16} aria-hidden />}
         />
       ) : null}
-      <AllCommands onOpenPalette={onOpenPalette} />
     </div>
   )
 
@@ -360,7 +370,7 @@ export function EditorRibbon({
       data-editor-toolbar
       role="toolbar"
       aria-label="Document toolbar"
-      className="scribo-ribbon-panel-row flex min-w-0 items-center gap-1 px-3"
+      className="scribo-ribbon-panel-row"
     >
       {active
         ? (reviewPanel ?? (
@@ -368,7 +378,6 @@ export function EditorRibbon({
               id={panelId(active.id)}
               labelledBy={tabId(active.id)}
               items={panelItems}
-              collapse
             />
           ))
         : null}
@@ -387,7 +396,7 @@ export function EditorRibbon({
           {tabList}
         </>
       ) : (
-        <div className="scribo-ribbon-tabs-row flex items-center gap-2 px-3">
+        <div className="scribo-ribbon-tabs-row">
           {tabList}
           {actions}
         </div>
@@ -425,209 +434,24 @@ export function RibbonDocumentIdentity({
   )
 }
 
-const MORE_BUTTON_WIDTH = 28
-
-export function ribbonOverflowCount(
-  itemWidths: readonly number[],
-  availableWidth: number,
-  gap: number,
-  moreWidth: number,
-) {
-  const count = itemWidths.length
-  if (count === 0) return 0
-  if (!(availableWidth > 0)) return count
-  if (itemWidths.some((width) => !(width > 0))) return count
-  const total =
-    itemWidths.reduce((sum, width) => sum + width, 0) +
-    gap * Math.max(0, count - 1)
-  if (total <= availableWidth + 0.5) return count
-  for (let visible = count - 1; visible >= 0; visible -= 1) {
-    const visibleWidth =
-      itemWidths.slice(0, visible).reduce((sum, width) => sum + width, 0) +
-      gap * visible +
-      moreWidth
-    if (visibleWidth <= availableWidth + 0.5) return visible
-  }
-  return 0
-}
-
 function RibbonPanel({
   id,
   labelledBy,
   items,
-  collapse,
-}: {
-  id: string
-  labelledBy: string
-  items: readonly ReactNode[]
-  collapse: boolean
-}) {
-  if (!collapse) {
-    return (
-      <div
-        role="tabpanel"
-        id={id}
-        aria-labelledby={labelledBy}
-        className="scribo-ribbon-panel flex shrink-0 items-center gap-1"
-      >
-        {items}
-      </div>
-    )
-  }
-  return (
-    <CollapsibleRibbonPanel id={id} labelledBy={labelledBy} items={items} />
-  )
-}
-
-function CollapsibleRibbonPanel({
-  id,
-  labelledBy,
-  items,
 }: {
   id: string
   labelledBy: string
   items: readonly ReactNode[]
 }) {
-  const panelRef = useRef<HTMLDivElement>(null)
-  const [visibleCount, setVisibleCount] = useState(items.length)
-  const [showAll, setShowAll] = useState(true)
-  const [measureTick, setMeasureTick] = useState(0)
-  const resetKey = `${id}:${String(items.length)}`
-  const requestMeasure = useCallback(() => {
-    setShowAll(true)
-    setMeasureTick((tick) => tick + 1)
-  }, [])
-
-  useEffect(() => {
-    setVisibleCount(items.length)
-    requestMeasure()
-  }, [resetKey, items.length, requestMeasure])
-
-  useLayoutEffect(() => {
-    if (!showAll) return
-    const node = panelRef.current
-    if (!node) return
-    const elements = [
-      ...node.querySelectorAll<HTMLElement>('[data-ribbon-item]'),
-    ]
-    const widths = elements.map(
-      (element) => element.getBoundingClientRect().width,
-    )
-    const gap = Number.parseFloat(getComputedStyle(node).columnGap) || 4
-    const count = ribbonOverflowCount(
-      widths,
-      node.clientWidth,
-      gap,
-      MORE_BUTTON_WIDTH,
-    )
-    setVisibleCount(count)
-    setShowAll(false)
-  }, [showAll, measureTick])
-
-  useEffect(() => {
-    const node = panelRef.current
-    if (!node || typeof ResizeObserver === 'undefined') return undefined
-    const observer = new ResizeObserver(requestMeasure)
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [requestMeasure])
-
-  const visible = showAll ? items : items.slice(0, visibleCount)
-  const hidden = showAll ? [] : items.slice(visibleCount)
-
   return (
     <div
-      ref={panelRef}
       role="tabpanel"
       id={id}
       aria-labelledby={labelledBy}
-      className="scribo-ribbon-panel flex min-w-0 flex-1 items-center gap-1"
+      className="scribo-ribbon-panel"
     >
-      {visible.map((item, index) => (
-        <div
-          key={`${id}-${String(index)}`}
-          data-ribbon-item
-          className="flex shrink-0 items-center"
-        >
-          {item}
-        </div>
-      ))}
-      {hidden.length > 0 ? <RibbonOverflowMenu items={hidden} /> : null}
+      {items}
     </div>
-  )
-}
-
-function RibbonOverflowMenu({ items }: { items: readonly ReactNode[] }) {
-  return (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 w-7 shrink-0 rounded-sm px-0 text-muted pointer-coarse:h-11 pointer-coarse:w-11"
-            data-ribbon-more
-            aria-label="More commands"
-            title="More commands"
-            onMouseDown={(event) => event.preventDefault()}
-            iconStart={<DotsThree size={16} aria-hidden />}
-          />
-        }
-      />
-      <PopoverPortal>
-        <PopoverPositioner side="bottom" align="end">
-          <PopoverPopup
-            aria-label="More commands"
-            className="scribo-ribbon-overflow-popover"
-          >
-            <div className="scribo-ribbon-overflow">
-              {items.map((item, index) => (
-                <div
-                  key={`overflow-${String(index)}`}
-                  className="flex shrink-0 items-center"
-                >
-                  {item}
-                </div>
-              ))}
-            </div>
-          </PopoverPopup>
-        </PopoverPositioner>
-      </PopoverPortal>
-    </Popover>
-  )
-}
-
-function AllCommands({ onOpenPalette }: { onOpenPalette: () => void }) {
-  const isMac = isMacPlatform()
-  const shortcut = formatShortcut(ALL_COMMANDS_SHORTCUT, isMac)
-  return (
-    <EditorIconButton
-      label="All commands"
-      hint={`All commands (${shortcut})`}
-      keyshortcuts={shortcutAttribute(ALL_COMMANDS_SHORTCUT, isMac)}
-      onClick={onOpenPalette}
-      className="scribo-all-commands shrink-0 px-1.5"
-      icon={
-        <>
-          <span
-            className={
-              isMac ? 'inline-flex' : 'scribo-ctrl-k-icon items-center'
-            }
-          >
-            {isMac ? (
-              <Command size={16} aria-hidden />
-            ) : (
-              <ListDashes size={16} aria-hidden />
-            )}
-          </span>
-          {isMac ? null : (
-            <KeyboardHint className="scribo-ctrl-k" aria-hidden>
-              {shortcut}
-            </KeyboardHint>
-          )}
-        </>
-      }
-    />
   )
 }
 
@@ -649,12 +473,7 @@ function panelId(id: EditorMenuId) {
 }
 
 function ToolbarDivider() {
-  return (
-    <div
-      className="scribo-ribbon-divider mx-1 h-5 w-px shrink-0 self-center bg-line"
-      aria-hidden
-    />
-  )
+  return <div className="scribo-ribbon-divider" aria-hidden />
 }
 
 function ribbonGroupHasContent(group: EditorMenuGroup) {
