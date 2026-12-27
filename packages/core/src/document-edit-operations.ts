@@ -13,9 +13,14 @@ import {
   emptyFormatDrafts,
   type FormatDrafts,
 } from './document-format-edits'
+import { snapEmphasisRange } from './document-format-paint'
 import { paragraphFormatFields } from './document-paragraph-format'
 import type { HighlightValue, VertAlignValue } from './document-format-types'
-import { editableStories, runsText } from './document-model-text'
+import {
+  editableStories,
+  effectiveParagraph,
+  runsText,
+} from './document-model-text'
 import {
   runColour,
   runFlag,
@@ -163,7 +168,15 @@ export function collectEditOperations(
   operations.push(
     ...collectFormatOperations(
       model,
-      format,
+      {
+        ...format,
+        emphasis: emphasisWithinText(
+          format.emphasis,
+          paragraphs,
+          drafts,
+          extraRuns,
+        ),
+      },
       deletedParagraphIds,
       new Set(insertById.keys()),
     ),
@@ -240,6 +253,33 @@ export function collectEditOperations(
   }
 
   return operations
+}
+
+function emphasisWithinText(
+  emphasis: FormatDrafts['emphasis'],
+  paragraphs: readonly DocumentParagraphWire[],
+  drafts: Record<string, string>,
+  extraRuns: Record<string, DocumentTextRunWire[]>,
+) {
+  return emphasis.flatMap((item) => {
+    const paragraph = paragraphs.find(({ id }) => id === item.paragraphId)
+    if (!paragraph || item.from === undefined || item.to === undefined)
+      return [item]
+    const { runs } = effectiveParagraph(
+      paragraph,
+      drafts,
+      extraRuns[paragraph.id],
+    )
+    const text = runsText(runs)
+    const range = snapEmphasisRange(
+      text,
+      item.from,
+      Math.min(item.to, text.length),
+    )
+    return item.from < text.length && range.from < range.to
+      ? [{ ...item, ...range }]
+      : []
+  })
 }
 
 function insertPayload(insert: LocalInsert) {

@@ -57,6 +57,25 @@ function model(
 }
 
 describe('planDocumentSave addressability', () => {
+  it.each([
+    ['', []],
+    ['te', [{ from: 0, to: 2 }]],
+    ['texts', [{ from: 0, to: 4 }]],
+  ])('sends bold only for text that is left, "%s"', (text, ranges) => {
+    const state = emptyDraftState()
+    state.drafts['run-1'] = text
+    state.format.emphasis.push({
+      paragraphId: 'p1',
+      from: 0,
+      to: 4,
+      bold: true,
+    })
+    const { operations } = planDocumentSave(model(['p1'], ['run-1']), state)
+    expect(
+      operations.filter(({ type }) => type === 'set_run_emphasis'),
+    ).toMatchObject(ranges)
+  })
+
   it('holds back a format draft aimed at a paragraph the model no longer has', () => {
     const state: DraftState = {
       ...emptyDraftState(),
