@@ -7,6 +7,7 @@ import { buildEditMenu, buildFileMenu } from './editor-file-edit-menus'
 import { buildFormatMenu } from './editor-format-menu'
 import { buildInsertMenu } from './editor-insert-menu'
 import { buildReviewMenu, buildViewMenu } from './editor-review-view-menus'
+import { buildViewerMenu } from './editor-viewer-menu'
 
 export {
   ALL_COMMANDS_SHORTCUT,
@@ -36,6 +37,13 @@ export function editorMenus(
     buildReviewMenu(props),
     buildViewMenu(props, actions),
   ]
+}
+
+export function viewerMenus(
+  props: EditorChromeProps,
+  actions: EditorChromeActions,
+): EditorMenu[] {
+  return [buildViewerMenu(props, actions)]
 }
 
 export function editorCommandList(menus: readonly EditorMenu[]) {

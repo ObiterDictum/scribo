@@ -128,6 +128,7 @@ import { EditorRibbon } from './editor-ribbon'
 import {
   editorMenus,
   FORMATTING_PANEL_SHORTCUT,
+  viewerMenus,
   type EditorChromeActions,
   type EditorChromeProps,
   type EditorMenuId,
@@ -394,6 +395,13 @@ export interface ScriboEditorProps {
   onZoomModeChange?: (mode: ZoomMode) => void
   initialView?: 'print' | 'web'
   readOnly?: boolean
+  /**
+   * With `readOnly`, show a viewer's toolbar instead of the editing one: zoom,
+   * Find and the host's download, with every editing command and menu gone.
+   * The saved toolbar layout is neither used nor overwritten. Ignored on its
+   * own, and ignored unless `readOnly` is on.
+   */
+  viewerToolbar?: boolean
   showRuler?: boolean
   onToggleRuler?: () => void
   onWordEdit?: (edit: ParagraphWordEdit) => void
@@ -485,6 +493,7 @@ export function ScriboEditor({
   onZoomModeChange,
   initialView = 'print',
   readOnly: hostReadOnly = false,
+  viewerToolbar = false,
   showRuler,
   onToggleRuler,
   onWordEdit,
@@ -533,6 +542,7 @@ export function ScriboEditor({
 }: ScriboEditorProps) {
   const [changesHidden, setChangesHidden] = useState(false)
   const readOnly = hostReadOnly || changesHidden
+  const viewerChrome = hostReadOnly && viewerToolbar
   const [session, setSession] = useState<EditorSession>(() => ({
     model,
     editor: initialDraft?.editor ?? EMPTY_EDITOR_STATE,
@@ -1959,6 +1969,19 @@ export function ScriboEditor({
     }
     if (!isPrimaryModifier(event)) return
     const key = event.key.toLowerCase()
+    if (viewerChrome) {
+      if (key === 'f' && !event.altKey && !event.shiftKey) {
+        event.preventDefault()
+        openFind()
+      } else if (key === 'p' && !event.altKey && !event.shiftKey) {
+        event.preventDefault()
+        print()
+      } else if (key === 's' && event.altKey) {
+        event.preventDefault()
+        onDownload?.()
+      }
+      return
+    }
     if (event.altKey && event.code === 'KeyF') {
       event.preventDefault()
       const reason = insertions.structure.footnoteUnavailable
@@ -2137,7 +2160,9 @@ export function ScriboEditor({
     canInsertAuthority,
   }
 
-  const menus = editorMenus(chromeProps, actions)
+  const menus = viewerChrome
+    ? viewerMenus(chromeProps, actions)
+    : editorMenus(chromeProps, actions)
 
   const marginEditing =
     readOnly || editingKind === 'document'
@@ -2193,8 +2218,9 @@ export function ScriboEditor({
         reviewTools={reviewTools}
         defaultTab={defaultTab}
         unsaved={unsaved}
-        layout={toolbarLayout}
-        onLayout={setToolbarLayout}
+        viewer={viewerChrome}
+        layout={viewerChrome ? 'ribbon' : toolbarLayout}
+        onLayout={viewerChrome ? undefined : setToolbarLayout}
       />
 
       {findOpen ? (
