@@ -111,6 +111,7 @@ import {
   formatZoom,
   MAX_ZOOM,
   MIN_ZOOM,
+  VIEWER_MIN_ZOOM,
   type ZoomMode,
 } from './zoom'
 import { FootnoteNavigation } from './footnote-navigation'
@@ -543,6 +544,7 @@ export function ScriboEditor({
   const [changesHidden, setChangesHidden] = useState(false)
   const readOnly = hostReadOnly || changesHidden
   const viewerChrome = hostReadOnly && viewerToolbar
+  const zoomFloor = viewerChrome ? VIEWER_MIN_ZOOM : MIN_ZOOM
   const [session, setSession] = useState<EditorSession>(() => ({
     model,
     editor: initialDraft?.editor ?? EMPTY_EDITOR_STATE,
@@ -613,7 +615,7 @@ export function ScriboEditor({
   const editorState = currentSession.editor
   const formatDrafts = currentSession.format
 
-  const requestedZoom = clampZoom(zoom ?? internalZoom)
+  const requestedZoom = clampZoom(zoom ?? internalZoom, zoomFloor)
   const activeZoomMode = zoomMode ?? internalZoomMode
   const rulerShown = showRuler ?? internalRuler
   const navOpen = sidePanelOpen ?? internalNavOpen
@@ -754,7 +756,7 @@ export function ScriboEditor({
   )
 
   const applyZoom = useLatestCallback((next: number) => {
-    const clamped = clampZoom(next)
+    const clamped = clampZoom(next, zoomFloor)
     if (zoom === undefined) setInternalZoom(clamped)
     onZoomChange?.(clamped)
   })
@@ -1289,7 +1291,7 @@ export function ScriboEditor({
         view === 'web' ? WEB_DESK_MIN_PADDING_X : DESK_MIN_PADDING_X,
         scrollbarWidth,
       ),
-      minZoom: MIN_ZOOM,
+      minZoom: zoomFloor,
       maxZoom: MAX_ZOOM,
     })
   }, [
@@ -1300,6 +1302,7 @@ export function ScriboEditor({
     scrollbarWidth,
     view,
     widestPageWidth,
+    zoomFloor,
   ])
   const currentZoom = fitLayout?.zoom ?? requestedZoom
   const deskPaddingX = fitLayout?.paddingX ?? DESK_PADDING_X
@@ -2161,7 +2164,7 @@ export function ScriboEditor({
   }
 
   const menus = viewerChrome
-    ? viewerMenus(chromeProps, actions)
+    ? viewerMenus(chromeProps, actions, zoomFloor)
     : editorMenus(chromeProps, actions)
 
   const marginEditing =

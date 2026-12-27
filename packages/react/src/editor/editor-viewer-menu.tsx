@@ -10,11 +10,12 @@ import type {
   EditorMenu,
   EditorMenuGroup,
 } from './editor-command-types'
-import { MAX_ZOOM, MIN_ZOOM } from './zoom'
+import { MAX_ZOOM } from './zoom'
 
 export function buildViewerMenu(
   props: EditorChromeProps,
   actions: EditorChromeActions,
+  minZoom: number,
 ): EditorMenu {
   const zoom: EditorMenuGroup = {
     label: 'Zoom',
@@ -23,10 +24,9 @@ export function buildViewerMenu(
         id: 'zoom-out',
         label: 'Zoom out',
         icon: <MagnifyingGlassMinus size={16} aria-hidden />,
-        disabled: props.zoom <= MIN_ZOOM,
+        disabled: props.zoom <= minZoom,
         disabledReason: 'Already at the smallest zoom.',
-        run: () =>
-          props.onZoom(Math.max(MIN_ZOOM, Math.round(props.zoom - 10))),
+        run: () => props.onZoom(Math.max(minZoom, Math.round(props.zoom - 10))),
       },
       {
         id: 'zoom-reset',

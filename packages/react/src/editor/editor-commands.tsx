@@ -42,8 +42,9 @@ export function editorMenus(
 export function viewerMenus(
   props: EditorChromeProps,
   actions: EditorChromeActions,
+  minZoom: number,
 ): EditorMenu[] {
-  return [buildViewerMenu(props, actions)]
+  return [buildViewerMenu(props, actions, minZoom)]
 }
 
 export function editorCommandList(menus: readonly EditorMenu[]) {

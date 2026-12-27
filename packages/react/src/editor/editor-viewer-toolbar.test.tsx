@@ -118,6 +118,17 @@ function keyClick(target: Element, name: string, init: KeyboardEventInit = {}) {
   })
 }
 
+function click(target: Element) {
+  act(() => {
+    target.dispatchEvent(
+      new win.MouseEvent('pointerdown', { bubbles: true, cancelable: true }),
+    )
+    target.dispatchEvent(
+      new win.MouseEvent('click', { bubbles: true, cancelable: true }),
+    )
+  })
+}
+
 function labels(): readonly string[] {
   return [...document.querySelectorAll<HTMLElement>('[aria-label]')].map(
     (element) => element.getAttribute('aria-label') ?? '',
@@ -222,6 +233,27 @@ describe('read-only viewer toolbar', () => {
     expect(document.querySelector('[data-document-find]')).toBeNull()
     expect(applied.length).toBe(appliedOnMount)
     expect(find('[data-scribo-editor]').textContent).toBe(before)
+  })
+
+  it('fits a phone page below the editing zoom floor, and stops there', () => {
+    const zooms: number[] = []
+    render(
+      <ScriboEditor
+        model={model}
+        readOnly
+        viewerToolbar
+        zoom={30}
+        onZoomChange={(next) => zooms.push(next)}
+      />,
+    )
+    expect(labels()).toContain('30%')
+    click(find('[aria-label="Zoom out"]'))
+    expect(zooms.at(-1)).toBe(25)
+  })
+
+  it('keeps the editing zoom floor for an editor that is not a viewer', () => {
+    render(<ScriboEditor model={model} zoom={30} />)
+    expect(find('[data-scribo-editor]').textContent).toContain('50%')
   })
 
   it('opens Find and closes it again, and downloads from the keyboard', () => {
