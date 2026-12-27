@@ -10,7 +10,7 @@ import type {
   EditorMenu,
   EditorMenuGroup,
 } from './editor-command-types'
-import { MAX_ZOOM } from './zoom'
+import { formatZoom, MAX_ZOOM } from './zoom'
 
 export function buildViewerMenu(
   props: EditorChromeProps,
@@ -30,7 +30,7 @@ export function buildViewerMenu(
       },
       {
         id: 'zoom-reset',
-        label: `${String(props.zoom)}%`,
+        label: `${formatZoom(props.zoom)}%`,
         hint: 'Reset zoom to 100%',
         run: () => props.onZoom(100),
       },
