@@ -3,6 +3,7 @@ import type {
   DocumentTextRunWire,
 } from '@scribo/contracts'
 
+import type { LineageRecorder } from './document-lineage'
 import type { OoxmlDocument } from './model'
 import { requireEditablePart } from './model-edit-overlay'
 import { reparseDocument } from './parse'
@@ -48,6 +49,7 @@ export function typingPropertiesAfter(
 export function openTypedRuns(
   document: OoxmlDocument,
   operations: readonly DocumentEditOperation[],
+  lineage?: LineageRecorder,
 ): readonly DocumentEditOperation[] {
   const typed = new Set(
     operations.flatMap((operation) =>
@@ -86,16 +88,20 @@ export function openTypedRuns(
   }
   if (opened.size === 0) return operations
 
-  const before = runIds(document)
+  const before = storyRuns(document).map((run) => run.id)
   reparseDocument(document)
-  const after = runIds(document)
+  const after = storyRuns(document)
   const moved = new Map<string, string>()
-  let shift = 0
-  before.forEach((id, index) => {
-    if (opened.has(id)) shift += 1
-    const next = after[index + shift]
-    if (next) moved.set(id, next)
-  })
+  let next = 0
+  for (const id of before) {
+    for (const run of after.slice(next, next + (opened.has(id) ? 2 : 1))) {
+      moved.set(id, run.id)
+      lineage?.runOrigins.set(run, [
+        { fromRunId: id, fromOffset: 0, toOffset: run.text.length },
+      ])
+      next += 1
+    }
+  }
   return operations.map((operation) =>
     'runId' in operation && operation.runId !== undefined
       ? { ...operation, runId: moved.get(operation.runId) ?? operation.runId }
@@ -103,10 +109,8 @@ export function openTypedRuns(
   )
 }
 
-function runIds(document: OoxmlDocument) {
+function storyRuns(document: OoxmlDocument) {
   return document.model.stories.flatMap((story) =>
-    story.paragraphs.flatMap((paragraph) =>
-      paragraph.runs.map((run) => run.id),
-    ),
+    story.paragraphs.flatMap((paragraph) => paragraph.runs),
   )
 }
