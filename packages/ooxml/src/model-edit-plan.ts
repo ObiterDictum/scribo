@@ -4,6 +4,7 @@ import {
   type DocumentEditOperation,
 } from '@scribo/contracts'
 
+import type { LineageRecorder } from './document-lineage'
 import { OoxmlError, type OoxmlDocument, type ParagraphAnchor } from './model'
 import type { PlannedOperation } from './model-edit-validation'
 import type { RunEmphasis } from './model-property-edits'
@@ -337,11 +338,17 @@ export function runEmphasisFields(
   }
 }
 
-export function trackedRunIdOf(operation: PlannedOperation): string | null {
-  if (operation.type === 'replace_run_text') return operation.run.wire.id
-  if (operation.type === 'set_run_style') return operation.run.wire.id
-  if (operation.type === 'set_run_emphasis') {
-    return operation.run?.wire.id ?? null
-  }
-  return null
+export function trackedRunIdOf(
+  operation: PlannedOperation,
+  lineage: LineageRecorder,
+): string | null {
+  if (
+    operation.type !== 'replace_run_text' &&
+    operation.type !== 'set_run_style' &&
+    operation.type !== 'set_run_emphasis'
+  )
+    return null
+  if (!operation.run) return null
+  const { wire } = operation.run
+  return lineage.runOrigins.get(wire)?.[0]?.fromRunId ?? wire.id
 }

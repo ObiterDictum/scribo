@@ -34,8 +34,7 @@ export function applyDocumentEdits(
   const parsed = documentEditOperationsSchema.safeParse(operations)
   if (!parsed.success) throw new OoxmlError('invalid-document-edit')
   rememberEdits(document, parsed.data)
-  // Reading the document again would lose track of where its runs came from.
-  const edits = lineage ? parsed.data : openTypedRuns(document, parsed.data)
+  const edits = openTypedRuns(document, parsed.data, lineage)
 
   const mainStory = document.model.stories.find(
     (story) => story.kind === 'document',
@@ -83,7 +82,7 @@ export function applyDocumentEdits(
         recordTrackedChanges(lineage, created, {
           operationIndex,
           fromParagraphId: paragraph?.wire.id ?? null,
-          fromRunId: trackedRunIdOf(operation),
+          fromRunId: trackedRunIdOf(operation, lineage),
         })
       }
       dropTrackedChanges(lineage, trackedWriter.takeConsumedChanges())
