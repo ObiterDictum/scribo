@@ -385,6 +385,32 @@ describe('draft slot removal', () => {
     expect(plan.blocked).toEqual([])
   })
 
+  it('rejects every part of an insertion that was divided by later typing', () => {
+    const part = (id: string, text: string) => ({
+      id,
+      ooxmlId: '5',
+      kind: 'insert' as const,
+      inlinePosition: null,
+      elementName: 'ins' as const,
+      storyPartName: 'word/document.xml',
+      text,
+    })
+    const plan = planDocumentSave(
+      {
+        ...model(['p1'], ['r1']),
+        changes: [part('change-000001', 'a'), part('change-000003', 'bc')],
+      },
+      {
+        ...emptyDraftState(),
+        trackedRejections: [{ key: 'reject:5', ooxmlIds: ['5'] }],
+      },
+    )
+    expect(plan.rejections[0]?.changeIds).toEqual([
+      'change-000001',
+      'change-000003',
+    ])
+  })
+
   it('blocks a tracked rejection the model no longer names', () => {
     const state: DraftState = {
       ...emptyDraftState(),

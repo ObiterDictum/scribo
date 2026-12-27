@@ -1,4 +1,5 @@
 import { paragraphChanges } from './document-inline-index'
+import { withTypingPoints } from './document-typing-points'
 import {
   planTextRevision,
   type DocumentChangeWire,
@@ -81,6 +82,7 @@ export function buildPendingRedlines(
   operations: readonly DocumentEditOperation[] = planDocumentSave(model, state)
     .operations,
 ): PendingRedlines {
+  model = withTypingPoints(model, state.drafts)
   const replacements = new Map(
     operations.flatMap((op) =>
       op.type === 'replace_run_text' ? [[op.runId, op.text] as const] : [],

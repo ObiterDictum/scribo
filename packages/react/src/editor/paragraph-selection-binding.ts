@@ -14,7 +14,7 @@ export type ParagraphSelectionBinding = {
   onLineBreakRange: () => void
   onCopyRange: (clipboard: DataTransfer | null) => void
   onCutRange: (clipboard: DataTransfer | null) => void
-  onPasteText?: (text: string, from: number, to: number) => void
+  onPasteText?: (text: string, from: number, to: number, point?: string) => void
   onDocumentEdge: (
     edge: 'start' | 'end',
     anchor: SelectionEndpoint | null,
@@ -33,5 +33,6 @@ export type ParagraphSelectionHandlers = Omit<
     text: string,
     from: number,
     to: number,
+    point?: string,
   ) => void
 }

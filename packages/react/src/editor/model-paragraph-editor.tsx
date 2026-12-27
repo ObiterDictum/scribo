@@ -13,6 +13,8 @@ export type ParagraphWordEdit = {
   from?: number
   to?: number
   insert?: string
+  /** Where typed words go when they are beside or inside tracked words. */
+  point?: string
 }
 
 export function ModelParagraphEditor({
@@ -127,7 +129,7 @@ export function ModelParagraphEditor({
         backgroundColor: 'transparent',
       }}
       onSelect={onSelect}
-      onChangeText={(next, caret) => {
+      onChangeText={(next, caret, point) => {
         const diff = textDiff(sliceText, next, caret)
         if (onWordEdit) {
           onWordEdit({
@@ -137,6 +139,7 @@ export function ModelParagraphEditor({
             from: start + diff.from,
             to: start + diff.to,
             insert: diff.insert,
+            ...(point ? { point } : {}),
           })
           return
         }
@@ -181,27 +184,29 @@ export function ModelParagraphEditor({
           if (next) onRunTextChange?.(next.runId, next.text)
         }
       }}
-      onEnter={(local) => {
+      onEnter={(local, point) => {
         if (onWordEdit) {
           onWordEdit({
             type: 'split',
             paragraphId: paragraph.id,
             offset: start + local,
+            ...(point ? { point } : {}),
           })
           return
         }
         onInsertParagraph?.(paragraph.id)
       }}
-      onLineBreak={(local) => {
+      onLineBreak={(local, point) => {
         if (onWordEdit) {
           onWordEdit({
             type: 'lineBreak',
             paragraphId: paragraph.id,
             offset: start + local,
+            ...(point ? { point } : {}),
           })
         }
       }}
-      onInsertTab={(from, to) => {
+      onInsertTab={(from, to, point) => {
         if (onWordEdit) {
           onWordEdit({
             type: 'replace',
@@ -210,6 +215,7 @@ export function ModelParagraphEditor({
             from: start + from,
             to: start + to,
             insert: '\t',
+            ...(point ? { point } : {}),
           })
           return
         }

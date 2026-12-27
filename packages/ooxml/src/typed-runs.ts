@@ -1,13 +1,15 @@
-import type {
-  DocumentEditOperation,
-  DocumentTextRunWire,
+import {
+  parseTypingPoint,
+  type DocumentEditOperation,
+  type DocumentTextRunWire,
 } from '@scribo/contracts'
 
 import type { LineageRecorder } from './document-lineage'
-import type { OoxmlDocument } from './model'
+import type { OoxmlDocument, SourcePart } from './model'
 import { requireEditablePart } from './model-edit-overlay'
 import { reparseDocument } from './parse'
-import { setOverlayReplacement } from './parts/overlay'
+import { parseXmlElements, setOverlayReplacement } from './parts/overlay'
+import { openTypingPoint, type OpenedPoint } from './typing-points'
 
 const FIELD_OPENING =
   /<w:instrText\b|<w:fldChar\b[^>]*\bw:fldCharType="(?:begin|separate)"/u
@@ -43,8 +45,8 @@ export function typingPropertiesAfter(
 }
 
 /**
- * Words typed where a run has nowhere to put them, such as after a note number,
- * need a run of their own. Adds those runs and points the edits at them.
+ * Words typed where a run has nowhere to put them, such as after a note number
+ * or beside a tracked insertion, need a run of their own. Adds those runs and points the edits at them.
  */
 export function openTypedRuns(
   document: OoxmlDocument,
@@ -86,9 +88,22 @@ export function openTypedRuns(
       opened.add(id)
     })
   }
-  if (opened.size === 0) return operations
+  const points = openTypingPoints(document, typed)
+  if (opened.size === 0 && points.length === 0) return operations
 
-  const before = storyRuns(document).map((run) => run.id)
+  const before = document.model.stories.flatMap((story) =>
+    story.paragraphs.flatMap((paragraph) => {
+      const here = points.filter((point) => point.paragraphId === paragraph.id)
+      const idsBefore = (runId: string | null) =>
+        here
+          .filter((point) => point.beforeRunId === runId)
+          .map((point) => point.id)
+      return [
+        ...paragraph.runs.flatMap((run) => [...idsBefore(run.id), run.id]),
+        ...idsBefore(null),
+      ]
+    }),
+  )
   reparseDocument(document)
   const after = storyRuns(document)
   const moved = new Map<string, string>()
@@ -107,6 +122,38 @@ export function openTypedRuns(
       ? { ...operation, runId: moved.get(operation.runId) ?? operation.runId }
       : operation,
   )
+}
+
+function openTypingPoints(document: OoxmlDocument, typed: ReadonlySet<string>) {
+  const parsed = new Map<SourcePart, ReturnType<typeof parseXmlElements>>()
+  const elementsOf = (part: SourcePart) => {
+    const elements =
+      parsed.get(part) ?? parseXmlElements(part.overlay?.source ?? '')
+    parsed.set(part, elements)
+    return elements
+  }
+  const points: OpenedPoint[] = []
+  for (const id of typed) {
+    const point = parseTypingPoint(id)
+    if (point) points.push(openTypingPoint(document, id, point, elementsOf))
+  }
+  points.sort((left, right) => left.position - right.position)
+  for (const { id, partName, position, value, textOpening } of points) {
+    const part = requireEditablePart(document, partName)
+    if (textOpening)
+      setOverlayReplacement(
+        part.overlay,
+        `text-space:${String(textOpening.start)}`,
+        textOpening,
+      )
+    setOverlayReplacement(part.overlay, `${id}:typed-run`, {
+      start: position,
+      end: position,
+      value,
+    })
+    part.dirty = true
+  }
+  return points
 }
 
 function storyRuns(document: OoxmlDocument) {

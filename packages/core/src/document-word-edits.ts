@@ -1,5 +1,14 @@
-import { revisionOnlyParagraph, heldByChanges } from './document-inline-index'
-import type { DocumentModelWire, DocumentTextRunWire } from '@scribo/contracts'
+import {
+  heldByChanges,
+  paragraphPartName,
+  revisionOnlyParagraph,
+} from './document-inline-index'
+import { pointAtParagraphEnd, withTypingPoints } from './document-typing-points'
+import {
+  normaliseEditText,
+  type DocumentModelWire,
+  type DocumentTextRunWire,
+} from '@scribo/contracts'
 import {
   fieldBoundarySplitIds,
   insertRuns,
@@ -13,7 +22,7 @@ import {
   runsText,
 } from './document-model-text'
 import { canJoinParagraphRuns } from './document-run-fidelity'
-import { omitKey, splitRuns } from './document-run-range'
+import { omitKey, replaceRunRange, splitRuns } from './document-run-range'
 import {
   editingStoryOfFlowId,
   insertParagraphWire,
@@ -56,7 +65,10 @@ export function blockRuns(
 ): DocumentTextRunWire[] {
   const insert = state.inserts.find((item) => item.clientId === paragraphId)
   if (insert) return insertRuns(insert)
-  const paragraph = editableParagraph(model, paragraphId)
+  const paragraph = editableParagraph(
+    withTypingPoints(model, state.drafts),
+    paragraphId,
+  )
   if (!paragraph) {
     return state.extraRuns[paragraphId] ?? []
   }
@@ -219,7 +231,32 @@ export function applyReplaceRange(
   from: number,
   to: number,
   insert: string,
+  /** The typing point the words go at, when they are not typed in a run. */
+  point?: string,
 ): EditorResult | undefined {
+  if (point) {
+    const opened = {
+      ...state,
+      drafts: { ...state.drafts, [point]: state.drafts[point] ?? '' },
+    }
+    const runs = blockRuns(model, opened, paragraphId)
+    if (runs.some((run) => run.id === point)) {
+      const left = from < to ? replaceRunRange(runs, from, to, '') : runs
+      return {
+        state: writeRuns(
+          model,
+          opened,
+          paragraphId,
+          left.map((run) =>
+            run.id === point
+              ? { ...run, text: normaliseEditText(insert + run.text) }
+              : run,
+          ),
+        ),
+        caret: { paragraphId, offset: from + insert.length },
+      }
+    }
+  }
   const runs = editableRuns(model, state, paragraphId, `${paragraphId}-r0`)
   return {
     state: writeRange(model, state, paragraphId, runs, from, to, insert),
@@ -325,7 +362,18 @@ export function joinIntoPrevious(
   if (!previousId) return undefined
   const moving = blockRuns(model, state, paragraphId)
   const caretOffset = blockText(model, state, previousId).length
-  let next = appendRuns(state, previousId, moving)
+  // What is joined on comes after everything the paragraph before it holds.
+  const shown = withTypingPoints(model, state.drafts)
+  const into = editableParagraph(shown, previousId)
+  const end =
+    into && pointAtParagraphEnd(shown, into, paragraphPartName(shown, into))
+  let next = appendRuns(
+    end && moving.length > 0
+      ? { ...state, drafts: { ...state.drafts, [end]: '' } }
+      : state,
+    previousId,
+    moving,
+  )
   const removed = removeInsert(next.inserts, paragraphId)
   if (removed) {
     next = { ...next, inserts: removed.inserts }
@@ -461,13 +509,15 @@ export type WordEdit = {
   from?: number
   to?: number
   insert?: string
+  /** Where typed words go when they are beside or inside tracked words. */
+  point?: string
 }
 
 /** Puts text in place of a range, starting a paragraph at each line of it. */
 export function applyPasteText(
   model: DocumentModelWire,
   state: EditorState,
-  range: { paragraphId: string; from: number; to: number },
+  range: { paragraphId: string; from: number; to: number; point?: string },
   text: string,
   newParagraphId: () => string,
 ): EditorResult | undefined {
@@ -475,11 +525,19 @@ export function applyPasteText(
     .replace(/\r\n?/gu, '\n')
     .replace(/\n$/u, '')
     .split('\n')
-  const { paragraphId, from, to } = range
+  const { paragraphId, from, to, point } = range
   let result = applyWordEdit(
     model,
     state,
-    { type: 'replace', paragraphId, offset: from, from, to, insert: first },
+    {
+      type: 'replace',
+      paragraphId,
+      offset: from,
+      from,
+      to,
+      insert: first,
+      point,
+    },
     newParagraphId(),
   )
   for (const line of rest) {
@@ -501,8 +559,22 @@ export function applyWordEdit(
   edit: WordEdit,
   newParagraphId: string,
 ): EditorResult | undefined {
-  const paragraph = editableParagraph(model, edit.paragraphId)
-  if (paragraph && revisionOnlyParagraph(model, paragraph)) return undefined
+  const shown = withTypingPoints(model, state.drafts)
+  const paragraph = editableParagraph(shown, edit.paragraphId)
+  if (paragraph && revisionOnlyParagraph(shown, paragraph)) {
+    if (!edit.point) return undefined
+    if (edit.type === 'split') {
+      const end = pointAtParagraphEnd(
+        shown,
+        paragraph,
+        paragraphPartName(shown, paragraph),
+      )
+      return edit.point === end
+        ? addParagraphAfter(state, edit.paragraphId, newParagraphId)
+        : undefined
+    }
+    if (edit.type !== 'replace' && edit.type !== 'lineBreak') return undefined
+  }
   const caret = { paragraphId: edit.paragraphId, offset: edit.offset }
   if (edit.type === 'replace') {
     return applyReplaceRange(
@@ -512,6 +584,7 @@ export function applyWordEdit(
       edit.from ?? edit.offset,
       edit.to ?? edit.offset,
       edit.insert ?? '',
+      edit.point,
     )
   }
   if (edit.type === 'deleteBackward') {
@@ -529,5 +602,36 @@ export function applyWordEdit(
     }
     return applySplitParagraph(model, state, caret, newParagraphId)
   }
-  return applyLineBreak(model, state, caret)
+  return edit.point
+    ? applyReplaceRange(
+        model,
+        state,
+        edit.paragraphId,
+        edit.offset,
+        edit.offset,
+        '\n',
+        edit.point,
+      )
+    : applyLineBreak(model, state, caret)
+}
+
+function addParagraphAfter(
+  state: EditorState,
+  afterParagraphId: string,
+  clientId: string,
+): EditorResult {
+  return {
+    state: {
+      ...state,
+      inserts: [
+        ...state.inserts.map((item) =>
+          item.afterParagraphId === afterParagraphId
+            ? { ...item, afterParagraphId: clientId }
+            : item,
+        ),
+        { clientId, afterParagraphId, text: '' },
+      ],
+    },
+    caret: { paragraphId: clientId, offset: 0 },
+  }
 }

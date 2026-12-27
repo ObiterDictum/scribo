@@ -1,5 +1,6 @@
 import { withStructuralDrafts } from './document-structure-fold'
 import { revisionOnlyParagraph } from './document-inline-index'
+import { withTypingPoints } from './document-typing-points'
 import type { DocumentModelWire } from '@scribo/contracts'
 import {
   emptyDraftState,
@@ -41,6 +42,7 @@ export function partitionDraftState(
   state: DraftState,
   trackChanges = false,
 ): SavePartition {
+  model = withTypingPoints(model, state.drafts)
   const editable = editableStories(model)
   const paragraphs = new Map(
     editable.flatMap((story) =>
@@ -359,9 +361,9 @@ export function partitionDraftState(
     const changeIds: string[] = []
     let unresolved = false
     for (const ooxmlId of group.ooxmlIds) {
-      const change = model.changes.find((item) => item.ooxmlId === ooxmlId)
-      if (change) changeIds.push(change.id)
-      else unresolved = true
+      const found = model.changes.filter((item) => item.ooxmlId === ooxmlId)
+      if (found.length === 0) unresolved = true
+      changeIds.push(...new Set(found.map(({ id }) => id)))
     }
     if (unresolved || changeIds.length === 0) {
       blocked.push({

@@ -1,5 +1,6 @@
 import { withoutTrackedRunProperties } from '@scribo/ooxml'
 import { revisionOnlyParagraph } from './document-inline-index'
+import { withTypingPoints } from './document-typing-points'
 import {
   type DocumentEditOperation,
   type DocumentModelWire,
@@ -113,6 +114,7 @@ export function collectEditOperations(
   breaks: BreakDraft[] = [],
   structures: StructuralDraft[] = [],
 ): DocumentEditOperation[] {
+  model = withTypingPoints(model, drafts)
   const operations: DocumentEditOperation[] = []
   const paragraphs = editableStories(model).flatMap((story) => story.paragraphs)
   const deleted = new Set(deletedParagraphIds)

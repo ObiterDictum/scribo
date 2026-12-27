@@ -5,6 +5,7 @@ import {
   typedAfterRunId,
 } from './document-model-text'
 import { omitKey, replaceRunRange } from './document-run-range'
+import { withTypingPoints } from './document-typing-points'
 import type { EditorState } from './document-word-edits'
 
 export function appendRuns(
@@ -79,7 +80,10 @@ export function writeRuns(
     }
   }
   const originalIds = new Set(
-    editableParagraph(model, paragraphId)?.runs.map((run) => run.id) ?? [],
+    editableParagraph(
+      withTypingPoints(model, state.drafts),
+      paragraphId,
+    )?.runs.map((run) => run.id) ?? [],
   )
   const drafts = { ...state.drafts }
   for (const id of originalIds) {
