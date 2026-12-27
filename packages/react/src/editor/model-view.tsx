@@ -28,7 +28,11 @@ import { pageClickHandlers } from './model-page-clicks'
 import { useLatestCallback } from '../use-latest-callback'
 import type { ParagraphWordEdit } from './model-paragraph'
 import { NoteNumbersContext, type ParagraphSelectionRange } from './model-run'
-import { PageOverlays, renderBlock } from './model-page-blocks'
+import {
+  PageOverlays,
+  renderBlock,
+  type KeptParagraph,
+} from './model-page-blocks'
 import type { VerticalCaretColumn } from '@scribo/core'
 import type { ParagraphSelectionHandlers } from './paragraph-editor'
 import type { PictureInteraction } from './picture-frame'
@@ -88,6 +92,7 @@ function ModelPage({
   pageReferences,
   selectionSegments = new Map(),
   linkOverlays,
+  keptParagraph,
   selectionHandlers,
   picture,
   onFocusParagraph,
@@ -140,6 +145,7 @@ function ModelPage({
   pageReferences?: ReadonlyMap<string, number>
   selectionSegments?: ReadonlyMap<string, ParagraphSelectionRange>
   linkOverlays?: ReadonlyMap<string, ParagraphLinkOverlay>
+  keptParagraph?: KeptParagraph
   selectionHandlers?: ParagraphSelectionHandlers
   picture?: PictureInteraction
   onFocusParagraph?: (paragraphId: string) => void
@@ -241,6 +247,7 @@ function ModelPage({
     storyOf,
     selectionSegments,
     linkOverlays,
+    keptParagraph,
     selectionHandlers,
     picture,
     onFocusParagraph,

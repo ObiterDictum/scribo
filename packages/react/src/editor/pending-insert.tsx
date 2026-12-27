@@ -4,6 +4,7 @@ import { textDiff } from '@scribo/core'
 import type { ParagraphWordEdit } from './model-paragraph'
 import { clearVerticalColumn, type VerticalCaretColumn } from '@scribo/core'
 import { revealTypingLine } from './paragraph-editor'
+import { focusParagraphField } from './paragraph-focus'
 import { DEFAULT_TAB_STOP_PX } from '@scribo/core'
 
 export function PendingInsert({
@@ -51,7 +52,7 @@ export function PendingInsert({
     const node = field.current
     if (!node) return
     programmaticFocus.current = true
-    node.focus({ preventScroll: true })
+    focusParagraphField(node)
     programmaticFocus.current = false
     if (restore != null) {
       const offset = Math.min(restore, node.value.length)

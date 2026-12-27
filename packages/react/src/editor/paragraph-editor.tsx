@@ -177,8 +177,8 @@ export function ParagraphEditor({
       rows={1}
       onChange={(event) => {
         clearColumn()
-        if (composing.current) return
         if (selection?.active) {
+          if (composing.current) return
           applyDomInput(event.target)
           return
         }

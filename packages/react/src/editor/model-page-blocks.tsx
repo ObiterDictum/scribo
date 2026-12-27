@@ -78,12 +78,19 @@ export type BlockContext = {
   pageReferences?: ReadonlyMap<string, number>
   selectionSegments: ReadonlyMap<string, ParagraphSelectionRange>
   linkOverlays?: ReadonlyMap<string, ParagraphLinkOverlay>
+  keptParagraph?: KeptParagraph
   selectionHandlers?: ParagraphSelectionHandlers
   picture?: PictureInteraction
   neighbors?: ParagraphNeighborResolver
   onFocusParagraph?: (paragraphId: string) => void
   onMoveCaret?: (paragraphId: string, offset: number) => void
 }
+
+/** A paragraph a save gave a new id, and the id its text box was drawn with. */
+export type KeptParagraph = { readonly id: string; readonly key: string }
+
+const paragraphKey = (id: string, kept: KeptParagraph | undefined) =>
+  kept?.id === id ? kept.key : id
 
 export function renderBlock(
   block: LaidOutBlock,
@@ -119,7 +126,7 @@ export function renderBlock(
             )
             return [
               <ModelParagraph
-                key={paragraph.id}
+                key={paragraphKey(paragraph.id, ctx.keptParagraph)}
                 paragraph={effectiveParagraph(
                   paragraph,
                   {},
@@ -177,6 +184,7 @@ export function renderBlock(
   }
 
   const paragraph = block.paragraph
+  const key = paragraphKey(paragraph.id, ctx.keptParagraph)
   if (
     ctx.deletedParagraphIds.includes(paragraph.id) &&
     !pendingParagraphDeletion(ctx.pendingRedlines, paragraph.id)
@@ -207,7 +215,7 @@ export function renderBlock(
   }
   return [
     <ModelParagraph
-      key={`${paragraph.id}-${block.from ?? 0}`}
+      key={`${key}-${block.from ?? 0}`}
       paragraph={paragraph}
       changes={ctx.model.changes}
       pendingChanges={pendingParagraphChanges(
