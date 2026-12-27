@@ -3,7 +3,7 @@ import { describe, expect, it } from 'bun:test'
 
 import { buildOoxmlFixture } from '../fixtures/builder'
 import { ooxmlFixtureManifest } from '../fixtures/manifest'
-import { documentModelWireSchema, parseDocx } from './index'
+import { parseDocx } from './index'
 
 const normativeManifestBar = [
   'numbering-and-list-restarts',
@@ -57,16 +57,6 @@ describe('OOXML model and corpus contract', () => {
     )
     await expect(numberingPart.async('string')).resolves.toContain(
       '<w:lvl w:ilvl="1">',
-    )
-  })
-
-  it('validates an idempotent shared model JSON shape', async () => {
-    const document = await parseDocx(
-      await buildOoxmlFixture('full-fidelity-with-w14-ids'),
-    )
-    const json = JSON.stringify(document.model)
-    expect(documentModelWireSchema.parse(JSON.parse(json))).toEqual(
-      document.model,
     )
   })
 

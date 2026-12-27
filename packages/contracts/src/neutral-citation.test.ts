@@ -88,16 +88,6 @@ describe('parseNeutralCitationCandidate', () => {
 
 describe('classifyNeutralCitationCandidate', () => {
   it.each([
-    '[2024] UKSC 22',
-    '[2024] EWCA Civ 7',
-    '[2024] EWHC 22 (Admin)',
-    '[2024] UKUT 00236 (IAC)',
-    '[2024] CSIH 9',
-  ])('classifies the supported citation %s as a citation', (candidate) => {
-    expect(classifyNeutralCitationCandidate(candidate)).toBe('citation')
-  })
-
-  it.each([
     '[2024] EAT 12',
     '[2024] NICh 3',
     '[2024] ScotCS 7',

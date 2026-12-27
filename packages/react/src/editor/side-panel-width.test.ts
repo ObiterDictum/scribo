@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import { clampSidePanelWidth, sidePanelWidthForKey } from './side-panel-width'
 
 describe('clampSidePanelWidth', () => {
-  it('uses a 320px default and clamps to 260-480px', () => {
+  it('falls back to 320px for non-finite widths and clamps to 260-480px', () => {
     expect(clampSidePanelWidth(200)).toBe(260)
     expect(clampSidePanelWidth(600)).toBe(480)
     expect(clampSidePanelWidth(320.4)).toBe(320)

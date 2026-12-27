@@ -63,14 +63,6 @@ describe('break recording', () => {
     expect(breaks.map((item) => item.kind)).toEqual(['page', 'section'])
   })
 
-  it('keeps a page break and a section break at different offsets distinct', () => {
-    const breaks = recordBreaks((at) => {
-      at(1).onPageBreak()
-      at(3).onSectionBreak()
-    })
-    expect(breaks.map((item) => item.kind)).toEqual(['page', 'section'])
-  })
-
   it('names a margin story, not a pending insert, when the caret is in a header', () => {
     const recorded: BreakDraft[] = []
     const at = (paragraphId: string) =>

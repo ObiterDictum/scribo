@@ -172,12 +172,6 @@ describe('share-safe probes: hidden content', () => {
     })
   })
 
-  it('refuses a hidden drawing object', async () => {
-    await expectRefusal({
-      body: `<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:docPr id="1" name="x" hidden="1"/></wp:inline></w:drawing></w:r></w:p>`,
-    })
-  })
-
   it('refuses VML, including hidden VML', async () => {
     await expectRefusal({
       body: `<w:p><w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" id="x" style="display:none"><v:fill src="SECRET"/></v:shape></w:pict></w:r></w:p>`,

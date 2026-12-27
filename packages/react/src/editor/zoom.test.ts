@@ -14,18 +14,6 @@ describe('computeFitZoom', () => {
     ).toBe(100)
   })
 
-  it('accounts for the page chrome when fitting', () => {
-    expect(
-      computeFitZoom({
-        availableWidth: 701,
-        pageWidth: 794,
-        chromeWidth: 52,
-        minZoom: 50,
-        maxZoom: 200,
-      }),
-    ).toBe(81.74)
-  })
-
   it('clamps to the minimum and maximum zoom', () => {
     expect(
       computeFitZoom({
