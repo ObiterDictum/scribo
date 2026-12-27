@@ -7,6 +7,7 @@ export * from './caret-lineage'
 export * from './document-editor-history'
 export * from './use-document-persistence'
 export * from './editor/scribo-editor'
+export { rebaseDraft, type EditorDraft } from '@scribo/core'
 export type {
   EditorRevealTarget,
   EditorSelection,

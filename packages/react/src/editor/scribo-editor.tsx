@@ -61,6 +61,9 @@ import {
   storyBlocks,
   storyBlocksWithInserts,
   storyFlowOrder,
+  storyFlowParagraphIds,
+  movedOffset,
+  type EditorDraft,
   wordEditSpan,
   type CleanCopy,
   type EditorCaret,
@@ -113,6 +116,7 @@ import {
 import { FootnoteNavigation } from './footnote-navigation'
 import type { ParagraphWordEdit } from './model-paragraph'
 import { DocumentModelPage } from './model-view'
+import type { KeptParagraph } from './model-page-blocks'
 import {
   EditorFormattingPanel,
   FONT_COLOURS,
@@ -167,12 +171,6 @@ type EditorSession = {
   format: FormatDrafts
 }
 
-/** Typing and formatting not saved yet. Plain data, so a host can store it. */
-export type EditorDraft = {
-  readonly editor: EditorState
-  readonly format: FormatDrafts
-}
-
 type SelectionState = {
   paragraphId: string
   from: number
@@ -202,6 +200,37 @@ function draftSnapshot(
     trackedRejections: [],
   }
 }
+
+/** Where the paragraph being edited, and a place in it, are in a new model. */
+function selectionAfterSave(
+  before: EditorSession,
+  after: EditorSession,
+  paragraphId: string,
+) {
+  const part = editingStoryOfFlowId(
+    before.model,
+    before.editor.inserts,
+    paragraphId,
+  )?.partName
+  const order = ({ model, editor }: EditorSession) =>
+    storyFlowParagraphIds(
+      model.stories.find((story) => story.partName === part) ??
+        documentStory(model),
+      editor.inserts,
+      editor.deletedParagraphIds,
+    )
+  const ids = order(after)
+  const saved = savedParagraphId(paragraphId, order(before), ids)
+  if (!saved) return undefined
+  const was = blockText(before.model, before.editor, paragraphId)
+  const now = blockText(after.model, after.editor, saved)
+  return {
+    paragraphId: saved,
+    ids,
+    moved: (offset: number) => movedOffset(was, now, offset),
+  }
+}
+
 const CANNOT_SPLIT =
   'This paragraph can’t be split before a footnote, comment, picture or break here.'
 const CANNOT_SPLIT_TRACKED =
@@ -381,6 +410,12 @@ export interface ScriboEditorProps {
   /** Unsaved edits to `model` to carry on from. Read once, on mounting. */
   initialDraft?: EditorDraft
   /**
+   * Unsaved edits to a new `model`, read when `model` changes. The new model
+   * starts with none otherwise. After a save, pass what `rebaseDraft` gives, so
+   * a person can type while the save is under way.
+   */
+  replacementDraft?: EditorDraft
+  /**
    * Applies breaks, tables, notes, citations and pictures before saving; the
    * Insert commands are off without it. Pass its `model` as `model`.
    */
@@ -456,6 +491,7 @@ export function ScriboEditor({
   onRunTextChange,
   onApplyOperations,
   initialDraft,
+  replacementDraft,
   workingCopy,
   trackChanges = false,
   onTrackChangesChange,
@@ -519,6 +555,7 @@ export function ScriboEditor({
   const [typingFormat, setTypingFormat] = useState<
     (EditorCaret & { patch: EmphasisPatch }) | null
   >(null)
+  const [keptParagraph, setKeptParagraph] = useState<KeptParagraph>()
   const [notice, setNotice] = useState<string | null>(null)
   const [editingKind, setEditingKind] = useState<EditingKind>('document')
   const [internalRuler, setInternalRuler] = useState(false)
@@ -560,8 +597,8 @@ export function ScriboEditor({
       ? session
       : {
           model,
-          editor: EMPTY_EDITOR_STATE,
-          format: EMPTY_FORMAT,
+          editor: replacementDraft?.editor ?? EMPTY_EDITOR_STATE,
+          format: replacementDraft?.format ?? EMPTY_FORMAT,
         }
   const editorState = currentSession.editor
   const formatDrafts = currentSession.format
@@ -574,42 +611,9 @@ export function ScriboEditor({
     sidePanelWidth ?? internalPanelWidth,
   )
 
-  // Saving replaces the model and gives new paragraphs their permanent ids, so
-  // the caret has to follow its paragraph across.
-  useBrowserLayoutEffect(() => {
-    if (session.model === model || selectedParagraphId === null) return
-    const { inserts, deletedParagraphIds } = session.editor
-    const order = (
-      from: DocumentModelWire,
-      added: typeof inserts,
-      removed: typeof deletedParagraphIds,
-    ) => storyFlowOrder(from, added, removed, selectedParagraphId)
-    const saved = savedParagraphId(
-      selectedParagraphId,
-      order(session.model, inserts, deletedParagraphIds),
-      order(model, [], []),
-    )
-    setSession(currentSession)
-    documentSelection.clear()
-    setFieldSelection(null)
-    setSelectedParagraphId(saved ?? firstParagraphId)
-    setRestoreCaret((caret) =>
-      saved && caret?.paragraphId === selectedParagraphId
-        ? { ...caret, paragraphId: saved }
-        : null,
-    )
-  }, [model])
-
   const applyEditorState = useLatestCallback((next: EditorState) => {
     setSession((current) => {
-      const base =
-        current.model === model
-          ? current
-          : {
-              model,
-              editor: EMPTY_EDITOR_STATE,
-              format: EMPTY_FORMAT,
-            }
+      const base = current.model === model ? current : currentSession
       return { ...base, editor: next }
     })
   })
@@ -647,14 +651,7 @@ export function ScriboEditor({
   }
   const updateFormat = (update: (current: FormatDrafts) => FormatDrafts) => {
     setSession((current) => {
-      const base =
-        current.model === model
-          ? current
-          : {
-              model,
-              editor: EMPTY_EDITOR_STATE,
-              format: EMPTY_FORMAT,
-            }
+      const base = current.model === model ? current : currentSession
       return { ...base, format: update(base.format) }
     })
   }
@@ -954,6 +951,59 @@ export function ScriboEditor({
       : undefined,
     onRefused: setNotice,
   })
+
+  // Saving replaces the model and gives new paragraphs their permanent ids, so
+  // the caret has to follow its paragraph across. Its text box is kept, or the
+  // word being composed in it would be cut short.
+  if (session.model !== model) {
+    setSession(currentSession)
+    documentSelection.clear()
+    if (selectedParagraphId !== null) {
+      const saved = selectionAfterSave(
+        session,
+        currentSession,
+        selectedParagraphId,
+      )
+      const follow = (place: { paragraphId: string } | null) =>
+        place?.paragraphId === selectedParagraphId ? saved : undefined
+      const key =
+        keptParagraph?.id === selectedParagraphId
+          ? keptParagraph.key
+          : selectedParagraphId
+      setKeptParagraph(
+        saved && !saved.ids.includes(key)
+          ? { id: saved.paragraphId, key }
+          : undefined,
+      )
+      setSelectedParagraphId(saved?.paragraphId ?? firstParagraphId)
+      setFieldSelection((range) => {
+        const to = follow(range)
+        return range && to
+          ? {
+              paragraphId: to.paragraphId,
+              from: to.moved(range.from),
+              to: to.moved(range.to),
+            }
+          : null
+      })
+      setRestoreCaret((caret) => {
+        const to = follow(caret)
+        return caret && to
+          ? { paragraphId: to.paragraphId, offset: to.moved(caret.offset) }
+          : null
+      })
+      setTypingFormat((typing) => {
+        const to = follow(typing)
+        return typing && to
+          ? {
+              ...typing,
+              paragraphId: to.paragraphId,
+              offset: to.moved(typing.offset),
+            }
+          : null
+      })
+    }
+  }
 
   const handleWordEdit = useLatestCallback((edit: ParagraphWordEdit) => {
     if (readOnly) return
@@ -2253,6 +2303,7 @@ export function ScriboEditor({
                         emphasis={
                           (clean ? EMPTY_FORMAT : formatDrafts).emphasis
                         }
+                        keptParagraph={keptParagraph}
                         marginEditing={marginEditing}
                         onExitMarginEditing={closeMarginEditing}
                         onOpenNoteEditing={openNote}

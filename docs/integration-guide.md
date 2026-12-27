@@ -452,6 +452,22 @@ had been accepted, and the document can't be edited. Nothing in it changes:
 were. `useWorkingCopy` supplies what this needs; a host with its own
 `workingCopy` has to provide `clean`, or the button is off.
 
+### Typing during a save
+
+Leave `ScriboEditor` mounted and editable while a save is under way. Keep the
+draft that was sent, and when the saved model arrives pass it as `model` with
+what is still unsaved as `replacementDraft`:
+
+```tsx
+const carried = rebaseDraft(model, sentDraft, latestDraft, savedModel)
+
+<ScriboEditor model={savedModel} replacementDraft={carried} />
+```
+
+`rebaseDraft` returns `undefined` when it can't be certain where part of the
+draft belongs, which happens most after a save that records tracked changes.
+Keep showing the old model with the whole draft then, and let the person decide.
+
 ### Hooks
 
 `@scribo/react` exposes headless state; the host renders the UI. The example

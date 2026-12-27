@@ -3,6 +3,21 @@ import type { RefObject } from 'react'
 import type { InlineSlice } from '@scribo/core'
 import { revealTypingLine } from './paragraph-reveal'
 
+/**
+ * Puts the keyboard in a paragraph, unless a person is typing somewhere outside
+ * the document, such as in a comment. New text in a paragraph that was already
+ * `chosen` takes it from nothing outside the editor either.
+ */
+export function focusParagraphField(node: HTMLElement, chosen = false) {
+  const active = document.activeElement
+  const elsewhere =
+    active !== document.body &&
+    !active?.closest('[data-paragraph-id]') &&
+    (active?.matches('input, textarea, [contenteditable]') ||
+      (chosen && !active?.closest('[data-scribo-editor]')))
+  if (!elsewhere) node.focus({ preventScroll: true })
+}
+
 export function useParagraphFocus(input: {
   field: RefObject<HTMLTextAreaElement | null>
   written: RefObject<{ from: number; to: number } | null>
@@ -34,7 +49,7 @@ export function useParagraphFocus(input: {
     const node = field.current
     if (!node) return
     const display = (at: number) => projection?.toDisplay(at) ?? at
-    node.focus({ preventScroll: true })
+    focusParagraphField(node, placed.current !== null)
     const target =
       from != null && to != null
         ? `range:${from}:${to}:${direction ?? ''}`
