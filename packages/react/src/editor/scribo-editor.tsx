@@ -14,6 +14,7 @@ import {
 import {
   normaliseEditText,
   type DocumentEditOperation,
+  type DocumentImportedComment,
   type DocumentModelWire,
 } from '@scribo/contracts'
 import {
@@ -125,6 +126,7 @@ import {
   FORMATTING_PANEL_SHORTCUT,
   type EditorChromeActions,
   type EditorChromeProps,
+  type EditorMenuId,
 } from './editor-commands'
 import type { DocumentFindToolbar, DocumentFormatToolbar } from './ribbon-types'
 import { EditorFindBar, focusFindField } from './editor-find-bar'
@@ -409,6 +411,24 @@ export interface ScriboEditorProps {
   statusBarText?: string
   /** Hide the ribbon's title when the host page already shows it. */
   showTitle?: boolean
+  /** Controls for the Review tab supplied by the host instead of the default review commands. */
+  reviewTools?: readonly ReactNode[]
+  /** The ribbon tab open first. */
+  defaultTab?: EditorMenuId
+  /** Tracked changes the host marks as chosen in the document. */
+  activeChangeIds?: readonly string[]
+  /** A tracked change was chosen in the document. */
+  onSelectChange?: (changeId: string) => void
+  /** The arrow keys move from one tracked change to the next. */
+  onMoveChange?: (fromChangeId: string, direction: -1 | 1) => void
+  /** A comment mark was chosen in the document. */
+  onSelectComment?: (commentId: string) => void
+  /** Comments supplied by the host to mark in the document. */
+  externalComments?: readonly DocumentImportedComment[]
+  /** The comment the host marks as chosen. */
+  activeCommentId?: string
+  /** Status-bar review counts when the host keeps or groups the review itself. */
+  reviewCounts?: { readonly changes: number; readonly comments: number }
   /** Called when the caret or selection moves, with null once nothing in the document is chosen. */
   onSelectionChange?: (selection: EditorSelection | null) => void
   /** Lets the host call `reveal` to show a paragraph or a passage in it. */
@@ -454,6 +474,15 @@ export function ScriboEditor({
   onToggleInfo,
   statusBarText,
   showTitle = true,
+  reviewTools,
+  defaultTab,
+  activeChangeIds,
+  onSelectChange,
+  onMoveChange,
+  onSelectComment,
+  externalComments,
+  activeCommentId,
+  reviewCounts,
   onSelectionChange,
   ref,
 }: ScriboEditorProps) {
@@ -1318,12 +1347,48 @@ export function ScriboEditor({
   }, [reportedSelection, onSelectionChange])
 
   const reveal = useLatestCallback((target: EditorRevealTarget) => {
-    const { paragraphId } = target
+    const { paragraphId, endParagraphId = paragraphId } = target
     if (
       !editableOrInsertParagraph(model, editorState.inserts, paragraphId) ||
       editorState.deletedParagraphIds.includes(paragraphId)
     )
       return false
+    if (endParagraphId !== paragraphId) {
+      if (
+        !editableOrInsertParagraph(
+          model,
+          editorState.inserts,
+          endParagraphId,
+        ) ||
+        editorState.deletedParagraphIds.includes(endParagraphId)
+      )
+        return false
+      if (changesHidden) {
+        revealParagraph(paragraphId)
+        return true
+      }
+      const from = Math.max(
+        0,
+        Math.min(
+          target.from ?? 0,
+          blockText(model, editorState, paragraphId).length,
+        ),
+      )
+      const end = Math.max(
+        0,
+        Math.min(
+          target.endOffset ?? target.to ?? 0,
+          blockText(model, editorState, endParagraphId).length,
+        ),
+      )
+      setFieldSelection(null)
+      documentSelection.select({
+        anchor: { paragraphId, offset: from },
+        focus: { paragraphId: endParagraphId, offset: end },
+      })
+      revealParagraph(paragraphId)
+      return true
+    }
     if (changesHidden) {
       const draft = { model, state: editorState, format: formatDrafts }
       revealParagraph(
@@ -1445,6 +1510,8 @@ export function ScriboEditor({
     },
     onNotice: setNotice,
     onOpen: () => setReviewPanel('comments'),
+    externalComments,
+    activeCommentId,
   })
   const cleanCommentMarks = useMemo(
     () =>
@@ -1452,15 +1519,39 @@ export function ScriboEditor({
       commentMarks(
         clean.model,
         EMPTY_EDITOR_STATE,
-        commentThreads(clean.model),
-        comments.active?.comment.id,
+        commentThreads(
+          externalComments
+            ? { ...clean.model, comments: [...externalComments] }
+            : clean.model,
+        ),
+        activeCommentId ?? comments.active?.comment.id,
       ),
-    [clean, comments.active],
+    [clean, comments.active, externalComments, activeCommentId],
   )
   const commentAt = useCommentMarks(
     deskRef,
     cleanCommentMarks ?? comments.marks,
   )
+  const inlineReview = useMemo(() => {
+    if (
+      activeChangeIds === undefined &&
+      onSelectChange === undefined &&
+      onMoveChange === undefined
+    )
+      return review.inline
+    const active = new Set(activeChangeIds ?? [])
+    return {
+      isActive:
+        activeChangeIds === undefined
+          ? review.inline.isActive
+          : (changeId: string) => active.has(changeId),
+      tabChangeId: activeChangeIds?.[0] ?? review.inline.tabChangeId,
+      selectChange: onSelectChange ?? review.inline.selectChange,
+      moveChange: onMoveChange ?? review.inline.moveChange,
+    }
+  }, [activeChangeIds, onMoveChange, onSelectChange, review.inline])
+  const changeCount = reviewCounts?.changes ?? review.items.length
+  const commentCount = reviewCounts?.comments ?? comments.threads.length
 
   /** A pasted citation goes in as it came, then takes the citation style. */
   const handlePasteCapture = (event: ReactClipboardEvent<HTMLElement>) => {
@@ -1904,7 +1995,7 @@ export function ScriboEditor({
     changesOpen: reviewPanel === 'changes',
     authoritiesOpen: false,
     infoOpen: infoOpen ?? false,
-    commentCount: comments.threads.length,
+    commentCount,
     onToggleComments: () => toggleReviewPanel('comments'),
     newComment: {
       run: comments.start,
@@ -1912,7 +2003,7 @@ export function ScriboEditor({
         ? { unavailable: comments.startUnavailable }
         : {}),
     },
-    changeCount: review.items.length,
+    changeCount,
     canUndo: undoable,
     canRedo: redoable,
     onToggleChanges: () => toggleReviewPanel('changes'),
@@ -2026,6 +2117,8 @@ export function ScriboEditor({
           editing,
           formattingPanel,
         })}
+        reviewTools={reviewTools}
+        defaultTab={defaultTab}
         layout={toolbarLayout}
         onLayout={setToolbarLayout}
       />
@@ -2057,7 +2150,7 @@ export function ScriboEditor({
 
       <div className="scribo-editor-workspace flex min-h-0 flex-1 items-stretch overflow-hidden">
         <InlineChangeReview.Provider
-          value={changesHidden ? null : review.inline}
+          value={changesHidden ? null : inlineReview}
         >
           <DocumentDesk
             deskRef={deskRef}
@@ -2073,7 +2166,9 @@ export function ScriboEditor({
               onPasteCapture={handlePasteCapture}
               onClick={(event) => {
                 const id = commentAt(event.clientX, event.clientY)
-                if (id) comments.onMarkClick(id)
+                if (!id) return
+                if (onSelectComment) onSelectComment(id)
+                else comments.onMarkClick(id)
               }}
             >
               {rulerShown && ruler && view === 'print' ? (
@@ -2218,12 +2313,10 @@ export function ScriboEditor({
           {counts.words} {counts.words === 1 ? 'word' : 'words'}
         </span>
         <span className="scribo-status-item scribo-status-item--changes">
-          {review.items.length} tracked{' '}
-          {review.items.length === 1 ? 'change' : 'changes'}
+          {changeCount} tracked {changeCount === 1 ? 'change' : 'changes'}
         </span>
         <span className="scribo-status-item scribo-status-item--comments">
-          {comments.threads.length}{' '}
-          {comments.threads.length === 1 ? 'comment' : 'comments'}
+          {commentCount} {commentCount === 1 ? 'comment' : 'comments'}
         </span>
         <span className="scribo-status-item scribo-status-item--footnotes">
           {counts.footnotes} {counts.footnotes === 1 ? 'footnote' : 'footnotes'}
