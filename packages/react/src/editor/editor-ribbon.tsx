@@ -116,6 +116,8 @@ type EditorRibbonProps = {
   unsaved?: boolean
   layout?: ToolbarLayout
   onLayout?: (layout: ToolbarLayout) => void
+  /** Shows the one menu's groups on their own, with no tabs and no editing controls. */
+  viewer?: boolean
 }
 
 export function EditorRibbon({
@@ -131,6 +133,7 @@ export function EditorRibbon({
   unsaved = false,
   layout = 'ribbon',
   onLayout,
+  viewer = false,
 }: EditorRibbonProps) {
   const [selectedId, setSelectedId] = useState<EditorMenuId>(() => {
     if (defaultTab && menus.some((menu) => menu.id === defaultTab))
@@ -208,7 +211,7 @@ export function EditorRibbon({
     </div>
   )
 
-  const quickAccess = (
+  const quickAccess = viewer ? null : (
     <>
       <EditorIconButton
         label="Save"
@@ -344,7 +347,7 @@ export function EditorRibbon({
     )
   }
 
-  const actions = (
+  const ribbonActions = viewer ? null : (
     <div className="scribo-ribbon-actions">
       <RibbonDocumentIdentity
         documentTitle={documentTitle}
@@ -364,6 +367,25 @@ export function EditorRibbon({
       ) : null}
     </div>
   )
+
+  if (viewer) {
+    return (
+      <div ref={ribbonRef} className="scribo-ribbon shrink-0">
+        <div
+          data-editor-toolbar
+          role="toolbar"
+          aria-label="Document toolbar"
+          className="scribo-ribbon-panel-row"
+        >
+          {active
+            ? active.groups
+                .filter(ribbonGroupHasContent)
+                .map((group) => <RibbonGroup key={group.label} group={group} />)
+            : null}
+        </div>
+      </div>
+    )
+  }
 
   const panelRow = (
     <div
@@ -392,13 +414,13 @@ export function EditorRibbon({
     >
       {narrow ? (
         <>
-          {actions}
+          {ribbonActions}
           {tabList}
         </>
       ) : (
         <div className="scribo-ribbon-tabs-row">
           {tabList}
-          {actions}
+          {ribbonActions}
         </div>
       )}
       {panelRow}

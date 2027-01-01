@@ -1,4 +1,6 @@
 export const MIN_ZOOM = 50
+/** A viewer may fit a page to a phone, which needs to go below `MIN_ZOOM`. */
+export const VIEWER_MIN_ZOOM = 25
 export const MAX_ZOOM = 200
 
 export type ZoomMode = 'fixed' | 'fit-width'
@@ -34,9 +36,9 @@ export function computeFitZoom({
   return Math.round(clamped * 100) / 100
 }
 
-export function clampZoom(value: number): number {
+export function clampZoom(value: number, minZoom = MIN_ZOOM): number {
   if (!Number.isFinite(value)) return 100
-  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value)))
+  return Math.min(MAX_ZOOM, Math.max(minZoom, Math.round(value)))
 }
 
 export function formatZoom(value: number): string {
