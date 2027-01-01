@@ -104,10 +104,13 @@ const type = (text: string) => {
 }
 
 /** Starts a save. The result is called when the saved document arrives. */
-async function save() {
+async function save(tracked?: { author: string; date: string }) {
   const { operations, draft } = live
   const from = shown
-  const bytes = await applyEditBatch(from.bytes, operations)
+  const bytes = await applyEditBatch(
+    from.bytes,
+    tracked ? { tracked, operations } : operations,
+  )
   const saved = { bytes, model: (await parseDocx(bytes)).model }
   return () => {
     const carried = rebaseDraft(from.model, draft, live.draft, saved.model)
@@ -145,6 +148,48 @@ describe('typing while a save is under way', () => {
       arrive()
       expect(document.activeElement === moved).toBe(true)
     })
+
+  it('keeps words after those an earlier save recorded as a change', async () => {
+    const ann = { author: 'Ann', date: '2026-01-01T00:00:00.000Z' }
+    change('One. abc', 8)
+    ;(await save(ann))()
+    expect(field().value).toBe('One. abc')
+    type(' two')
+    expect(field().value).toBe('One. abc two')
+    const arrive = await save(ann)
+    type(' three')
+    arrive()
+    expect(field().value).toBe('One. abc two three')
+    expect(field().selectionStart).toBe(18)
+    type('!')
+    ;(await save(ann))()
+    expect(field().value).toBe('One. abc two three!')
+    expect(shown.model.stories[0]?.paragraphs[0]?.runs[0]?.text).toBe('One.')
+  })
+
+  it('types in a new paragraph saved as a change', async () => {
+    const ann = { author: 'Ann', date: '2026-01-01T00:00:00.000Z' }
+    const press = (key: string) =>
+      act(() =>
+        field().dispatchEvent(
+          new win.KeyboardEvent('keydown', { key, bubbles: true }),
+        ),
+      )
+    change('One. x', 6)
+    press('Enter')
+    expect(field().value).toBe('')
+    ;(await save(ann))()
+    type('New')
+    expect(field().value).toBe('New')
+    ;(await save(ann))()
+    expect(field().value).toBe('New')
+    press('Backspace')
+    expect(live.operations).toEqual([])
+    type(' words')
+    ;(await save(ann))()
+    expect(field().value).toBe('New words')
+    expect(shown.model.stories[0]?.paragraphs).toHaveLength(3)
+  })
 
   it('takes words as an input method composes them', () => {
     const compose = (name: string) =>

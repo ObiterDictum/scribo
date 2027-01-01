@@ -64,6 +64,7 @@ import {
   storyFlowParagraphIds,
   movedOffset,
   type EditorDraft,
+  withTypingPoints,
   wordEditSpan,
   type CleanCopy,
   type EditorCaret,
@@ -477,7 +478,7 @@ export interface ScriboEditorProps {
 }
 
 export function ScriboEditor({
-  model,
+  model: stored,
   title,
   zoom,
   onZoomChange,
@@ -534,16 +535,16 @@ export function ScriboEditor({
   const [changesHidden, setChangesHidden] = useState(false)
   const readOnly = hostReadOnly || changesHidden
   const [session, setSession] = useState<EditorSession>(() => ({
-    model,
+    model: stored,
     editor: initialDraft?.editor ?? EMPTY_EDITOR_STATE,
     format: initialDraft?.format ?? EMPTY_FORMAT,
   }))
   const [selectedParagraphId, setSelectedParagraphId] = useState<string | null>(
-    () => documentStory(model)?.paragraphs[0]?.id ?? null,
+    () => documentStory(stored)?.paragraphs[0]?.id ?? null,
   )
   const firstParagraphId = useMemo(
-    () => documentStory(model)?.paragraphs[0]?.id ?? null,
-    [model],
+    () => documentStory(stored)?.paragraphs[0]?.id ?? null,
+    [stored],
   )
   const [restoreCaret, setRestoreCaret] = useState<{
     paragraphId: string
@@ -593,15 +594,16 @@ export function ScriboEditor({
 
   // When the parent supplies a new model, its content supersedes local drafts.
   const currentSession =
-    session.model === model
+    session.model === stored
       ? session
       : {
-          model,
+          model: stored,
           editor: replacementDraft?.editor ?? EMPTY_EDITOR_STATE,
           format: replacementDraft?.format ?? EMPTY_FORMAT,
         }
   const editorState = currentSession.editor
   const formatDrafts = currentSession.format
+  const model = withTypingPoints(stored, editorState.drafts)
 
   const requestedZoom = clampZoom(zoom ?? internalZoom)
   const activeZoomMode = zoomMode ?? internalZoomMode
@@ -613,7 +615,7 @@ export function ScriboEditor({
 
   const applyEditorState = useLatestCallback((next: EditorState) => {
     setSession((current) => {
-      const base = current.model === model ? current : currentSession
+      const base = current.model === stored ? current : currentSession
       return { ...base, editor: next }
     })
   })
@@ -629,13 +631,13 @@ export function ScriboEditor({
     : null
 
   const history = useWorkspaceDraftHistory()
-  const historyModel = useRef(model)
+  const historyModel = useRef(stored)
   const lastRecorded = useRef<Pick<EditorSession, 'editor' | 'format'> | null>(
     null,
   )
   const recordHistory = useLatestCallback((edit?: HistoryEdit) => {
-    if (historyModel.current !== model) {
-      historyModel.current = model
+    if (historyModel.current !== stored) {
+      historyModel.current = stored
       history.clear()
     }
     // One command can change several paragraphs; it is one step to undo.
@@ -651,17 +653,17 @@ export function ScriboEditor({
   }
   const updateFormat = (update: (current: FormatDrafts) => FormatDrafts) => {
     setSession((current) => {
-      const base = current.model === model ? current : currentSession
+      const base = current.model === stored ? current : currentSession
       return { ...base, format: update(base.format) }
     })
   }
   const ownsHistory = onUndo === undefined && onRedo === undefined
   const undoable =
     !changesHidden &&
-    (ownsHistory ? history.canUndo && historyModel.current === model : canUndo)
+    (ownsHistory ? history.canUndo && historyModel.current === stored : canUndo)
   const redoable =
     !changesHidden &&
-    (ownsHistory ? history.canRedo && historyModel.current === model : canRedo)
+    (ownsHistory ? history.canRedo && historyModel.current === stored : canRedo)
 
   /** Moves to another state of the working copy, keeping the undo steps. */
   const showDocument = (next: EditorSession, caret?: EditorCaret) => {
@@ -686,7 +688,7 @@ export function ScriboEditor({
   }
 
   const stepHistory = (direction: 'stepBack' | 'stepForward') => {
-    if (readOnly || historyModel.current !== model) return
+    if (readOnly || historyModel.current !== stored) return
     const snapshot = history[direction](
       draftSnapshot(currentSession, currentCaret),
     )
@@ -695,11 +697,11 @@ export function ScriboEditor({
     const { drafts, inserts, deletedParagraphIds, extraRuns, format } = snapshot
     const editor = { drafts, inserts, deletedParagraphIds, extraRuns }
     lastRecorded.current = null
-    if (snapshot.model && snapshot.model !== model) {
+    if (snapshot.model && snapshot.model !== stored) {
       showDocument({ model: snapshot.model, editor, format }, snapshot.caret)
       return
     }
-    setSession({ model, editor, format })
+    setSession({ model: stored, editor, format })
     documentSelection.clear()
     setFieldSelection(null)
     if (selectedParagraphId === null) return
@@ -955,7 +957,7 @@ export function ScriboEditor({
   // Saving replaces the model and gives new paragraphs their permanent ids, so
   // the caret has to follow its paragraph across. Its text box is kept, or the
   // word being composed in it would be cut short.
-  if (session.model !== model) {
+  if (session.model !== stored) {
     setSession(currentSession)
     documentSelection.clear()
     if (selectedParagraphId !== null) {
@@ -1007,7 +1009,8 @@ export function ScriboEditor({
 
   const handleWordEdit = useLatestCallback((edit: ParagraphWordEdit) => {
     if (readOnly) return
-    const { paragraphId, offset, from = offset, to = offset, insert } = edit
+    const { paragraphId, offset, insert, point } = edit
+    const { from = offset, to = offset } = edit
     const stored = editableOrInsertParagraph(
       model,
       editorState.inserts,
@@ -1059,7 +1062,7 @@ export function ScriboEditor({
         ? applyPasteText(
             model,
             editorState,
-            { paragraphId, from, to },
+            { paragraphId, from, to, point },
             insert,
             newDraftId,
           )
@@ -1191,7 +1194,7 @@ export function ScriboEditor({
 
   const clean = useHiddenChanges({
     hidden: changesHidden,
-    model,
+    model: stored,
     editorState,
     formatDrafts,
     workingCopy,
@@ -1501,7 +1504,7 @@ export function ScriboEditor({
       }
     : currentCaret
   const insertions = useEditorInsertions({
-    model,
+    model: stored,
     painted,
     editorState,
     formatDrafts,
@@ -1543,7 +1546,7 @@ export function ScriboEditor({
   }, [unjoined])
 
   const review = useChangeReview({
-    model,
+    model: stored,
     editorState,
     formatDrafts,
     workingCopy,
@@ -1563,7 +1566,7 @@ export function ScriboEditor({
   })
 
   const comments = useComments({
-    model,
+    model: stored,
     editorState,
     formatDrafts,
     workingCopy,
@@ -1679,11 +1682,11 @@ export function ScriboEditor({
       recordHistory()
       // Called once for each new paragraph in the selection.
       setSession((current) => ({
-        model,
-        format: current.model === model ? current.format : EMPTY_FORMAT,
+        model: stored,
+        format: current.model === stored ? current.format : EMPTY_FORMAT,
         editor: applyInsertEmphasis(
           model,
-          current.model === model ? current.editor : EMPTY_EDITOR_STATE,
+          current.model === stored ? current.editor : EMPTY_EDITOR_STATE,
           range,
           patch,
         ),

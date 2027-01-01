@@ -211,9 +211,10 @@ export function ModelParagraphInner({
   const end = projection.toEditable(displayEnd)
   const sliceText = fullText.slice(start, end)
   const displayText = projection.text.slice(displayStart, displayEnd)
-  const mapped = projection.spans.length
-    ? inlineSlice(projection, displayStart, displayEnd)
-    : undefined
+  const mapped =
+    projection.spans.length || projection.pointAt(0)
+      ? inlineSlice(projection, displayStart, displayEnd)
+      : undefined
   const linePx = paragraphLineHeightPx(face)
   const ownsBreak = end < fullText.length && fullText[end] === '\n'
   const restore =
@@ -302,12 +303,13 @@ export function ModelParagraphInner({
               anchor && toModelEndpoint(anchor, paragraph.id, start),
             ),
           onPasteText: selectionHandlers.onPasteText
-            ? (text, from, to) =>
+            ? (text, from, to, point) =>
                 selectionHandlers.onPasteText?.(
                   paragraph.id,
                   text,
                   start + from,
                   start + to,
+                  point,
                 )
             : undefined,
         }
@@ -427,7 +429,11 @@ export function ModelParagraphInner({
         >
           {editing &&
           holdsCaret &&
-          !(paragraph.runs.length === 0 && bucket.length > 0) ? (
+          !(
+            paragraph.runs.length === 0 &&
+            bucket.length > 0 &&
+            projection.pointAt(projection.text.length) === undefined
+          ) ? (
             <>
               {painted ? (
                 <PaintedCaret {...painted} text={displayText} />

@@ -57,6 +57,25 @@ function model(
 }
 
 describe('planDocumentSave addressability', () => {
+  it.each([
+    ['', []],
+    ['te', [{ from: 0, to: 2 }]],
+    ['texts', [{ from: 0, to: 4 }]],
+  ])('sends bold only for text that is left, "%s"', (text, ranges) => {
+    const state = emptyDraftState()
+    state.drafts['run-1'] = text
+    state.format.emphasis.push({
+      paragraphId: 'p1',
+      from: 0,
+      to: 4,
+      bold: true,
+    })
+    const { operations } = planDocumentSave(model(['p1'], ['run-1']), state)
+    expect(
+      operations.filter(({ type }) => type === 'set_run_emphasis'),
+    ).toMatchObject(ranges)
+  })
+
   it('holds back a format draft aimed at a paragraph the model no longer has', () => {
     const state: DraftState = {
       ...emptyDraftState(),
@@ -383,6 +402,32 @@ describe('draft slot removal', () => {
     ])
     expect(plan.operations).toEqual([])
     expect(plan.blocked).toEqual([])
+  })
+
+  it('rejects every part of an insertion that was divided by later typing', () => {
+    const part = (id: string, text: string) => ({
+      id,
+      ooxmlId: '5',
+      kind: 'insert' as const,
+      inlinePosition: null,
+      elementName: 'ins' as const,
+      storyPartName: 'word/document.xml',
+      text,
+    })
+    const plan = planDocumentSave(
+      {
+        ...model(['p1'], ['r1']),
+        changes: [part('change-000001', 'a'), part('change-000003', 'bc')],
+      },
+      {
+        ...emptyDraftState(),
+        trackedRejections: [{ key: 'reject:5', ooxmlIds: ['5'] }],
+      },
+    )
+    expect(plan.rejections[0]?.changeIds).toEqual([
+      'change-000001',
+      'change-000003',
+    ])
   })
 
   it('blocks a tracked rejection the model no longer names', () => {

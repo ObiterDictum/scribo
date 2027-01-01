@@ -3,13 +3,20 @@ import {
   type PendingInlineChange,
 } from './document-pending-redlines'
 import type { ParagraphLinkOverlay } from './document-structure-overlays'
-import type {
-  DocumentChangeWire,
-  DocumentParagraphWire,
-  DocumentTextRunWire,
+import {
+  parseTypingPoint,
+  typingPointId,
+  type DocumentChangeWire,
+  type DocumentParagraphWire,
+  type DocumentTextRunWire,
 } from '@scribo/contracts'
 import { paragraphChanges } from './document-inline-index'
 import { paragraphPlainText, textDiff } from './document-model-text'
+import {
+  endPoint,
+  isInsertedText,
+  type DividedChange,
+} from './document-typing-points'
 
 export type InlineSpan = {
   from: number
@@ -18,6 +25,8 @@ export type InlineSpan = {
   change: DocumentChangeWire
   runId: string
   tabStop: boolean
+  /** The typing point after this span, when it is stored inserted text. */
+  point?: string
   deleted: boolean
   pending?: boolean
   editable?: boolean
@@ -58,12 +67,18 @@ function projectInlineChanges(
     string,
     { run: DocumentTextRunWire; from: number; to: number }
   >()
-  const editableRuns: Array<{ from: number; to: number; displayFrom: number }> =
-    []
+  const editableRuns: Array<{
+    from: number
+    to: number
+    displayFrom: number
+    point?: boolean
+  }> = []
   let offset = 0
   let displayOffset = 0
   function append(beforeRunId: string | null) {
     for (const change of byRun.get(beforeRunId) ?? []) {
+      const { from = 0 }: DividedChange = change
+      let end = from
       const segments = change.inlinePosition?.segments ?? [
         {
           text: change.text,
@@ -74,7 +89,7 @@ function projectInlineChanges(
         },
       ]
       for (const [index, segment] of segments.entries()) {
-        const runId = `${change.id}:inline:${index}`
+        const runId = `${change.id}:inline:${index}${from ? `@${from}` : ''}`
         const text = markBreaks(segment.text)
         const source = change.pending?.paragraphDelete
           ? paragraph.runs.find((run) => run.id === change.runId)
@@ -85,8 +100,14 @@ function projectInlineChanges(
           text,
           preservedXmlFragments: source?.preservedXmlFragments ?? [],
         })
+        end += text.length
         spans.push({
           ...segment,
+          ...(!change.pending && isInsertedText(change)
+            ? {
+                point: typingPointId({ changeId: change.id, offset: end }),
+              }
+            : {}),
           pending: !!change.pending,
           from: displayOffset,
           to: displayOffset + text.length,
@@ -110,6 +131,7 @@ function projectInlineChanges(
         from: offset,
         to: offset,
         displayFrom: displayOffset,
+        point: !!parseTypingPoint(run.id),
       })
     }
     const runStart = offset
@@ -215,7 +237,9 @@ function projectInlineChanges(
         .filter((span) => span.pending && !span.editable && span.offset === at)
         .at(-1)
       if (pendingEdge) return pendingEdge.to
-      const run = editableRuns.find((run) => run.to >= at)
+      const run =
+        editableRuns.find((run) => run.point && run.from === at) ??
+        editableRuns.find((run) => run.to >= at)
       return run ? run.displayFrom + at - run.from : text.length
     }
     let added = 0
@@ -226,7 +250,31 @@ function projectInlineChanges(
     }
     return at + added
   }
+  const firstInserted = (byRun.get(paragraph.runs[0]?.id ?? null) ?? []).find(
+    (change) => !change.pending && isInsertedText(change),
+  )
+  /** Where words typed at a place in the shown text go, if not in a run. */
+  const pointAt = (at: number): string | undefined => {
+    let edge = at
+    for (const span of [...spans].reverse()) {
+      if (span.from >= edge) continue
+      if (span.editable || span.to < edge) break
+      if (span.point) return pointWithin(span, edge)
+      edge = span.from
+    }
+    if (toEditable(edge) > 0) return undefined
+    if (!firstInserted) {
+      const only = paragraph.runs.length === 0 && byRun.get(null)?.at(-1)
+      return only && !only.pending ? endPoint(only) : undefined
+    }
+    return at === 0 || edge === 0
+      ? firstInserted.text
+        ? typingPointId({ changeId: firstInserted.id, offset: 0 })
+        : endPoint(firstInserted)
+      : undefined
+  }
   return {
+    pointAt,
     paragraph: projected,
     runSources,
     text,
@@ -236,6 +284,16 @@ function projectInlineChanges(
     toDisplay,
   }
 }
+
+function pointWithin(span: InlineSpan, at: number) {
+  const point = span.point && parseTypingPoint(span.point)
+  if (!point || at === span.to) return span.point
+  if (span.hyperlinkTarget) return endPoint(span.change)
+  return span.deleted
+    ? span.point
+    : typingPointId({ ...point, offset: point.offset - (span.to - at) })
+}
+
 export type InlineProjection = ReturnType<typeof projectInlineChanges>
 type ProjectionCache = WeakMap<
   readonly DocumentChangeWire[],
@@ -307,16 +365,30 @@ export function inlineSlice(
   const toEditable = (at: number) => projection.toEditable(from + at) - start
   const toDisplay = (at: number) =>
     Math.max(0, Math.min(to - from, projection.toDisplay(start + at) - from))
+  const pointAt = (at: number) => projection.pointAt(from + at)
+  /** Whether a character is a saved insertion's, which typing can't take out. */
+  const recordedAt = (at: number) =>
+    projection.spans.some(
+      (span) =>
+        span.point &&
+        !span.deleted &&
+        from + at >= span.from &&
+        from + at < span.to,
+    )
   return {
     text,
     editableText,
     toEditable,
     toDisplay,
+    pointAt,
+    recordedAt,
     /** What typing makes of the editable text, and where it leaves off. */
     edit(next: string, caret?: number) {
       const diff = textDiff(text, next, caret)
       const before = editableText.slice(0, toEditable(diff.from)) + diff.insert
+      const point = diff.insert ? pointAt(diff.from) : undefined
       return {
+        ...(point ? { point } : {}),
         text: before + editableText.slice(toEditable(diff.to)),
         caret: before.length,
       }

@@ -93,16 +93,20 @@ export function ParagraphEditor({
     end: number,
     direction: 'forward' | 'backward',
   ) => void
-  onChangeText: (next: string, caret?: number) => void
+  onChangeText: (next: string, caret?: number, point?: string) => void
   onBackspace: (offset: number) => void
   onDelete: (offset: number) => void
-  onEnter: (offset: number) => void
-  onLineBreak: (offset: number) => void
-  onInsertTab: (from: number, to: number) => void
+  onEnter: (offset: number, point?: string) => void
+  onLineBreak: (offset: number, point?: string) => void
+  onInsertTab: (from: number, to: number, point?: string) => void
 }) {
   const editable = (at: number) => projection?.toEditable(at) ?? at
   const display = (at: number) => projection?.toDisplay(at) ?? at
-  const typed = ({ value, selectionStart }: HTMLTextAreaElement) =>
+  const pointAt = (at: number) => projection?.pointAt(at)
+  const typed = ({
+    value,
+    selectionStart,
+  }: HTMLTextAreaElement): { text: string; caret: number; point?: string } =>
     projection?.edit(value, selectionStart) ?? {
       text: value,
       caret: selectionStart,
@@ -130,14 +134,16 @@ export function ParagraphEditor({
   function applyPayload(node: HTMLTextAreaElement, data: string): boolean {
     const from = editable(node.selectionStart)
     const to = editable(node.selectionEnd)
+    const point = pointAt(node.selectionStart)
     if (selection?.active) {
       if (data.length === 0) selection.onRejectInput()
-      else if (selection.onPasteText) selection.onPasteText(data, from, to)
+      else if (selection.onPasteText)
+        selection.onPasteText(data, from, to, point)
       else selection.onReplaceRange(data)
       return true
     }
     if (!selection?.onPasteText || data.length === 0) return false
-    selection.onPasteText(data, from, to)
+    selection.onPasteText(data, from, to, point)
     return true
   }
 
@@ -183,7 +189,7 @@ export function ParagraphEditor({
           return
         }
         const next = typed(event.target)
-        onChangeText(next.text, next.caret)
+        onChangeText(next.text, next.caret, next.point)
       }}
       onBeforeInput={(event) => {
         if (!selection?.active) return
@@ -304,7 +310,7 @@ export function ParagraphEditor({
           event.preventDefault()
           if (event.shiftKey) return
           if (selection?.active) selection.onReplaceRange('\t')
-          else onInsertTab(start, end)
+          else onInsertTab(start, end, pointAt(node.selectionStart))
           return
         }
         if (event.key === 'Escape') {
@@ -366,22 +372,23 @@ export function ParagraphEditor({
         }
         if (event.key === 'Enter' && event.shiftKey) {
           event.preventDefault()
-          onLineBreak(start)
+          onLineBreak(start, pointAt(node.selectionStart))
           return
         }
         if (event.key === 'Enter') {
           event.preventDefault()
-          onEnter(start)
+          onEnter(start, pointAt(node.selectionStart))
           return
         }
         if (event.key === 'Backspace' && start === end) {
           event.preventDefault()
-          onBackspace(start)
+          if (!projection?.recordedAt(node.selectionStart - 1))
+            onBackspace(start)
           return
         }
         if (event.key === 'Delete' && start === end) {
           event.preventDefault()
-          onDelete(start)
+          if (!projection?.recordedAt(node.selectionStart)) onDelete(start)
           return
         }
         if (event.ctrlKey || event.altKey || event.metaKey) return

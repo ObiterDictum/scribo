@@ -11,8 +11,11 @@ import {
 } from './document-edit-operations'
 import { emphasisProperties } from './document-format-edits'
 import type { FormatDrafts, PendingEmphasis } from './document-format-types'
+import { inlineChanges, type InlineProjection } from './document-inline-changes'
+import { withTypingPoints } from './document-typing-points'
 import {
   heldByChanges,
+  paragraphPartName,
   revisionOnlyParagraph,
   storedParagraphChanges,
 } from './document-inline-index'
@@ -57,6 +60,10 @@ export function rebaseDraft(
   draft: EditorDraft,
   to: DocumentModelWire,
 ): EditorDraft | undefined {
+  from = withTypingPoints(from, {
+    ...saved.editor.drafts,
+    ...draft.editor.drafts,
+  })
   const toStories = new Map(
     editableStories(to).map((story) => [story.partName, story]),
   )
@@ -137,14 +144,25 @@ export function rebaseDraft(
     const place = places.get(id)
     if (!place) return undefined
     const target = targets.get(place)
-    if (!target || revisionOnlyParagraph(to, target)) return undefined
+    if (!target) return undefined
     const text = runsText(target.runs)
     const edit = textDiff(runsText(was), runsText(runs))
-    const written = writeEdit(to, editor, target, {
-      edit,
-      was: runsText(was),
-      recorded: !sameRuns(was, originals.get(id)?.runs ?? []),
-    })
+    const original = originals.get(id)
+    const written =
+      writeBesideChanges(
+        shownText(from, original, was),
+        shownText(from, original, runs),
+        to,
+        editor,
+        target,
+      ) ??
+      (revisionOnlyParagraph(to, target)
+        ? undefined
+        : writeEdit(to, editor, target, {
+            edit,
+            was: runsText(was),
+            recorded: !sameRuns(was, original?.runs ?? []),
+          }))
     if (!written) return undefined
     editor = written
     const move = draftedOffsets(edit, runsText(was), text)
@@ -302,6 +320,93 @@ function sameRuns(a: Runs, b: Runs): boolean {
         )
       }))
   )
+}
+
+type ShownPart = { text: string; from: number; recorded: boolean }
+
+/**
+ * A paragraph as it reads with its changes accepted: its own words, and between
+ * them the words of each tracked change.
+ */
+function shownParts({ spans, text }: InlineProjection): ShownPart[] {
+  const parts: ShownPart[] = []
+  let at = 0
+  for (const span of spans) {
+    parts.push({ text: text.slice(at, span.from), from: at, recorded: false })
+    parts.push({
+      text: span.deleted ? '' : text.slice(span.from, span.to),
+      from: span.from,
+      recorded: true,
+    })
+    at = span.to
+  }
+  parts.push({ text: text.slice(at), from: at, recorded: false })
+  return parts
+}
+
+function shownText(
+  model: DocumentModelWire,
+  original: DocumentParagraphWire | undefined,
+  runs: Runs,
+) {
+  if (!original) return [{ text: runsText(runs), from: 0, recorded: false }]
+  return shownParts(
+    inlineChanges(
+      { ...original, runs: [...runs] },
+      model.changes,
+      paragraphPartName(model, original),
+    ),
+  )
+}
+
+/**
+ * Makes the edits between two drafts of a paragraph in what the first was saved
+ * as. Reading both with their changes accepted finds where each edit goes even
+ * when the save recorded the words around it. Returns undefined when the saved
+ * paragraph reads differently, or an edit takes out words it recorded.
+ */
+function writeBesideChanges(
+  was: readonly ShownPart[],
+  now: readonly ShownPart[],
+  to: DocumentModelWire,
+  state: EditorState,
+  target: DocumentParagraphWire,
+): EditorState | undefined {
+  const shown = inlineChanges(target, to.changes, paragraphPartName(to, target))
+  const parts = shownParts(shown)
+  if (runsText(parts) !== runsText(was) || was.length !== now.length)
+    return undefined
+  const displayed = (offset: number) => {
+    let end = 0
+    for (const part of parts) {
+      if (offset > end && offset <= end + part.text.length)
+        return part.from + offset - end
+      end += part.text.length
+    }
+    return 0
+  }
+  let written: EditorState | undefined = state
+  let start = runsText(was).length
+  for (const [index, part] of [...was.entries()].reverse()) {
+    start -= part.text.length
+    const edit = textDiff(part.text, now[index]?.text ?? '')
+    if (part.recorded || (edit.from === edit.to && !edit.insert)) continue
+    const at = displayed(start + edit.from)
+    const from = shown.toEditable(at)
+    const end = shown.toEditable(displayed(start + edit.to))
+    if (end - from !== edit.to - edit.from) return undefined
+    written = applyReplaceRange(
+      to,
+      written,
+      target.id,
+      from,
+      end,
+      edit.insert,
+      edit.insert ? shown.pointAt(at) : undefined,
+    )?.state
+    if (!written) return undefined
+  }
+  return written
 }
 
 /**
