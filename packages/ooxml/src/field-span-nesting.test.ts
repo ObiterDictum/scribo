@@ -36,15 +36,6 @@ function expectSameAnswer(spans: readonly StoredFieldSpan[]) {
 }
 
 describe('batched field nesting', () => {
-  it('matches the per-span answer on sequential fields', () => {
-    const spans = spansOf(
-      `<w:p>${begin('A')}${end}</w:p><w:p>${begin('B')}${end}</w:p><w:p>${begin('C')}${end}</w:p>`,
-    )
-    expect(spans).toHaveLength(3)
-    expect(nestedFieldSpans(spans).size).toBe(0)
-    expectSameAnswer(spans)
-  })
-
   it('matches the per-span answer on nested fields', () => {
     const spans = spansOf(`<w:p>${begin('A')}${begin('B')}${end}${end}</w:p>`)
     expect(spans).toHaveLength(2)

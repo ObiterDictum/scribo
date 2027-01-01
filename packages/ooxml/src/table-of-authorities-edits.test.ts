@@ -9,6 +9,7 @@ import {
   parseDocx,
   serialiseDocx,
 } from './index'
+import { load } from './model-run-emphasis.test-support'
 import { expectPartsByteIdentical } from './preservation.test-support'
 
 const TRACKING = { author: 'Reviewer', date: '2026-08-12T12:00:00.000Z' }
@@ -204,24 +205,26 @@ describe('table-of-authorities edits', () => {
   })
 
   it('skips a citation inside a generated field-result paragraph', async () => {
-    const document = await parseFixture()
-    const { cited, anchor } = toaFixture(document)
-
-    expect(() =>
-      applyDocumentEdits(document, [
-        ...cite(document, cited.id, 'Restated [2020] UKSC 1.'),
-        {
-          type: 'set_paragraph_style',
-          paragraphId: cited.id,
-          styleId: 'TableofAuthorities',
-        },
-        {
-          type: 'insert_table_of_authorities',
-          paragraphId: anchor.id,
-          offset: 0,
-        },
-      ]),
-    ).toThrowError(expect.objectContaining({ code: 'invalid-document-edit' }))
+    const document = await load(
+      '<w:p><w:pPr><w:pStyle w:val="TableofAuthorities"/></w:pPr><w:r><w:t>[2020] UKSC 1</w:t></w:r></w:p>' +
+        '<w:p><w:r><w:t>[2021] UKSC 2</w:t></w:r></w:p>' +
+        '<w:p><w:r><w:t>Index</w:t></w:r></w:p>',
+    )
+    const anchor = mainParagraphs(document).at(-1)
+    if (!anchor) throw new Error('Missing index paragraph')
+    applyDocumentEdits(document, [
+      {
+        type: 'insert_table_of_authorities',
+        paragraphId: anchor.id,
+        offset: 0,
+      },
+    ])
+    const xml = await zipText(
+      await serialiseDocx(document),
+      'word/document.xml',
+    )
+    expect(xml).toContain(' TA \\l "[2021] UKSC 2"')
+    expect(xml).not.toContain(' TA \\l "[2020] UKSC 1"')
   })
 
   it('refuses a document with no citations', async () => {

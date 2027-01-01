@@ -193,13 +193,13 @@ describe('OOXML package limits', () => {
       OOXML_INFLATE_CONCURRENCY,
       async () => {
         peak = Math.max(peak, getActiveInflateCount())
-        await new Promise((resolve) => setTimeout(resolve, 20))
+        await Promise.resolve()
       },
     )
-    expect(peak).toBeLessThanOrEqual(OOXML_INFLATE_CONCURRENCY)
+    expect(peak).toBe(OOXML_INFLATE_CONCURRENCY)
   })
 
-  it('loads bounded ZIP entries through the shared loader', async () => {
+  it('reads the exact bytes of stored entries', async () => {
     const zip = buildZipWithCentralDirectory([
       {
         name: '[Content_Types].xml',
@@ -209,17 +209,20 @@ describe('OOXML package limits', () => {
       },
       {
         name: 'word/document.xml',
-        compressedSize: 10,
-        uncompressedSize: 10,
+        compressedSize: 13,
+        uncompressedSize: 13,
         payload: new TextEncoder().encode('<w:document/>'),
       },
     ])
 
-    await expect(loadOoxmlZipEntries(zip)).resolves.toBeInstanceOf(Map)
+    const entries = await loadOoxmlZipEntries(zip)
+    expect(new TextDecoder().decode(entries.get('word/document.xml'))).toBe(
+      '<w:document/>',
+    )
   })
 
   it('stops inflating an entry that grows past its declared size', async () => {
-    const inflated = new Uint8Array(32 * 1024 * 1024).fill(0x20)
+    const inflated = new Uint8Array(64 * 1024).fill(0x20)
     const deflated = new Uint8Array(deflateRawSync(inflated))
     const zip = buildZipWithCentralDirectory([
       {

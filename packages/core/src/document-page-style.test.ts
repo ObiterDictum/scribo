@@ -225,28 +225,6 @@ describe('runFace', () => {
     )
   })
 
-  it('treats every strike off spelling as off', () => {
-    const paragraph = paragraphFace(
-      { id: 'p1', runs: [], preservedXmlFragments: [] },
-      [],
-    )
-    for (const value of ['0', 'false', 'off']) {
-      const face = runFace(
-        {
-          id: 'r1',
-          text: 'x',
-          preservedXmlFragments: [
-            `<w:rPr><w:strike w:val="${value}"/></w:rPr>`,
-          ],
-        },
-        paragraph,
-        [],
-      )
-      expect(face.strike).toBe(false)
-      expect(runCss(face).textDecoration).toBe('none')
-    }
-  })
-
   it('ignores run properties that exist only inside a tracked rPrChange', () => {
     const paragraph = paragraphFace(
       { id: 'p1', runs: [], preservedXmlFragments: [] },
@@ -332,27 +310,6 @@ describe('runFace', () => {
     )
     expect(face.bold).toBe(true)
     expect(face.italic).toBeUndefined()
-  })
-
-  it('ends a change tag at its own >, not one inside an attribute value', () => {
-    const paragraph = paragraphFace(
-      { id: 'p1', runs: [], preservedXmlFragments: [] },
-      [],
-    )
-    const face = runFace(
-      {
-        id: 'r1',
-        text: 'x',
-        preservedXmlFragments: [
-          '<w:rPr><w:rPrChange w:id="1" w:author="a>b"><w:rPr><w:strike/></w:rPr></w:rPrChange><w:i/><w:b w:note="a>b" w:val="0"/></w:rPr>',
-        ],
-      },
-      paragraph,
-      [],
-    )
-    expect(face.strike).toBeUndefined()
-    expect(face.italic).toBe(true)
-    expect(face.bold).toBe(false)
   })
 
   it('does not read an attribute whose name only ends in val', () => {

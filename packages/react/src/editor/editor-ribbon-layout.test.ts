@@ -205,8 +205,6 @@ describe('ribbon theme tokens and layout', () => {
           'Set SCRIBO_CHROMIUM=1 and install Playwright Chromium before this check.',
         )
       })
-    } else {
-      it.skip('has zero overlap, row order and hit target in Chromium (set SCRIBO_CHROMIUM)', () => {})
     }
   } else {
     const chromium = chromiumCheck.path

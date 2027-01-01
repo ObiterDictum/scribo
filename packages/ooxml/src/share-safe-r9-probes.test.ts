@@ -90,8 +90,8 @@ describe('share-safe declaration cost', () => {
       `<?xml version="1.0"?><Relationships xmlns="${PACKAGE_REL_NAMESPACE}">${relationships}</Relationships>`,
     )
 
-    const error = await buildShareSafeDocx(document).catch((thrown) => thrown)
-    expect(error).not.toBeInstanceOf(ShareSafeRefusal)
+    const bytes = await buildShareSafeDocx(document)
+    expect(bytes.byteLength).toBeGreaterThan(0)
   })
 })
 

@@ -5,7 +5,7 @@ import { buildOoxmlFixture } from '../fixtures/builder'
 import { applyDocumentEdits, parseDocx, serialiseDocx } from './index'
 
 describe('set_run_emphasis paragraph range', () => {
-  it('bolds two words inside a single run and leaves three runs', async () => {
+  it('round-trips partial bold inside a single run and leaves three runs', async () => {
     const { reparsed } = await applyRange([{ text: 'one two three' }], 4, 7)
     expect(reparsed.runs.map((run) => run.text)).toEqual([
       'one ',
@@ -89,16 +89,7 @@ describe('set_run_emphasis paragraph range', () => {
 
     expect(reparsed?.id).toBe(run.id)
     expect(runBold(reparsed)).toBe(true)
-  })
-
-  it('round-trips a partial bold through apply, save, and reload', async () => {
-    const { reparsed } = await applyRange([{ text: 'one two three' }], 4, 7)
-    expect(reparsed.runs.map((run) => run.text)).toEqual([
-      'one ',
-      'two',
-      ' three',
-    ])
-    expect(reparsed.runs.map(runBold)).toEqual([false, true, false])
+    expect(reparsed?.preservedXmlFragments.join('')).toContain('<w:b/>')
   })
 
   it('refuses a range emphasis under tracking instead of silently dropping it', async () => {

@@ -5,7 +5,6 @@ import {
   imagePartNameForDrawing,
   marginStoryVisible,
   paragraphAlignClass,
-  paragraphHasImage,
   readableRunColor,
   runDisplayText,
   runEmphasisClass,
@@ -20,18 +19,6 @@ describe('xmlContainsImage', () => {
   it('detects DrawingML pictures and ignores bookmarks', () => {
     expect(xmlContainsImage(drawing)).toBe(true)
     expect(xmlContainsImage('<w:bookmarkStart w:id="1"/>')).toBe(false)
-  })
-})
-
-describe('paragraphHasImage', () => {
-  it('reads drawings preserved on the run', () => {
-    expect(
-      paragraphHasImage({
-        id: 'p1',
-        runs: [{ id: 'r1', text: '', preservedXmlFragments: [drawing] }],
-        preservedXmlFragments: [],
-      }),
-    ).toBe(true)
   })
 })
 

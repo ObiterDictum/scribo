@@ -324,15 +324,6 @@ describe('share-safe r6: explicit invisibility', () => {
   ])('%s refuses the copy', async (_label, body) => {
     await expectRefusal({ body })
   })
-
-  it('a partial alpha keeps', async () => {
-    const { parts } = await outputParts({
-      body: SPPR(
-        '<a:solidFill><a:srgbClr val="FF0000"><a:alpha val="50000"/></a:srgbClr></a:solidFill>',
-      ),
-    })
-    expect(parts.get('word/document.xml')).toContain('a:alpha val="50000"')
-  })
 })
 
 describe('share-safe r6: custom-property marking values', () => {

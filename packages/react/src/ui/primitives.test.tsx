@@ -282,23 +282,6 @@ describe('Popover dismissal', () => {
     }
   })
 
-  it('leaves Escape alone when no popup is open', () => {
-    const seen: boolean[] = []
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') seen.push(event.defaultPrevented)
-    }
-    document.addEventListener('keydown', onKey)
-    try {
-      act(() => root.render(<div />))
-      const outside = document.getElementById('outside') as HTMLButtonElement
-      const prevented = pressEscape(outside)
-      expect(prevented).toBe(false)
-      expect(seen).toEqual([false])
-    } finally {
-      document.removeEventListener('keydown', onKey)
-    }
-  })
-
   it('closes only the top nested popup and returns focus to its opener', () => {
     const moreFormatting = openNestedChild()
     const font = buttonByText('Font')

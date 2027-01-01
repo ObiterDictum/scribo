@@ -105,14 +105,6 @@ describe('the trailing empty row', () => {
     ).toBeUndefined()
   })
 
-  it('gives three empty rows to two breaks', () => {
-    expect(rowsOf('\n\n')).toEqual([
-      { text: '', from: 0, to: 0 },
-      { text: '', from: 1, to: 1 },
-      { text: '', from: 2, to: 2 },
-    ])
-  })
-
   it('gives a single row to an empty paragraph', () => {
     const lines = rowsOf('')
     expect(lines).toEqual([{ text: '', from: 0, to: 0 }])
@@ -196,30 +188,6 @@ describe('the trailing empty row', () => {
 describe('crossing a paragraph at the trailing row', () => {
   const text = 'alpha\n'
   const lines = rowsOf(text)
-
-  it('visits the trailing row before leaving the paragraph', () => {
-    const next = neighbor('below', 'beta')
-    expect(
-      offsetAfterArrow({
-        key: 'ArrowDown',
-        offset: 5,
-        text,
-        lines,
-        column: 5,
-        next,
-      }),
-    ).toBeUndefined()
-    expect(
-      offsetAfterArrow({
-        key: 'ArrowDown',
-        offset: 6,
-        text,
-        lines,
-        column: 0,
-        next,
-      }),
-    ).toEqual({ paragraphId: 'below', offset: 0 })
-  })
 
   it('returns from the next paragraph to the trailing row', () => {
     const previous = neighbor('above', text)

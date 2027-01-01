@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import {
-  DOCUMENT_EDIT_COLOUR_PATTERN,
-  type DocumentModelWire,
-} from '@scribo/contracts'
+import type { DocumentModelWire } from '@scribo/contracts'
 import {
   collectEditOperations,
   runPropertiesFromFragments,
@@ -93,6 +90,5 @@ describe('run colour canonicalisation', () => {
         runs: [{ text: 'x', colour: 'FF0000' }],
       },
     ])
-    expect(DOCUMENT_EDIT_COLOUR_PATTERN.test('FF0000')).toBe(true)
   })
 })

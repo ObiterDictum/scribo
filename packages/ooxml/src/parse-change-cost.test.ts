@@ -85,75 +85,63 @@ async function timeParse(make: (count: number) => string, count: number) {
 }
 
 describe('change-heavy part cost', () => {
-  it('parses 4000 tracked changes well inside a second', async () => {
+  it('parses 4000 tracked changes within budget and scales linearly', async () => {
+    await timeParse(changeDocument, 100)
+    const small = await timeParse(changeDocument, 500)
     const { elapsed, document } = await timeParse(changeDocument, 4_000)
     const story = document.model.stories[0]
     expect(story?.paragraphs).toHaveLength(4_000)
     expect(document.model.changes.length).toBeGreaterThanOrEqual(4_000)
     expect(elapsed).toBeLessThan(2_000)
+    expect(elapsed).toBeLessThan(Math.max(150, small.elapsed * 24))
   })
 
-  it('reads tracked changes without growing with their square', async () => {
-    const small = await timeParse(changeDocument, 500)
-    const large = await timeParse(changeDocument, 4_000)
-    expect(large.elapsed).toBeLessThan(Math.max(150, small.elapsed * 24))
-  })
-
-  it('parses 2000 moves well inside a second', async () => {
+  it('parses 2000 moves within budget and scales linearly', async () => {
+    const small = await timeParse(moveDocument, 250)
     const { elapsed, document } = await timeParse(moveDocument, 2_000)
     const story = document.model.stories[0]
     expect(story?.paragraphs).toHaveLength(2_000)
     expect(document.model.changes.length).toBeGreaterThanOrEqual(4_000)
     expect(elapsed).toBeLessThan(2_000)
-  })
-
-  it('reads move ranges without growing with their square', async () => {
-    const small = await timeParse(moveDocument, 250)
-    const large = await timeParse(moveDocument, 2_000)
-    expect(large.elapsed).toBeLessThan(Math.max(150, small.elapsed * 24))
+    expect(elapsed).toBeLessThan(Math.max(150, small.elapsed * 24))
   })
 })
 
 describe('row-level insert cost', () => {
   it('reads row-level inserts without walking every paragraph', async () => {
-    const { elapsed, document } = await timeParse(rowInsertDocument, 32_000)
-    expect(document.model.changes.length).toBeGreaterThanOrEqual(32_000)
-    expect(elapsed).toBeLessThan(4_000)
+    const source = rowInsertDocument(1_024)
+    const document = await parseDocx(await probePackage({ document: source }))
+    let reads = 0
+    const anchors = [...document.paragraphAnchors.values()].map((anchor) => ({
+      ...anchor,
+      get paragraphRange() {
+        reads += 1
+        return anchor.paragraphRange
+      },
+    }))
+    expect(anchors).toHaveLength(1_024)
+    const elements = parseXmlElements(source)
+    const lookup = trackedChangeLookup(elements, anchors)
+    const insert = elements
+      .filter((element) => element.localName === 'ins')
+      .at(-1)
+    if (!insert) throw new Error('Missing row insertion')
+    const text = elements.filter((element) => element.localName === 't').at(-1)
+    if (!text) throw new Error('Missing cell text')
+    expect(lookup.paragraphAt(text)).toBe(anchors.at(-1))
+
+    // Exclude index construction. A miss at the last row must not scan
+    // all earlier paragraphs. Allow several range reads per search level.
+    reads = 0
+    expect(lookup.paragraphAt(insert)).toBeUndefined()
+    expect(reads).toBeLessThan(4 * Math.ceil(Math.log2(anchors.length)))
   })
 
   it('keeps row-level inserts linear in the row count', async () => {
     const small = await timeParse(rowInsertDocument, 4_000)
-    const large = await timeParse(rowInsertDocument, 32_000)
-    expect(large.elapsed).toBeLessThan(Math.max(400, small.elapsed * 16))
-  })
-})
-
-describe('paragraph lookup cost', () => {
-  async function lookupOf(paragraphs: number) {
-    const source = `<?xml version="1.0"?><w:document xmlns:w="${W}"><w:body>${Array.from(
-      { length: paragraphs },
-      (_, index) => `<w:p><w:r><w:t>para ${index}</w:t></w:r></w:p>`,
-    ).join('')}<w:sectPr/></w:body></w:document>`
-    const document = await parseDocx(await probePackage({ document: source }))
-    const anchors = [...document.paragraphAnchors.values()]
-    expect(anchors).toHaveLength(paragraphs)
-    const elements = parseXmlElements(source)
-    const lookup = trackedChangeLookup(elements, anchors)
-    return { ...lookup, elements }
-  }
-
-  it('answers a change no paragraph holds without walking every paragraph', async () => {
-    const calls = 20_000
-    const lookup = await lookupOf(16_000)
-    const uncovered = [...lookup.elements]
-      .reverse()
-      .find((element) => lookup.paragraphAt(element) === undefined)
-    if (uncovered === undefined)
-      throw new Error('expected an uncovered element')
-    expect(lookup.paragraphAt(uncovered)).toBeUndefined()
-    const started = Date.now()
-    for (let index = 0; index < calls; index += 1) lookup.paragraphAt(uncovered)
-    expect(Date.now() - started).toBeLessThan(500)
+    const { elapsed, document } = await timeParse(rowInsertDocument, 32_000)
+    expect(document.model.changes.length).toBeGreaterThanOrEqual(32_000)
+    expect(elapsed).toBeLessThan(Math.max(400, small.elapsed * 16))
   })
 })
 

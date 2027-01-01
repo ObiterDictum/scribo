@@ -11,6 +11,7 @@ describe('tabSaveState', () => {
   it('says saved and keeps the version on the tooltip', () => {
     const state = tabSaveState({ ...base, status: 'saved' })
     expect(state.label).toBe('Saved')
+    expect(state.indicator).toBe('none')
     expect(state.detail).toContain('version 2')
   })
 
@@ -28,13 +29,10 @@ describe('tabSaveState', () => {
       indicator: 'none',
       status: 'stale',
     })
-    expect(tabSaveState({ ...base, status: 'blocked' }).label).toBe(
-      'Saved, history needs a reload',
-    )
-  })
-
-  it('marks saved work with nothing to notice', () => {
-    expect(tabSaveState({ ...base, status: 'saved' }).indicator).toBe('none')
+    expect(tabSaveState({ ...base, status: 'blocked' })).toMatchObject({
+      label: 'Saved, history needs a reload',
+      indicator: 'warning',
+    })
   })
 
   it('marks unsaved work with a steady dot and a save in flight with a pulsing one', () => {
@@ -51,12 +49,6 @@ describe('tabSaveState', () => {
       tabSaveState({ ...base, status: 'unsaved', remoteChange: true })
         .indicator,
     ).toBe('danger')
-  })
-
-  it('marks saved work whose history needs a reload in warning', () => {
-    expect(tabSaveState({ ...base, status: 'blocked' }).indicator).toBe(
-      'warning',
-    )
   })
 
   it('says the changes are not saved while the browser is offline', () => {

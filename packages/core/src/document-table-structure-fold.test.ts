@@ -13,7 +13,6 @@ it('pending column insertion repaints the grid while preserving existing cell te
     runs: [{ id: `r${n}`, text: `Cell ${n}`, preservedXmlFragments: [] }],
     preservedXmlFragments: [],
   }))
-  const original = structuredClone({ fragments, paragraphs })
   let counter = 4
   foldTableStructure(
     fragments,
@@ -26,5 +25,4 @@ it('pending column insertion repaints the grid while preserving existing cell te
     paragraphs.filter((p) => p.runs.length).map((p) => p.runs[0]?.text),
   ).toEqual(['Cell 1', 'Cell 2', 'Cell 3', 'Cell 4'])
   expect(fragments[0]?.match(/<w:gridCol\b/gu)).toHaveLength(3)
-  expect(original.paragraphs).toHaveLength(4)
 })

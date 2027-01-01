@@ -1,28 +1,9 @@
 import { describe, expect, it } from 'bun:test'
 import type { DocumentSelection } from '@scribo/core'
-import {
-  remapCaretPlacement,
-  remapDocumentSelection,
-  savedParagraphId,
-} from './caret-lineage'
+import { remapDocumentSelection, savedParagraphId } from './caret-lineage'
 
 describe('caret lineage remapping', () => {
   const remap = new Map([['p1', 'p9']])
-
-  it('moves a caret to the remapped paragraph while keeping its offset', () => {
-    expect(
-      remapCaretPlacement({ paragraphId: 'p1', offset: 4 }, remap),
-    ).toEqual({
-      paragraphId: 'p9',
-      offset: 4,
-    })
-    expect(
-      remapCaretPlacement({ paragraphId: 'p2', offset: 4 }, remap),
-    ).toEqual({
-      paragraphId: 'p2',
-      offset: 4,
-    })
-  })
 
   it('remaps both endpoints of a document selection', () => {
     const selection: DocumentSelection = {

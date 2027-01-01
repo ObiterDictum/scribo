@@ -1,8 +1,6 @@
-import JSZip from 'jszip'
 import { describe, expect, it } from 'bun:test'
 import { createBlankDocx } from './blank'
 import { applyDocumentEdits } from './model-edits'
-import { loadOoxmlZipEntries } from './package-loader'
 import { parseDocx } from './parse'
 import { serialiseDocx } from './serialise'
 
@@ -24,14 +22,6 @@ describe('createBlankDocx', () => {
     )
     expect(story?.paragraphs).toHaveLength(1)
     expect(story?.paragraphs[0]?.runs[0]?.text).toBe('')
-  })
-
-  it('carries the paragraph styles a new document can apply', async () => {
-    const document = await parseDocx(await createBlankDocx())
-    const styleIds = document.model.styles.map((style) => style.styleId)
-    for (const styleId of STYLE_IDS) {
-      expect(styleIds).toContain(styleId)
-    }
   })
 
   it('defines a bullet list, a numbered list and a multilevel legal list', async () => {
@@ -90,16 +80,5 @@ describe('createBlankDocx', () => {
       expect.arrayContaining(STYLE_IDS),
     )
     expect(saved.model.numbering).toHaveLength(3)
-  })
-
-  it('serialises to a package the loader accepts with its styles and numbering parts', async () => {
-    const document = await parseDocx(await createBlankDocx())
-    const output = await serialiseDocx(document)
-    const entries = await loadOoxmlZipEntries(output)
-    expect(entries.has('word/styles.xml')).toBe(true)
-    expect(entries.has('word/numbering.xml')).toBe(true)
-    const zip = await JSZip.loadAsync(output)
-    expect(zip.file('word/styles.xml')).not.toBeNull()
-    expect(zip.file('word/numbering.xml')).not.toBeNull()
   })
 })

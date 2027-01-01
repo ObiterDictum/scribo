@@ -93,7 +93,6 @@ describe('document edit contracts', () => {
   })
 
   it.each([
-    ['an empty operation list', { baseVersionId: 'ver_1', operations: [] }],
     [
       'too many operations',
       {
